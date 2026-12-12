@@ -408,3 +408,188 @@ test("pause an unbroken chain before another handoff and keep large histories ro
     close();
   }
 });
+
+test("Codex rotates its native thread and usage baseline", () => {
+  const { db, d, s, r, close } = fixture();
+  try {
+    s.adapter = "codex";
+    db.put("subjects", s);
+
+    const nativeSession = id();
+    writeFileSync(
+      base(r) + ".done",
+      JSON.stringify({
+        result: "answer",
+        nativeSession,
+        totals: { input_tokens: 15 },
+        usage: { input_tokens: 15 },
+      }),
+    );
+    d.observe(r);
+    const resumed = db.subject(s.id);
+    assert.equal(resumed.session, nativeSession);
+    assert.equal(db.run(r.id).session, nativeSession);
+    assert.equal(resumed.nativeUsage?.input_tokens, 15);
+    rotate(db, resumed);
+    assert.equal(db.subject(s.id).nativeUsage, undefined);
+    assert.notEqual(db.subject(s.id).session, nativeSession);
+  } finally {
+    close();
+  }
+});
+
+test("a missing Codex executable preserves the original question for another answer", async () => {
+  const { db, d, r, s, close } = fixture();
+  try {
+    const { runWorker } = await import("../src/control/worker.ts");
+    const { architect } = await import("../src/control/harness.ts");
+    const questionId = id();
+    Object.assign(r, { questionId, question: "Proceed?", answer: "yes" });
+    db.put("runs", r);
+    await runWorker(
+      base(r),
+      {
+        adapter: "codex",
+        session: s.session,
+        resume: true,
+        prompt: "yes",
+        commandId: r.attempt!,
+        timeoutMs: 5000,
+      },
+      (spec) => ({ ...architect(spec), bin: root + "/missing" }),
+    );
+    d.observe(r);
+    const saved = db.run(r.id);
+    assert.equal(saved.status, "waiting");
+    assert.equal(saved.questionId, questionId);
+    assert.equal(saved.answer, undefined);
+  } finally {
+    close();
+  }
+});
+
+test("thread-bound instructions rotate only at the next run boundary", async (t) => {
+  const { db, d, s, close } = fixture();
+  const { codex } = await import("../src/adapters/codex.ts");
+  const specs: any[] = [];
+  const fake = Object.assign(new EventEmitter(), {
+    stdin: Object.assign(new EventEmitter(), {
+      end(data: string) {
+        specs.push(JSON.parse(data));
+      },
+    }),
+    unref() {},
+  });
+  t.mock.method(childProcess, "spawn", () => fake);
+  syncBuiltinESMExports();
+  try {
+    d.cfg.architect.adapter = s.adapter = "codex";
+    let rules: string | undefined = "initial";
+    d.collaboration = { prepare: () => rules, delegate() {}, collect() {} };
+    for (const [next, resume] of [
+      ["initial", true],
+      ["revised", false],
+      [undefined, false],
+    ] as const) {
+      s.resume = true;
+      s.sessionKey = codex.sessionKey!(rules);
+      db.put("subjects", s);
+      rules = next;
+      const r = db.run(db.enqueue(s, "inspect").runId);
+      d.start(r, s);
+      assert.equal(specs.at(-1).resume, resume);
+      assert.equal(specs.at(-1).instructions, next);
+      assert.equal(db.subject(s.id).sessionKey, codex.sessionKey!(next));
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    close();
+  }
+});
+
+test("invalid control JSON advances the native baseline on a resumed Codex turn", async () => {
+  const { db, d, s, r, close } = fixture();
+  try {
+    s.adapter = "codex";
+    s.resume = true;
+    s.nativeUsage = { input_tokens: 10 };
+    db.put("subjects", s);
+    const { runWorker } = await import("../src/control/worker.ts");
+    const { architect } = await import("../src/control/harness.ts");
+    const lines = [
+      { id: "init", result: {} },
+      { id: "thread", result: { thread: { id: s.session } } },
+      { id: "turn", result: { turn: { id: "t" } } },
+      {
+        method: "item/completed",
+        params: {
+          threadId: s.session,
+          turnId: "t",
+          item: { type: "agentMessage", text: '{"question":""}' },
+        },
+      },
+      {
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId: s.session,
+          turnId: "t",
+          tokenUsage: { total: { inputTokens: 15 } },
+        },
+      },
+      {
+        method: "turn/completed",
+        params: { threadId: s.session, turn: { id: "t", status: "completed" } },
+      },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    await runWorker(
+      base(r),
+      {
+        adapter: s.adapter,
+        session: s.session,
+        previousUsage: s.nativeUsage,
+        resume: true,
+        prompt: "answer",
+        commandId: r.attempt!,
+        timeoutMs: 5000,
+      },
+      (spec) => ({
+        ...architect(spec),
+        bin: process.execPath,
+        args: [
+          "-e",
+          `process.stdin.resume();console.log(${JSON.stringify(lines)})`,
+        ],
+      }),
+    );
+    d.observe(r);
+    assert.equal(db.run(r.id).status, "failed");
+    assert.deepEqual(db.run(r.id).usage, { input_tokens: 5 });
+    assert.deepEqual(db.subject(s.id).nativeUsage, { input_tokens: 15 });
+  } finally {
+    close();
+  }
+});
+
+test("unconfirmed first turn exposes its actual native handle without enabling resume", () => {
+  const { s, r, db, d, close } = fixture();
+  try {
+    const native = id();
+    writeFileSync(base(r) + ".session", JSON.stringify(native));
+    writeFileSync(
+      base(r) + ".done",
+      JSON.stringify({ result: "", unconfirmed: true, error: "unconfirmed" }),
+    );
+    d.observe(r);
+    assert.equal(db.run(r.id).session, native);
+    assert.equal(
+      db.get<{ nativeSession: string }>("attempts", r.attempt!).nativeSession,
+      native,
+    );
+    assert.equal(db.subject(s.id).resume, false);
+  } finally {
+    close();
+  }
+});

@@ -9,13 +9,14 @@ import {
   type Config,
 } from "../core/config.ts";
 import { Store, type Subject, type Run } from "../core/db.ts";
-import type { Outcome, Spec } from "./harness.ts";
+import { adapters, type Outcome, type Spec } from "./harness.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
 import { due, finish, rotate, projected } from "./session.ts";
 
 type Attempt = {
   id: string;
   run: string;
+  nativeSession?: string;
   pid?: number;
   birth?: string;
   started: number;
@@ -271,19 +272,29 @@ export class Dispatcher {
         ? this.cfg.executors[r.executor]
         : undefined;
     if (r.parent && !executor) throw Error("Executor not configured");
-    if (!r.parent && !r.attempt && s.resume && due(s, this.cfg, r.text))
+    const instructions = r.parent
+      ? undefined
+      : this.collaboration?.prepare(r, this.cfg);
+    const sessionKey = adapters
+      .find((a) => a.id === s.adapter)
+      ?.sessionKey?.(instructions);
+    if (
+      !r.parent &&
+      !r.attempt &&
+      s.resume &&
+      (due(s, this.cfg, r.text) || sessionKey !== s.sessionKey)
+    )
       this.db.tx(() => rotate(this.db, s));
     const a: Attempt = { id: id(), run: r.id, started: Date.now() };
     const spec: Spec = {
       commandId: a.id,
+      previousUsage: s.nativeUsage,
       adapter: s.adapter,
       model: this.cfg.architect.model,
       executor,
       session: s.session,
       resume: s.resume,
-      instructions: r.parent
-        ? undefined
-        : this.collaboration?.prepare(r, this.cfg),
+      instructions,
       timeoutMs: this.cfg.timeoutMs ?? 900000,
       prompt: r.parent
         ? r.text
@@ -304,6 +315,10 @@ export class Dispatcher {
     )
       throw Error("Input exceeds the architect context limit. Split the task.");
     this.db.tx(() => {
+      if (!r.parent && sessionKey !== s.sessionKey) {
+        s.sessionKey = sessionKey;
+        this.db.put("subjects", s);
+      }
       r.started ??= a.started;
       r.activityAt = a.started;
       r.issue = undefined;
@@ -347,6 +362,13 @@ export class Dispatcher {
     const lost = !out && !alive(a) && Date.now() - a.started > 2000;
     this.db.tx(() => {
       const unresolved = reconcile(this.db, r, !!out, lost);
+      const session = read<string>(path + ".session");
+      if (session && !a.nativeSession) {
+        a.nativeSession = r.session = session;
+        this.db.put("attempts", a);
+        this.db.put("runs", r);
+        this.db.event("run.native_session", r.id);
+      }
       const progress = read<{ text: string; at?: number }>(path + ".progress");
       if (
         progress &&
@@ -408,6 +430,15 @@ export class Dispatcher {
       r.question = r.questionId = r.answer = undefined;
       r.review = undefined;
       const s = this.db.subject(r.subject);
+      if (
+        !r.parent &&
+        s.resume &&
+        out.nativeSession === s.session &&
+        out.totals
+      ) {
+        s.nativeUsage = out.totals;
+        this.db.put("subjects", s);
+      }
       for (const reply of out.replies ?? []) {
         this.db.entry(
           s.id,
@@ -439,6 +470,8 @@ export class Dispatcher {
       }
       if (!r.parent) {
         if (!out.error) {
+          if (out.nativeSession) r.session = s.session = out.nativeSession;
+          s.nativeUsage = out.totals;
           s.resume = true;
           s.turns++;
           s.context = out.context;

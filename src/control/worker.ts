@@ -9,6 +9,7 @@ import {
   type Outcome,
   type Receipt,
   type Invocation,
+  type Update,
 } from "./harness.ts";
 import { identity } from "../core/config.ts";
 
@@ -72,7 +73,8 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       return;
     }
     sent.add(id);
-    child.stdin.write(invocation.input(id, prompt));
+    const data = invocation.input(id, prompt);
+    if (data) child.stdin.write(data);
   }
   const server = createServer((socket) => {
     let raw = "";
@@ -148,48 +150,58 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
         lastOutput = at;
       }
     });
-  } else
+  } else {
+    invocation.bind?.((frame) => {
+      if (!closing) child.stdin.write(frame);
+    }, handle);
     createInterface({ input: child.stdout }).on("line", (line) => {
       const event = decode(line);
-      if (!event) return;
-      if (event.type === "progress") {
-        publish(".progress", { text: event.text, at: Date.now() });
-        return;
-      }
-      if (event.type === "receipt") {
-        const { id, state } = event;
-        if (!sent.has(id)) return;
-        if (
-          receipts[id] === "rejected" ||
-          receipts[id] === "completed" ||
-          (receipts[id] === "started" && state === "queued")
-        )
-          return;
-        receipts[id] = state;
-        publish(".inputs", receipts);
-        // A refused follow-up must not terminate the active command.
-        if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
-      } else {
-        const ids =
-          event.commandIds ??
-          [...sent].filter(
-            (id) =>
-              !answered.has(id) &&
-              ["started", "completed"].includes(receipts[id]),
-          );
-        if (ids.some((id) => !sent.has(id))) return;
-        if (outcome) {
-          replies.push({ commandIds: last, text: outcome.result });
-          if (outcome.delegate || outcome.question || outcome.error)
-            conflict = true;
-        }
-        outcome = event.outcome;
-        last = ids;
-        for (const id of ids) answered.add(id);
-      }
-      // Tool-interleaved inputs may complete before a shared result, or after it.
-      if (outcome && !pending()) closeInput();
+      if (event) handle(event);
     });
+  }
+  function handle(event: Update) {
+    if (event.type === "progress") {
+      publish(".progress", { text: event.text, at: Date.now() });
+      return;
+    }
+    if (event.type === "session") {
+      publish(".session", event.id);
+      return;
+    }
+    if (event.type === "receipt") {
+      const { id, state } = event;
+      if (!sent.has(id)) return;
+      if (
+        receipts[id] === "rejected" ||
+        receipts[id] === "completed" ||
+        (receipts[id] === "started" && state === "queued")
+      )
+        return;
+      receipts[id] = state;
+      publish(".inputs", receipts);
+      // A refused follow-up must not terminate the active command.
+      if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
+    } else {
+      const ids =
+        event.commandIds ??
+        [...sent].filter(
+          (id) =>
+            !answered.has(id) &&
+            ["started", "completed"].includes(receipts[id]),
+        );
+      if (ids.some((id) => !sent.has(id))) return;
+      if (outcome) {
+        replies.push({ commandIds: last, text: outcome.result });
+        if (outcome.delegate || outcome.question || outcome.error)
+          conflict = true;
+      }
+      outcome = event.outcome;
+      last = ids;
+      for (const id of ids) answered.add(id);
+    }
+    // Tool-interleaved inputs may complete before a shared result, or after it.
+    if (outcome && (!pending() || outcome.unconfirmed)) closeInput();
+  }
 
   const exit = new Promise<number | null>((resolve) =>
     child.on("close", resolve),
@@ -220,7 +232,10 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   clearTimeout(timer);
   const alive = groupAlive();
   if (spec.executor && output.trim()) outcome = { result: output.trim() };
-  if (invocation.live) {
+  if (!pid && !spec.executor) {
+    receipts[spec.commandId] = "rejected";
+    publish(".inputs", receipts);
+  } else if (invocation.live) {
     for (const id of sent)
       if (receipts[id] !== "completed" && receipts[id] !== "rejected")
         receipts[id] = "unknown";
@@ -228,11 +243,17 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   }
   const unconfirmed =
     alive ||
+    !!outcome?.unconfirmed ||
+    (!!pid &&
+      !invocation.live &&
+      !spec.executor &&
+      !outcome &&
+      stopped !== "cancelled") ||
     conflict ||
     (!stopped && pending()) ||
     (stopped !== "cancelled" && Object.values(receipts).includes("unknown"));
   let error = stopped || outcome?.error;
-  if (pid && receipts[spec.commandId] === "rejected")
+  if (pid && !error && receipts[spec.commandId] === "rejected")
     error = "CLI rejected the input";
   if (alive) error = "Child processes remain. Check the run.";
   else if (conflict)
@@ -247,6 +268,8 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
         result: outcome?.result ?? "",
         error,
         usage: outcome?.usage,
+        nativeSession: outcome?.nativeSession,
+        totals: outcome?.totals,
         context: outcome?.context,
       }
     : outcome!;

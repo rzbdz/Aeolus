@@ -1,0 +1,226 @@
+import { createHash } from "node:crypto";
+import type { ArchitectAdapter, Outcome, Update } from "../control/harness.ts";
+import { decode, protocol } from "./protocol.ts";
+
+const threadId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const developerRules = (instructions?: string) =>
+  [instructions, protocol].filter(Boolean).join("\n\n");
+const frame = (value: unknown) => JSON.stringify(value) + "\n";
+const request = (id: string, method: string, params: unknown) =>
+  frame({ id, method, params });
+export const initialize = () =>
+  request("init", "initialize", {
+    clientInfo: { name: "aeolus", version: "1" },
+  });
+export const initialized = () => frame({ method: "initialized" });
+const text = (value: string) => [{ type: "text", text: value }];
+
+export const codex: ArchitectAdapter = {
+  id: "codex",
+  capabilities: { liveAppend: true, resume: true },
+  sessionKey(instructions) {
+    return createHash("sha256")
+      .update(developerRules(instructions))
+      .digest("hex");
+  },
+  open(spec) {
+    if (spec.resume && !threadId.test(spec.session))
+      throw Error("Invalid Codex thread ID");
+    let write: (frame: string) => void, emit: (update: Update) => void;
+    let phase: "init" | "thread" | "turn" | "active" | "done" = "init";
+    let session = "",
+      turn = "",
+      message = "";
+    let usage: Outcome["usage"], context: number | undefined;
+    const totals = { ...spec.previousUsage };
+    const consumed = new Set<string>(),
+      awaiting = new Set<string>(),
+      accepted = [spec.commandId];
+    const receipt = (id: string, state: "completed" | "started" | "rejected") =>
+      emit({ type: "receipt", id, state });
+    function finish(outcome: Outcome, rejected = false): Update {
+      phase = "done";
+      for (const id of accepted) {
+        if (id !== spec.commandId && !consumed.has(id)) {
+          outcome.unconfirmed = true;
+          emit({ type: "receipt", id, state: "unknown" });
+        } else receipt(id, rejected ? "rejected" : "completed");
+      }
+      // A completion racing an unacknowledged steer must not trigger a replay.
+      if (awaiting.size) {
+        outcome.unconfirmed = true;
+        for (const id of awaiting)
+          emit({ type: "receipt", id, state: "unknown" });
+      }
+      return {
+        type: "reply",
+        commandIds: rejected
+          ? []
+          : accepted.filter((id) => id === spec.commandId || consumed.has(id)),
+        outcome,
+      };
+    }
+    return {
+      bin: "codex",
+      args: ["app-server", "--listen", "stdio://"],
+      cancel: "SIGTERM",
+      bind(send, notify) {
+        write = send;
+        emit = notify;
+      },
+      input(id, prompt) {
+        if (id === spec.commandId) return initialize();
+        if (phase !== "active") {
+          receipt(id, "rejected");
+          return "";
+        }
+        awaiting.add(id);
+        return request(id, "turn/steer", {
+          threadId: session,
+          expectedTurnId: turn,
+          clientUserMessageId: id,
+          input: text(prompt),
+        });
+      },
+      read(line) {
+        if (phase === "done") return;
+        let e;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (!e) return;
+        if (e.method && e.id != null) {
+          write(
+            frame({
+              id: e.id,
+              error: { code: -32601, message: "Unsupported server request" },
+            }),
+          );
+          return;
+        }
+        if (e.id === phase && phase !== "active") {
+          if (e.error)
+            return finish(
+              { result: "", error: e.error.message || "Codex request failed" },
+              true,
+            );
+          if (phase === "init") {
+            phase = "thread";
+            write(
+              initialized() +
+                request(phase, spec.resume ? "thread/resume" : "thread/start", {
+                  threadId: spec.resume ? spec.session : undefined,
+                  model: spec.model,
+                  cwd: process.cwd(),
+                  approvalPolicy: "never",
+                  sandbox: "danger-full-access",
+                  developerInstructions: developerRules(spec.instructions),
+                }),
+            );
+          } else if (phase === "thread") {
+            session = e.result?.thread?.id;
+            if (
+              typeof session !== "string" ||
+              !threadId.test(session) ||
+              (spec.resume && session !== spec.session)
+            )
+              return finish(
+                { result: "", error: "Missing or mismatched Codex thread" },
+                true,
+              );
+            emit({ type: "session", id: session });
+            phase = "turn";
+            write(
+              request(phase, "turn/start", {
+                threadId: session,
+                clientUserMessageId: spec.commandId,
+                input: text(spec.prompt),
+              }),
+            );
+          } else {
+            turn = e.result?.turn?.id;
+            if (typeof turn !== "string" || !turn)
+              return finish({
+                result: "",
+                error: "Missing Codex turn",
+                unconfirmed: true,
+              });
+            phase = "active";
+            receipt(spec.commandId, "started");
+          }
+          return;
+        }
+        if (awaiting.delete(e.id)) {
+          if (e.error) receipt(e.id, "rejected");
+          else if (e.result?.turnId === turn) {
+            accepted.push(e.id);
+            receipt(e.id, "started");
+          } else
+            return finish({
+              result: "",
+              error: "Mismatched Codex steer",
+              unconfirmed: true,
+            });
+          return;
+        }
+        const p = e.params;
+        if (phase !== "active" || p?.threadId !== session) return;
+        if (e.method === "turn/completed" && p.turn?.id === turn) {
+          const ok = p.turn.status === "completed";
+          const outcome: Outcome =
+            ok && message.trim()
+              ? decode(message)
+              : {
+                  result: "",
+                  error: p.turn.error?.message || "Missing Codex response",
+                  unconfirmed: ok,
+                };
+          return finish({
+            ...outcome,
+            nativeSession: session,
+            totals,
+            usage,
+            context,
+          });
+        }
+        if (p.turnId !== turn) return;
+        if (e.method === "item/completed" && p.item?.type === "userMessage") {
+          consumed.add(p.item.clientId);
+          // Earlier instructions cannot authorize work after the user steers.
+          message = "";
+        }
+        if (e.method === "item/started" && typeof p.item?.type === "string")
+          return { type: "progress", text: p.item.type.slice(0, 100) };
+        if (
+          e.method === "item/completed" &&
+          p.item?.type === "agentMessage" &&
+          (p.item.phase == null || p.item.phase === "final_answer") &&
+          typeof p.item.text === "string"
+        )
+          message = p.item.text;
+        if (e.method === "thread/tokenUsage/updated") {
+          const counters: Record<string, number> = {};
+          for (const key of [
+            "inputTokens",
+            "outputTokens",
+            "cachedInputTokens",
+            "cacheWriteInputTokens",
+            "reasoningOutputTokens",
+          ]) {
+            const n = p.tokenUsage?.total?.[key];
+            if (!Number.isSafeInteger(n) || n < 0) continue;
+            const name = key.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+            totals[name] = n;
+            const before = spec.previousUsage?.[name] ?? 0;
+            counters[name] = n >= before ? n - before : n;
+          }
+          usage = counters;
+          const last = p.tokenUsage?.last?.totalTokens;
+          if (Number.isSafeInteger(last) && last >= 0) context = last;
+        }
+      },
+    };
+  },
+};

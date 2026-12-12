@@ -1,3 +1,4 @@
+import { codex } from "../adapters/codex.ts";
 import type { Run } from "../core/db.ts";
 import { claude } from "../adapters/claude.ts";
 
@@ -11,8 +12,11 @@ export type Spec = {
   prompt: string;
   timeoutMs: number;
   commandId: string;
+  previousUsage?: Record<string, number>;
 };
 export type Outcome = {
+  nativeSession?: string;
+  totals?: Record<string, number>;
   result: string;
   error?: string;
   unconfirmed?: boolean;
@@ -29,12 +33,14 @@ export type Receipt =
   "queued" | "started" | "completed" | "unknown" | "rejected";
 export type Update =
   | { type: "receipt"; id: string; state: Receipt }
+  | { type: "session"; id: string }
   | { type: "progress"; text: string }
   | { type: "reply"; commandIds?: string[]; outcome: Outcome };
 
 export interface Invocation {
   bin: string;
   args: string[];
+  bind?(write: (frame: string) => void, emit: (update: Update) => void): void;
   input(id: string, prompt: string): string;
   read(line: string): Update | undefined;
   cancel: NodeJS.Signals;
@@ -43,6 +49,7 @@ export interface Invocation {
 export interface ArchitectAdapter {
   id: string;
   capabilities: { liveAppend: boolean; resume: boolean };
+  sessionKey?(instructions?: string): string;
   open(spec: Spec): Invocation;
 }
 
@@ -61,4 +68,5 @@ export function registry(...modules: ArchitectAdapter[]) {
     return { ...adapter.open(spec), live: adapter.capabilities.liveAppend };
   };
 }
-export const architect = registry(claude);
+export const adapters = [claude, codex];
+export const architect = registry(...adapters);

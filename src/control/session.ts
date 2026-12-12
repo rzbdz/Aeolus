@@ -124,6 +124,8 @@ export function rotate(db: Store, s: Subject) {
   s.resume = false;
   s.turns = 0;
   s.context = undefined;
+  s.nativeUsage = undefined;
+  s.sessionKey = undefined;
   s.rotatePending = false;
   db.put("subjects", s);
   db.event("session.rotated", s.id);
