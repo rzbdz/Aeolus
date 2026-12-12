@@ -167,7 +167,7 @@ pub fn stage(app: &App, width: usize) -> (Lines, Starts) {
             " Console disabled. Check settings and restart the daemon.".fg(WARN),
         ));
         lines.push(Line::from(
-            " Press N and choose a directory to start a subject.".fg(ACCENT),
+            " Provide models.fast and enable the console to start work.".fg(ACCENT),
         ));
     }
     (lines, starts)

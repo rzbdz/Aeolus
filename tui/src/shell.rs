@@ -61,8 +61,6 @@ pub struct App {
     pub(crate) recovery: Option<(String, Value, Value)>,
     pub info: String,
 
-    pub directory: TextArea<'static>,
-    pub editing_dir: bool,
     pub narrow: bool,
 }
 pub fn items(v: &Value) -> &[Value] {
@@ -83,11 +81,7 @@ impl App {
         &self.draft().id
     }
     pub fn editor(&self) -> &TextArea<'static> {
-        if self.editing_dir {
-            &self.directory
-        } else {
-            &self.draft().text
-        }
+        &self.draft().text
     }
     pub fn inserting(&self) -> bool {
         self.focus == Focus::Input && self.insert_mode
@@ -100,7 +94,7 @@ impl App {
             .iter()
             .find(|s| s["id"] == id)
             .and_then(|s| s["title"].as_str())
-            .unwrap_or("New subject")
+            .unwrap_or("Subject")
     }
     pub fn active(&self, id: &str) -> Option<&Value> {
         items(&self.data["runs"])
@@ -196,7 +190,6 @@ impl App {
     fn dismiss(&mut self) {
         if let Some(draft) = self.preview.take() {
             self.parked.insert(draft.id.clone(), draft);
-            self.editing_dir = false;
             self.focus(self.origin);
         }
     }
@@ -216,16 +209,11 @@ impl App {
             self.focus(if initial { Focus::Input } else { Focus::Read });
         } else {
             self.origin = self.focus;
-            self.editing_dir = id.is_empty();
             self.preview = Some(self.parked.remove(&id).unwrap_or_else(|| Draft {
                 id,
                 ..Default::default()
             }));
-            self.focus(if self.editing_dir {
-                Focus::Input
-            } else {
-                Focus::Read
-            });
+            self.focus(Focus::Read);
         }
         if fresh && let Err(e) = self.restore() {
             self.info = format!("Cannot restore draft · {e}");
@@ -235,9 +223,7 @@ impl App {
         }
     }
     fn pin(&mut self) {
-        if !self.current().is_empty()
-            && let Some(d) = self.preview.take()
-        {
+        if let Some(d) = self.preview.take() {
             self.tabs.push(d);
             self.feed_target = None;
             self.tab = self.tabs.len() - 1;
@@ -268,8 +254,6 @@ impl App {
         let id = self.current();
         if id == "main" {
             ("mainstage/send".into(), json!({}))
-        } else if id.is_empty() {
-            ("subjects".into(), json!({}))
         } else if let Some(r) = self.active(id).filter(|r| r["status"] == "waiting") {
             (
                 format!("runs/{}/answer", r["id"].as_str().unwrap_or("")),
@@ -279,30 +263,12 @@ impl App {
             (format!("subjects/{id}/send"), json!({}))
         }
     }
-    fn cwd(&self) -> Result<String, String> {
-        let dir = self.directory.lines().join("\n");
-        if dir.contains('\n') {
-            return Err("Enter a single-line directory".into());
-        }
-        if let Some(sub) = dir.strip_prefix("~/") {
-            let home = std::env::home_dir().ok_or("Home directory not found")?;
-            return Ok(format!("{}/{sub}", home.display()));
-        }
-        if dir.starts_with('/') {
-            Ok(dir)
-        } else {
-            Err("Use an absolute path or ~/ path".into())
-        }
-    }
     pub fn request(&mut self) -> Result<(String, Value), String> {
         if self.uncertain().is_some() {
             return Err("Needs review. Draft kept. Press Esc then Space r.".into());
         }
         let recipient = self.recipient();
         let (path, mut body) = recipient.clone();
-        if path == "subjects" {
-            body["cwd"] = json!(self.cwd()?);
-        }
         let draft = self.draft_mut();
         if let Some(old) = &draft.recipient
             && old != &recipient
@@ -323,14 +289,6 @@ impl App {
         Ok((path, body))
     }
     fn send(&mut self) -> Result<(), String> {
-        if self.editing_dir {
-            let target = self.cwd()?;
-            self.directory = TextArea::new(vec![target]);
-            self.autosave();
-            self.editing_dir = false;
-            self.focus(Focus::Input);
-            return Ok(());
-        }
         if self.editor().lines().join("\n").trim().is_empty() {
             return Ok(());
         }
@@ -338,7 +296,7 @@ impl App {
             return Err("Offline. Draft kept.".into());
         }
         if self.current() == "main" && self.data["mainstage"] == false {
-            return Err("Console disabled · Press N to start a subject".into());
+            return Err("Console disabled · Configure models.fast and enable the console".into());
         }
         let (path, body) = self.request()?;
         self.save()?;
@@ -349,31 +307,12 @@ impl App {
             self.save()?;
             return Err("Not delivered".into());
         }
-        let created = if path == "subjects" {
-            Some(
-                out["subjectId"]
-                    .as_str()
-                    .ok_or("Missing subject ID. Verify the task before retrying.")?
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
-        if created.is_some() {
-            self.directory = TextArea::default();
-        }
         let draft = self.draft_mut();
         draft.text = TextArea::default();
         draft.retry = None;
         draft.recipient = None;
         let cleanup = self.save();
-        if let Some(id) = created {
-            self.preview = None;
-            self.focus = self.origin;
-            self.open(id);
-        } else {
-            self.focus(Focus::Input);
-        }
+        self.focus(Focus::Input);
         cleanup.map_err(|e| format!("Accepted, check draft · {e}"))?;
         self.info = match out["delivery"].as_str() {
             Some("sending") => "",
@@ -385,11 +324,6 @@ impl App {
     }
     fn edit(&mut self, action: impl FnOnce(&mut TextArea<'static>)) {
         self.info.clear();
-        if self.editing_dir {
-            action(&mut self.directory);
-            self.autosave();
-            return;
-        }
         let target = self.recipient();
         let draft = self.draft_mut();
         action(&mut draft.text);
@@ -608,7 +542,6 @@ impl App {
                 self.focus(Focus::Read)
             }
             Char('q') => return true,
-            Char('N') => self.open(String::new()),
             Char('H') | BackTab => self.cycle(false),
             Char('L') | Tab => self.cycle(true),
             Enter if self.focus == Focus::Input => self.submit(),
@@ -653,7 +586,7 @@ impl App {
                 }
             }
             Enter => self.draft_mut().details = !self.draft().details,
-            Char('R') | Char('X') if !self.current().is_empty() && self.current() != "main" => {
+            Char('R') | Char('X') if self.current() != "main" => {
                 let path = if k.code == Char('R') {
                     format!("subjects/{}/rotate", self.current())
                 } else if let Some(r) = self.active(self.current()) {

@@ -11,7 +11,6 @@ use std::{
 #[derive(Serialize, Deserialize)]
 struct Document {
     text: Vec<String>,
-    directory: Vec<String>,
     recipient: Option<(String, Value)>,
     retry: Option<(String, Value)>,
 }
@@ -55,9 +54,10 @@ impl App {
             return Ok(None);
         };
         let id = self.current();
-        if !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
             return Err(io::Error::other("invalid subject"));
         }
@@ -95,9 +95,6 @@ impl App {
         {
             return Err(io::Error::other("invalid draft recipient or request ID"));
         }
-        if self.current().is_empty() {
-            self.directory = editor(doc.directory);
-        }
         let draft = self.draft_mut();
         draft.text = editor(doc.text);
         draft.retry = doc.retry;
@@ -110,23 +107,11 @@ impl App {
         let Some(path) = self.draft_path()? else {
             return Ok(());
         };
-        let directory = if self.current().is_empty() {
-            self.directory.lines().to_vec()
-        } else {
-            Vec::new()
-        };
         let draft = self.draft_mut();
         let mut next = None;
-        if draft
-            .text
-            .lines()
-            .iter()
-            .chain(&directory)
-            .any(|line| !line.is_empty())
-        {
+        if draft.text.lines().iter().any(|line| !line.is_empty()) {
             next = Some(serde_json::to_vec(&Document {
                 text: draft.text.lines().to_vec(),
-                directory,
                 recipient: draft.recipient.clone(),
                 retry: draft.retry.clone(),
             })?);

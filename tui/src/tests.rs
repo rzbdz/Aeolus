@@ -82,27 +82,17 @@ fn main_preserves_input_order_and_event_position() {
     assert!(screen(&a, 90).contains("/hidden"));
 }
 #[test]
-fn explicit_directory_and_followup() {
-    let mut a = app(json!({"mainstage":false}));
-    assert!(screen(&a, 35).contains("Consoledisabled"));
-    press(&mut a, Esc);
+fn console_routes_new_work_and_subjects_only_accept_followups() {
+    let mut a =
+        app(json!({"mainstage":true,"subjects":[{"id":"s","title":"Project","adapter":"codex"}]}));
     press(&mut a, Char('N'));
-    a.paste("relative");
-    press(&mut a, Enter);
-    assert!(a.editing_dir);
-    assert!(a.info.contains("absolute path"));
-    a.directory = Default::default();
-    a.paste("~/Project A");
-    press(&mut a, Enter);
-    assert!(!a.editing_dir);
-    a.paste("task");
-    let (path, b) = a.request().unwrap();
-    assert_eq!(path, "subjects");
-    assert_eq!(
-        b["cwd"],
-        format!("{}/Project A", std::env::home_dir().unwrap().display())
-    );
-    assert_eq!(b["text"], "task");
+    assert_eq!(a.current(), "main");
+    assert!(a.preview.is_none());
+    a.paste("Inspect ~/Project");
+    let (path, body) = a.request().unwrap();
+    assert_eq!(path, "mainstage/send");
+    assert_eq!(body["text"], "Inspect ~/Project");
+    assert!(body.get("cwd").is_none());
     a.open("s".into());
     ctrl(&mut a, 'j');
     a.paste("follow-up");
@@ -289,7 +279,7 @@ fn main_stage_reports_native_delivery_even_for_direct_subject_input() {
 }
 
 #[test]
-fn navigation_overlays_and_directory_validation() {
+fn navigation_overlays_and_focus() {
     let mut a = App::default();
     press(&mut a, Enter);
     a.online = true;
@@ -333,15 +323,6 @@ fn navigation_overlays_and_directory_validation() {
         press(&mut a, key);
         assert!(a.focus == Focus::Read);
     }
-    press(&mut a, Char('N'));
-    a.paste("/tmp\n/other");
-    press(&mut a, Enter);
-    assert!(a.info.contains("single-line"));
-    a.directory = Default::default();
-    a.paste("/tmp");
-    press(&mut a, Enter);
-    assert_eq!(a.request().unwrap().1["cwd"], "/tmp");
-    press(&mut a, Esc);
     press(&mut a, BackTab);
     assert_eq!(a.current(), "main");
     a.key(KeyEvent::new(Char('j'), KeyModifiers::CONTROL));
@@ -418,10 +399,10 @@ fn session_commands_report_transport_and_delivery_errors() {
                 r#"{"error":"cannot cancel"}"#,
                 "malformed",
                 r#"{"runId":"r"}"#,
-                "{}",
+                r#"{"error":"retry"}"#,
                 "invalid utf8",
                 "no header",
-                r#"{"subjectId":"recovered"}"#,
+                r#"{"exchangeId":"accepted"}"#,
                 "disconnect",
                 "{}",
                 r#"{"throughSeq":1}"#,
@@ -513,10 +494,10 @@ fn session_commands_report_transport_and_delivery_errors() {
                 "/v1/runs/r/cancel",
                 "/v1/subjects/s/rotate",
                 "/v1/runs/r/resolve",
-                "/v1/subjects",
-                "/v1/subjects",
-                "/v1/subjects",
-                "/v1/subjects",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
                 "/v1/snapshot",
                 "/v1/snapshot",
                 "/v1/events/stream",
@@ -570,26 +551,30 @@ fn session_commands_report_transport_and_delivery_errors() {
         .create(&state)
         .unwrap();
     a.enable_drafts(&state);
-    a.open(String::new());
-    a.paste("/tmp");
-    press(&mut a, Enter);
+    a.open("main".into());
+    ctrl(&mut a, 'j');
     a.paste("create exactly once");
     let original = a.request().unwrap();
-    for error in ["Missing subject ID", "UTF-8", "No response"] {
+    for error in ["retry", "UTF-8", "No response"] {
         press(&mut a, Enter);
         assert!(a.info.contains(error), "{}", a.info);
-        a = app(json!({}));
+        a = App {
+            online: true,
+            ..Default::default()
+        };
         a.enable_drafts(&state);
-        a.open(String::new());
-        press(&mut a, Enter);
+        a.open("main".into());
         assert_eq!(a.request().unwrap(), original);
     }
     press(&mut a, Enter);
-    assert_eq!(a.current(), "recovered");
-    assert!(!state.join("drafts/draft-.json").exists());
+    assert_eq!(a.current(), "main");
+    assert!(!state.join("drafts/draft-main.json").exists());
     std::fs::remove_dir_all(state).unwrap();
     assert!(!a.inserting());
-    let result = crate::daemon::call("subjects", Some(json!({"text":"x".repeat(4*1024*1024)})));
+    let result = crate::daemon::call(
+        "mainstage/send",
+        Some(json!({"text":"x".repeat(4*1024*1024)})),
+    );
     assert!(result.is_err());
 
     // Broken streams and unusable snapshots must force a reconnect before
@@ -626,14 +611,10 @@ fn incomplete_receipts_and_inactive_controls_preserve_the_editor() {
     assert!(screen(&a, 100).contains("draft"));
     a.open("s".into());
     assert_eq!(screen(&a, 120).matches("Notdelivered").count(), 1);
-    a.open(String::new());
-    assert!(a.request().is_err());
     press(&mut a, Esc);
     press(&mut a, Tab);
     press(&mut a, BackTab);
     assert_eq!(a.current(), "main");
-    press(&mut a, Char('N'));
-    assert!(a.editing_dir);
 }
 
 #[test]
@@ -1089,17 +1070,11 @@ fn main_copy_scrolls_cursor_into_view_and_tracks_only_the_current_message() {
 }
 
 #[test]
-fn startup_creation_and_enter_open_in_normal_mode() {
+fn startup_and_enter_open_in_normal_mode() {
     let mut a = app(json!({"subjects":[{"id":"s","title":"Project"}]}));
     assert_eq!(a.focus, Focus::Input);
     assert!(!a.inserting());
     assert!(screen(&a, 120).contains("NORMAL"));
-    press(&mut a, Char('N'));
-    assert!(a.editing_dir && !a.inserting());
-    keys(&mut a, "i/tmp");
-    press(&mut a, Enter);
-    assert!(!a.editing_dir && !a.inserting());
-    press(&mut a, Esc);
     keys(&mut a, " e");
     ctrl(&mut a, 'h');
     press(&mut a, Enter);
@@ -1490,15 +1465,12 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     let path = state.join("drafts/draft-main.json");
     assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
     stale.paste("stale");
+    assert!(stale.save().unwrap_err().contains("another client"));
     assert!(stale.info.contains("another client"));
     a.data = json!({"runs":[{"id":"r","subject":"s","status":"waiting","questionId":"q"}]});
     a.open("s".into());
     press(&mut a, Char('i'));
     a.paste("old answer");
-    a.open(String::new());
-    a.paste("/tmp");
-    press(&mut a, Enter);
-    a.paste("create this");
     let mut b = start();
     assert_eq!(b.request().unwrap(), request);
     b.paste("!");
@@ -1506,10 +1478,6 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     b.open("s".into());
     assert_eq!(b.editor().lines(), &["old answer"]);
     assert!(b.request().unwrap_err().contains("changed"));
-    b.open(String::new());
-    assert_eq!(b.editor().lines(), &["/tmp"]);
-    press(&mut b, Enter);
-    assert_eq!(b.editor().lines(), &["create this"]);
     b.open("main".into());
     ctrl(&mut b, 'j');
     for c in "dddd".chars() {
@@ -1526,8 +1494,8 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     bad.paste("retain corrupt file");
     assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
     for doc in [
-        json!({"text":["answer"],"directory":[]}),
-        json!({"text":[],"directory":[],"retry":["subjects",{}]}),
+        json!({"text":["answer"]}),
+        json!({"text":[],"retry":["mainstage/send",{}]}),
     ] {
         fs::write(&path, doc.to_string()).unwrap();
         assert!(start().info.contains("invalid draft"));
@@ -1543,4 +1511,11 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     assert!(start().info.contains("unsafe state directory"));
     fs::remove_dir_all(&state).unwrap();
+}
+
+#[test]
+fn subject_headers_identify_the_bound_architect() {
+    let mut a = app(json!({"subjects":[{"id":"s","adapter":"claude","title":"Existing"}]}));
+    a.open("s".into());
+    assert!(screen(&a, 110).contains("Existing·claude"));
 }

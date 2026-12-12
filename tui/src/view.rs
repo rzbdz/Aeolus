@@ -63,9 +63,7 @@ fn header(f: &mut Frame, app: &App, area: Rect, counts: [usize; 3]) {
 }
 fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     let id = draft.id.as_str();
-    let cwd = if id.is_empty() {
-        Some(app.directory.lines().join(""))
-    } else if id == "main" {
+    let cwd = if id == "main" {
         None
     } else {
         items(&app.data["subjects"])
@@ -90,15 +88,18 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     };
     if lines.is_empty() {
         lines.push(Line::from(
-            if id.is_empty() {
-                " Use an absolute directory or ~/ path."
-            } else {
-                " Press i to type or Space for shortcuts."
-            }
-            .fg(MUTED),
+            " Press i to type or Space for shortcuts.".fg(MUTED),
         ))
     }
-    let block = panel(app.title(id), active);
+    let label = match items(&app.data["subjects"])
+        .iter()
+        .find(|s| s["id"] == id)
+        .and_then(|s| s["adapter"].as_str())
+    {
+        Some(adapter) => format!("{} · {}", app.title(id), adapter),
+        None => app.title(id).to_owned(),
+    };
+    let block = panel(&label, active);
     if active {
         let inner = block.inner(body);
         let mut reader = draft.reader.borrow_mut();
@@ -114,10 +115,7 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     }
 }
 fn editor(f: &mut Frame, app: &App, draft: &Draft, area: Rect, active: bool) {
-    let dir = active && app.editing_dir;
-    let name = if dir {
-        "Target directory · Enter to confirm".into()
-    } else if app
+    let name = if app
         .active(&draft.id)
         .is_some_and(|r| r["status"] == "waiting")
     {
@@ -128,7 +126,7 @@ fn editor(f: &mut Frame, app: &App, draft: &Draft, area: Rect, active: bool) {
     let b = panel(&name, active && app.focus == Focus::Input);
     let inner = b.inner(area);
     f.render_widget(b, area);
-    f.render_widget(if dir { &app.directory } else { &draft.text }, inner);
+    f.render_widget(&draft.text, inner);
 }
 fn tree(f: &mut Frame, app: &App, rect: Rect, ids: &[String], counts: [usize; 3], active: bool) {
     let mut tree = vec![];
@@ -163,11 +161,7 @@ fn preview(f: &mut Frame, app: &App, d: &Draft, area: Rect) {
         .max(12)
         .min(area.height.saturating_sub(2));
     let rect = area.centered(Constraint::Length(w), Constraint::Length(h));
-    let hint = if d.id.is_empty() {
-        " Esc back "
-    } else {
-        " p pin · Esc close "
-    };
+    let hint = " p pin · Esc close ";
     let b = panel("Preview", true).title(Line::from(hint).right_aligned());
     let inner = b.inner(rect);
     f.render_widget(Clear, rect);
@@ -266,7 +260,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 "Esc normal mode   h/j/k/l move   w/b words   x/dd delete".into(),
                 "Enter preview   p pin   H/L switch tabs   Esc close preview".into(),
                 "Reader   v/V select   y copy   yy line   yi( inside parentheses".into(),
-                "N New subject   R rotate   X cancel   q quit".into(),
+                "R rotate   X cancel   q quit".into(),
                 "Space b d close pinned tab".into(),
                 "Space e Subjects   Space f Activity   Space n Inbox".into(),
             ]);
