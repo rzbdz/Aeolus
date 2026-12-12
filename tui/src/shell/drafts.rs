@@ -152,3 +152,14 @@ impl App {
             .map_err(|e| format!("Draft not saved · {e}"))
     }
 }
+
+#[test]
+fn failed_atomic_replace_removes_temporary_file() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let target = dir.join("occupied");
+    fs::create_dir(&target).unwrap();
+    assert!(replace(&target, b"private").is_err());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -388,6 +388,8 @@ fn session_commands_report_transport_and_delivery_errors() {
     // is contacted and concurrent tests never share mutable environment.
     if std::env::var_os("AEOLUS_ISOLATED_TEST").is_none() {
         let path = std::env::temp_dir().join(format!("aeolus-{}.sock", uuid::Uuid::new_v4()));
+        let state = path.with_extension("state");
+        let worker_state = state.clone();
         let socket = UnixListener::bind(&path).unwrap();
         socket.set_nonblocking(true).unwrap();
         let worker = std::thread::spawn(move || {
@@ -395,6 +397,7 @@ fn session_commands_report_transport_and_delivery_errors() {
             for response in [
                 r#"{"delivery":"sending"}"#,
                 r#"{"delivery":"rejected"}"#,
+                r#"{"delivered":true}"#,
                 r#"{"ok":true}"#,
                 r#"{"error":"cannot cancel"}"#,
                 "malformed",
@@ -452,6 +455,13 @@ fn session_commands_report_transport_and_delivery_errors() {
                         break;
                     }
                 }
+                if response == r#"{"delivered":true}"# {
+                    std::fs::write(
+                        worker_state.join("drafts/draft-s.json"),
+                        "changed elsewhere",
+                    )
+                    .unwrap();
+                }
                 if response == "invalid utf8" {
                     stream.write_all(&[0xff]).unwrap();
                     continue;
@@ -477,6 +487,7 @@ fn session_commands_report_transport_and_delivery_errors() {
             ])
             .env("AEOLUS_SOCKET", &path)
             .env("AEOLUS_ISOLATED_TEST", "1")
+            .env("AEOLUS_TEST_DRAFTS", state)
             .output()
             .unwrap();
         std::fs::remove_file(path).unwrap();
@@ -488,6 +499,7 @@ fn session_commands_report_transport_and_delivery_errors() {
         assert_eq!(
             worker.join().unwrap(),
             [
+                "/v1/subjects/s/send",
                 "/v1/subjects/s/send",
                 "/v1/subjects/s/send",
                 "/v1/subjects/s/rotate",
@@ -529,6 +541,21 @@ fn session_commands_report_transport_and_delivery_errors() {
         );
         assert!(!a.inserting());
     }
+    use std::os::unix::fs::DirBuilderExt;
+    let concurrent = std::path::PathBuf::from(std::env::var_os("AEOLUS_TEST_DRAFTS").unwrap());
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&concurrent)
+        .unwrap();
+    a.enable_drafts(&concurrent);
+    press(&mut a, Enter);
+    assert!(a.info.contains("Accepted, check draft"));
+    assert_eq!(
+        std::fs::read_to_string(concurrent.join("drafts/draft-s.json")).unwrap(),
+        "changed elsewhere"
+    );
+    std::fs::remove_dir_all(concurrent).unwrap();
+    a.drafts = None;
     press(&mut a, Char('R'));
     assert_eq!(a.info, "Accepted");
     press(&mut a, Char('X'));
@@ -544,7 +571,6 @@ fn session_commands_report_transport_and_delivery_errors() {
     a.data["runs"] = json!([]);
     press(&mut a, Char('X'));
 
-    use std::os::unix::fs::DirBuilderExt;
     let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -1518,4 +1544,62 @@ fn subject_headers_identify_the_bound_architect() {
     let mut a = app(json!({"subjects":[{"id":"s","adapter":"claude","title":"Existing"}]}));
     a.open("s".into());
     assert!(screen(&a, 110).contains("Existing·claude"));
+}
+#[test]
+fn large_yanks_missing_blockers_and_cancelled_rows() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Target"}],
+        "runs":[{"id":"r","subject":"s","status":"cancelled","ended":1,"blockedBy":["gone"]}],
+        "entries":[{"subject":"s","role":"Delegated task","text":"inspect"}]
+    }));
+    assert_eq!(
+        crate::transcript::state(&json!({"status":"invalid"})),
+        "Needs review"
+    );
+    a.feed = true;
+    ctrl(&mut a, 'l');
+    assert!(screen(&a, 140).contains("NORMALActivity"));
+    assert_eq!(
+        crate::transcript::elapsed(&json!({"started":1000,"ended":3300})),
+        "2s"
+    );
+    a.open("s".into());
+    press(&mut a, Enter);
+    let rendered = screen(&a, 140);
+    assert!(rendered.contains("Delegatedtask") && rendered.contains("Cancelled"));
+    let lines = [ratatui::text::Line::from("🦀".repeat(262145))];
+    a.draft_mut().reader.get_mut().sync(&lines, &vec![], 120);
+    for c in "yy".chars() {
+        press(&mut a, Char(c));
+    }
+    assert!(a.info.contains("1 MiB"));
+    assert!(a.clipboard.is_none());
+    a.open("main".into());
+    ctrl(&mut a, 'j');
+    a.paste("line\n");
+    for c in "dd".chars() {
+        press(&mut a, Char(c));
+    }
+    assert_eq!(a.editor().lines(), &["line"]);
+}
+
+#[test]
+fn invalid_draft_directory_reports_storage_failure() {
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let mut a = app(json!({}));
+    a.drafts = Some(state.join("a".repeat(256)));
+    a.paste("check");
+    assert!(a.save().unwrap_err().contains("Draft not saved"));
+    fs::remove_dir_all(state).unwrap();
+}
+
+#[test]
+fn interrupt_quits_from_insert_without_submitting() {
+    let mut a = app(json!({}));
+    press(&mut a, Char('i'));
+    a.paste("unsent");
+    assert!(a.key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)));
+    assert_eq!(a.editor().lines(), &["unsent"]);
 }

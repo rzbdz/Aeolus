@@ -32,6 +32,59 @@ print(json.dumps(dict(type="command_lifecycle", state="completed", command_uuid=
 CODEX = (ROOT / "tests/fixtures/codex.cjs").read_text()
 
 
+def disconnected(home):
+    # Direct invocation without a daemon must still allow a clean exit.
+    env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color")
+    master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (24, 80))
+    ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
+    try:
+        output = b""
+        deadline = time.monotonic() + 5
+        while b"Offline" not in ANSI.sub(b"", output):
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.1)[0]:
+                output += os.read(master, 65536)
+        os.write(master, b"\x03")
+        assert ui.wait(timeout=4) == 0
+    finally:
+        if ui.poll() is None:
+            ui.kill()
+            ui.wait(timeout=4)
+        os.close(master)
+        os.close(slave)
+
+
+def output_disconnect(home):
+    # Keep input open so the next redraw observes the lost terminal.
+    env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color")
+    keys, stdin = pty.openpty()
+    display, stdout = pty.openpty()
+    for fd in (stdin, stdout):
+        termios.tcsetwinsize(fd, (24, 80))
+    ui = subprocess.Popen([BIN], env=env, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE)
+    try:
+        output = b""
+        deadline = time.monotonic() + 5
+        while b"Offline" not in ANSI.sub(b"", output):
+            assert time.monotonic() < deadline
+            if select.select([display], [], [], 0.1)[0]:
+                output += os.read(display, 65536)
+        os.close(display)
+        display = None
+        os.write(keys, b"i")
+        assert ui.wait(timeout=4) == 1
+        assert b"Error:" in ui.stderr.read()
+    finally:
+        if ui.poll() is None:
+            ui.kill()
+            ui.wait(timeout=4)
+        ui.stderr.close()
+        for fd in (keys, stdin, display, stdout):
+            if fd is not None:
+                os.close(fd)
+
+
 def smoke(home, tmux=False, codex=False):
     state = home / "state"
     project = home / "project A"
@@ -188,6 +241,8 @@ dest.write_bytes(sys.stdin.buffer.read())
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-", dir="/tmp") as temp:
+        disconnected(Path(temp))
+        output_disconnect(Path(temp))
         smoke(Path(temp))
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-tmux-", dir="/tmp") as temp:
         smoke(Path(temp), tmux=True)
