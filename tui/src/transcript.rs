@@ -1,0 +1,314 @@
+use crate::{
+    shell::{App, items},
+    theme::*,
+};
+use ratatui::prelude::*;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+type Lines = Vec<Line<'static>>;
+fn message(lines: &mut Lines, role: &str, text: &str, color: Color) {
+    lines.push(Line::from(format!(" {role}").fg(color)));
+    for l in text.lines() {
+        lines.push(Line::from(format!(" {l}").fg(FG)))
+    }
+    lines.push(Line::default());
+}
+fn entry(lines: &mut Lines, e: &Value, width: usize) {
+    let role = e["role"].as_str().unwrap_or_default();
+    if !matches!(
+        role,
+        "You" | "Error" | "Needs review" | "Not delivered" | "Delegated task"
+    ) {
+        lines.push(Line::from(format!(" {role}").fg(OK)));
+        lines.extend(
+            crate::markdown::logical(
+                e["text"].as_str().unwrap_or_default(),
+                width.saturating_sub(1).max(1),
+                &Theme::default(),
+            )
+            .into_iter()
+            .map(|mut line| {
+                line.spans.insert(0, Span::raw(" "));
+                line
+            }),
+        );
+        lines.push(Line::default());
+        return;
+    }
+    message(
+        lines,
+        role,
+        e["text"].as_str().unwrap_or_default(),
+        match role {
+            "You" => ACCENT,
+            "Error" | "Needs review" => DANGER,
+            _ => OK,
+        },
+    );
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Message {
+    Prompt(usize),
+    Entry(usize),
+    Input(usize),
+    Run(usize),
+    Summary,
+    System,
+}
+pub type Starts = Vec<(usize, Message)>;
+pub fn stage(app: &App, width: usize) -> (Lines, Starts) {
+    let mut starts = vec![];
+    let mut lines = vec![];
+    let xs = items(&app.data["exchanges"]);
+    let positions: HashMap<_, _> = xs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, x)| Some((x["id"].as_str()?, i)))
+        .collect();
+    let inputs: HashMap<_, _> = items(&app.data["inputs"])
+        .iter()
+        .filter_map(|i| Some((i["id"].as_str()?, i)))
+        .collect();
+    let linked: std::collections::HashSet<_> =
+        xs.iter().filter_map(|x| x["inputId"].as_str()).collect();
+    let mut replies = vec![vec![]; xs.len()];
+    let mut notices = vec![vec![]; xs.len() + 1];
+    let mut position = 0;
+    // A run may be shared by multiple exchanges. Keep its notifications in
+    // arrival order between prompts, while pairing direct replies by ID.
+    for (index, e) in items(&app.data["entries"])
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e["subject"] == "main")
+    {
+        if let Some(&i) = e["run"].as_str().and_then(|id| positions.get(id)) {
+            if e["role"] == "You" {
+                position = i + 1;
+            } else {
+                replies[i].push((index, e));
+            }
+        } else {
+            // Background notices use the subject title as their role. A reply
+            // can share the input ID, so only collapse the actual error reason.
+            let input_id = e["inputId"].as_str();
+            let error = input_id.and_then(|id| inputs.get(id)).filter(|input| {
+                matches!(input["status"].as_str(), Some("unknown" | "rejected"))
+                    && e["text"] == input["reason"]
+            });
+            if error.is_some() && input_id.is_some_and(|id| linked.contains(id)) {
+                continue;
+            }
+            notices[position].push((index, e, error.copied()));
+        }
+    }
+    let render_notices = |lines: &mut Lines, starts: &mut Starts, position: usize| {
+        for (index, e, error) in &notices[position] {
+            starts.push((lines.len(), Message::Entry(*index)));
+            if let Some(input) = error {
+                message(
+                    lines,
+                    e["role"].as_str().unwrap_or_default(),
+                    &receipt(input),
+                    DANGER,
+                );
+            } else {
+                entry(lines, e, width);
+            }
+        }
+    };
+    render_notices(&mut lines, &mut starts, 0);
+    for (i, x) in xs.iter().enumerate() {
+        starts.push((lines.len(), Message::Prompt(i)));
+        message(
+            &mut lines,
+            "You",
+            x["text"].as_str().unwrap_or_default(),
+            ACCENT,
+        );
+        let input = x["inputId"].as_str().and_then(|id| inputs.get(id));
+        // A dispatch acknowledgement is superseded by the current native
+        // receipt. Do not keep saying "waiting" after completion or rejection.
+        if let Some(input) = input {
+            lines.push(Line::from(format!(" {}", receipt(input)).fg(WARN)));
+        }
+        for (index, e) in &replies[i] {
+            if input.is_none() || e["role"] != "Console" {
+                starts.push((lines.len(), Message::Entry(*index)));
+                entry(&mut lines, e, width);
+            }
+        }
+        let state = match x["kind"]
+            .as_str()
+            .filter(|s| matches!(*s, "failed" | "interrupted"))
+            .or(x["status"].as_str())
+        {
+            Some("done" | "completed") => None,
+            Some("failed") => Some("Failed"),
+            Some("interrupted") => Some("Interrupted"),
+            Some("unknown" | "uncertain") => Some("Needs review"),
+            Some("waiting") => Some("Waiting for reply"),
+            _ => Some("◐ Running"),
+        };
+        if let Some(label) = state {
+            lines.push(Line::from(format!(" {label}").fg(WARN)));
+        }
+        if let Some(subject) = x["subject"].as_str() {
+            lines.push(Line::from(format!(" → {}", app.title(subject)).fg(MUTED)));
+        }
+        render_notices(&mut lines, &mut starts, i + 1);
+    }
+    if app.data["mainstage"] == false {
+        starts.push((lines.len(), Message::System));
+        lines.push(Line::from(
+            " Console disabled. Check settings and restart the daemon.".fg(WARN),
+        ));
+        lines.push(Line::from(
+            " Press N and choose a directory to start a subject.".fg(ACCENT),
+        ));
+    }
+    (lines, starts)
+}
+
+fn receipt(input: &Value) -> String {
+    match input["status"].as_str() {
+        Some("sending") => "Sending".into(),
+        Some("queued") => "CLI queued".into(),
+        Some("started") => "Running".into(),
+        Some("completed") => "Processed".into(),
+        status => {
+            let label = if status == Some("rejected") {
+                "Not delivered"
+            } else {
+                "Needs review"
+            };
+            match input["reason"].as_str() {
+                Some(reason) if reason.contains(label) => reason.to_owned(),
+                Some(reason) if !reason.is_empty() => format!("{label} · {reason}"),
+                _ => label.into(),
+            }
+        }
+    }
+}
+pub fn state(r: &Value) -> &str {
+    if r["cancel"] == true && r["ended"].is_null() {
+        return "Cancelling";
+    }
+    match r["status"].as_str() {
+        Some("queued") => "Queued",
+        Some("running") => "Running",
+        Some("delegated") => "Delegating",
+        Some("waiting") => "Waiting",
+        Some("completed") => "Completed",
+        Some("failed") => "Failed",
+        Some("cancelled") => "Cancelled",
+        _ => "Needs review",
+    }
+}
+fn elapsed(r: &Value) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let end = r["ended"].as_u64().or_else(|| {
+        matches!(
+            r["status"].as_str(),
+            Some("running" | "waiting" | "delegated" | "queued")
+        )
+        .then_some(now)
+    });
+    r["started"]
+        .as_u64()
+        .zip(end)
+        .map(|(a, b)| format!("{}s", b.saturating_sub(a) / 1000))
+        .unwrap_or_else(|| "unknown".into())
+}
+pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, Starts) {
+    let mut starts = vec![];
+    let mut lines = vec![];
+    let inputs = items(&app.data["inputs"])
+        .iter()
+        .filter(|v| v["subject"] == id);
+    let all: HashMap<_, _> = inputs
+        .clone()
+        .filter_map(|i| Some((i["id"].as_str()?, i)))
+        .collect();
+    let mut pending = all.clone();
+    for (index, e) in items(&app.data["entries"])
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e["subject"] == id)
+    {
+        if matches!(e["role"].as_str(), Some("Not delivered" | "Needs review"))
+            && e["inputId"].as_str().is_some_and(|id| all.contains_key(id))
+        {
+            continue;
+        }
+        starts.push((lines.len(), Message::Entry(index)));
+        if e["role"] == "You"
+            && let Some(i) = e["inputId"].as_str().and_then(|id| pending.remove(id))
+        {
+            message(
+                &mut lines,
+                &format!("You · {}", receipt(i)),
+                i["text"].as_str().unwrap_or(""),
+                ACCENT,
+            );
+        } else {
+            entry(&mut lines, e, width);
+        }
+    }
+    for (index, i) in inputs
+        .enumerate()
+        .filter(|(_, i)| pending.contains_key(i["id"].as_str().unwrap_or("")))
+    {
+        starts.push((lines.len(), Message::Input(index)));
+        message(
+            &mut lines,
+            &format!("You · {}", receipt(i)),
+            i["text"].as_str().unwrap_or(""),
+            ACCENT,
+        );
+    }
+    let runs = items(&app.data["runs"])
+        .iter()
+        .filter(|r| r["subject"] == id);
+    if details {
+        for (index, r) in runs.enumerate() {
+            starts.push((lines.len(), Message::Run(index)));
+            let role = if r["parent"].is_null() {
+                "Architect"
+            } else {
+                "Executor"
+            };
+            let usage = if r["usage"].is_null() {
+                "unknown".into()
+            } else {
+                r["usage"].to_string()
+            };
+            lines.push(Line::from(
+                format!(
+                    " {role} · {} · Time {} · Usage {usage}",
+                    state(r),
+                    elapsed(r)
+                )
+                .fg(MUTED),
+            ));
+            if let Some(p) = r["progress"].as_str() {
+                lines.push(Line::from(format!(" {p}").fg(FG)));
+            }
+        }
+    } else if let Some(r) = app
+        .active(id)
+        .or_else(|| runs.rev().find(|r| r["parent"].is_null()))
+    {
+        starts.push((lines.len(), Message::Summary));
+        lines.push(Line::from(
+            format!(" ▸ {} · {} · Enter to expand", state(r), elapsed(r)).fg(WARN),
+        ));
+    }
+    (lines, starts)
+}

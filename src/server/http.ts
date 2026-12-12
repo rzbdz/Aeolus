@@ -1,0 +1,83 @@
+import { createServer } from "node:http";
+import type { Dispatcher } from "../control/dispatcher.ts";
+import { createHash } from "node:crypto";
+export function api(d: Dispatcher) {
+  const db = d.db;
+  return createServer(async (req, res) => {
+    const url = req.url ?? "";
+    const json = (v: unknown, code = 200) => {
+      const data = JSON.stringify(v);
+      res.writeHead(code, {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(data),
+        Connection: "close",
+      });
+      res.end(data);
+    };
+    try {
+      if (req.method === "GET") {
+        if (url === "/v1/snapshot")
+          return json({
+            ...db.snapshot(),
+            mainstage: !!d.stage && !!d.cfg.models,
+          });
+        if (/^\/v1\/runs\/[\w-]+$/.test(url))
+          return json(db.run(url.split("/")[3]));
+        if (url === "/v1/health") return json({ ok: true });
+        if (url === "/v1/events/stream") {
+          let seq = Number(req.headers["last-event-id"] ?? 0);
+          if (!Number.isSafeInteger(seq) || seq < 0 || seq > db.seq())
+            return json({ error: "invalid cursor" }, 400);
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+          });
+          res.write(": connected\n\n");
+          const t = setInterval(() => {
+            if (!res.writableNeedDrain)
+              for (const row of db.events(seq)) {
+                seq = Number(row.seq);
+                res.write(
+                  "id: " + seq + "\ndata: " + JSON.stringify(row) + "\n\n",
+                );
+              }
+          }, 200);
+          res.on("close", () => clearInterval(t));
+          return;
+        }
+        return json({ error: "not found" }, 404);
+      }
+      if (req.method === "POST" && url === "/v1/daemon/stop") {
+        json({ stopping: true });
+        setImmediate(() => process.kill(process.pid, "SIGTERM"));
+        return;
+      }
+      if (
+        req.method !== "POST" ||
+        !/^\/v1\/(mainstage\/send|subjects(\/[\w-]+\/(send|rotate))?|runs\/[\w-]+\/(answer|cancel|resolve))$/.test(
+          url,
+        )
+      )
+        return json({ error: "not found" }, 404);
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const b of req) {
+        raw += b;
+        if (raw.length > 128000) throw Error("input too large");
+      }
+      const body = JSON.parse(raw);
+      if (
+        typeof body.requestId !== "string" ||
+        body.requestId.startsWith("ms:")
+      )
+        throw Error("missing requestId");
+      const hash = createHash("sha256")
+        .update(url + raw)
+        .digest("hex");
+      const out = db.once(body.requestId, hash, () => d.action(url, body));
+      json(out, 202);
+    } catch (e) {
+      json({ error: String(e) }, 409);
+    }
+  });
+}

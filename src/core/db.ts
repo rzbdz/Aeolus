@@ -1,0 +1,307 @@
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { home, id, identity } from "./config.ts";
+export type Subject = {
+  id: string;
+  title: string;
+  cwd: string;
+  key: string;
+  adapter: string;
+  rotatePending?: boolean;
+  session: string;
+  resume: boolean;
+  turns: number;
+  context?: number;
+  seed?: string;
+};
+export type Exchange = {
+  id: string;
+  seq: number;
+  text: string;
+  status: "queued" | "running" | "done";
+  kind?:
+    | "direct"
+    | "clarify"
+    | "status"
+    | "dispatch"
+    | "answer"
+    | "cancel"
+    | "failed"
+    | "interrupted";
+  answer?: string;
+  subject?: string;
+  run?: string;
+  inputId?: string;
+  // Stable source IDs, even after the model window is compacted.
+  sources?: string[];
+  prior?: string;
+  candidates?: string[];
+  clarify?: "project" | "subject" | "question" | "dependency" | "cancel";
+};
+export type NativeInput = {
+  id: string;
+  subject: string;
+  run: string;
+  attempt?: string;
+  text: string;
+  status:
+    "sending" | "queued" | "started" | "completed" | "rejected" | "unknown";
+  reason?: string;
+};
+export type Run = {
+  parent?: string;
+  child?: string;
+  review?: string;
+  questionId?: string;
+  category?: string;
+  executor?: string;
+  policy?: {
+    instructions: string;
+    targets: Record<string, string>;
+    required: boolean;
+  };
+  history?: string[];
+  notify?: boolean;
+  checked?: boolean;
+  id: string;
+  subject: string;
+  text: string;
+  status:
+    | "queued"
+    | "running"
+    | "delegated"
+    | "completed"
+    | "cancelled"
+    | "failed"
+    | "waiting"
+    | "uncertain";
+  attempt?: string;
+  started?: number;
+  ended?: number;
+  result?: string;
+  progress?: string;
+  usage?: unknown;
+  cancel?: boolean;
+  question?: string;
+  answer?: string;
+  session?: string;
+};
+export type Entry = {
+  subject: string;
+  role: string;
+  commandIds?: string[];
+  inputId?: string;
+  text: string;
+  run?: string;
+  at: number;
+};
+// Normalize stored role labels on read without changing the original transcript.
+export const earlierRoles: ReadonlyMap<string, string> = new Map([
+  ["你", "You"],
+  ["主台", "Console"],
+  ["架构师", "Architect"],
+  ["待核对", "Needs review"],
+  ["未投递", "Not delivered"],
+  ["执行结果", "Execution result"],
+  ["委派执行", "Delegated task"],
+  ["答复待核对", "Verify answer delivery"],
+  ["轮换失败", "Rotation failed"],
+  ["错误", "Error"],
+]);
+export class Store {
+  db = new DatabaseSync(join(home, "state.sqlite"));
+  constructor() {
+    this.db.exec(`PRAGMA busy_timeout=3000;PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS inputs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS exchanges(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS owner(pid INTEGER, birth TEXT);
+ CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS entries(body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,topic TEXT,entity TEXT,at INTEGER);
+ CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,input TEXT,output TEXT);
+`);
+    this.tx(() => {
+      const prev = this.db.prepare("SELECT * FROM owner").get();
+      if (prev && identity(Number(prev.pid)) === prev.birth)
+        throw Error("daemon already running");
+      this.db.exec("DELETE FROM owner");
+      this.db
+        .prepare("INSERT INTO owner VALUES(?,?)")
+        .run(process.pid, identity(process.pid)!);
+      const version = Number(
+        this.db.prepare("PRAGMA user_version").get()?.user_version,
+      );
+      if (version > 2) throw Error("Database created by a newer version");
+      if (version < 2) {
+        // The first schema used local profile names for a single native adapter.
+        this.db.exec(`
+       UPDATE subjects SET body=json_set(json_remove(body,'$.architect'),'$.adapter','claude') WHERE json_type(body,'$.adapter') IS NULL;
+       UPDATE runs SET body=json_remove(body,'$.mode');
+       UPDATE runs SET body=json_set(body,'$.questionId',id) WHERE json_extract(body,'$.status')='waiting';
+       UPDATE runs SET body=json_set(body,'$.status','uncertain') WHERE json_extract(body,'$.status') IN ('queued','running','delegated');
+       PRAGMA user_version=2;`);
+      }
+    });
+  }
+  tx<T>(f: () => T): T {
+    const nested = this.db.isTransaction;
+    this.db.exec(nested ? "SAVEPOINT inner_tx" : "BEGIN IMMEDIATE");
+    try {
+      const v = f();
+      this.db.exec(nested ? "RELEASE inner_tx" : "COMMIT");
+      return v;
+    } catch (e) {
+      this.db.exec(
+        nested ? "ROLLBACK TO inner_tx; RELEASE inner_tx" : "ROLLBACK",
+      );
+      throw e;
+    }
+  }
+  once(key: string, input: string, f: () => unknown) {
+    if (!key || key.length > 256) throw Error("invalid requestId");
+    return this.tx(() => {
+      const prev = this.db
+        .prepare("SELECT * FROM receipts WHERE id=?")
+        .get(key);
+      if (prev) {
+        if (prev.input !== input) throw Error("requestId conflict");
+        return JSON.parse(String(prev.output));
+      }
+      const out = f();
+      this.db
+        .prepare("INSERT INTO receipts VALUES(?,?,?)")
+        .run(key, input, JSON.stringify(out));
+      return out;
+    });
+  }
+  event(topic: string, entity: string) {
+    this.db
+      .prepare("INSERT INTO events(topic,entity,at) VALUES(?,?,?)")
+      .run(topic, entity, Date.now());
+  }
+  events(seq: number) {
+    return this.db
+      .prepare("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT 200")
+      .all(seq);
+  }
+  seq() {
+    return Number(
+      this.db.prepare("SELECT max(seq) AS seq FROM events").get()?.seq || 0,
+    );
+  }
+  put<T extends { id: string }>(
+    table:
+      "subjects" | "runs" | "attempts" | "exchanges" | "inputs" | "sessions",
+    item: T,
+  ) {
+    this.db
+      .prepare(
+        "INSERT INTO " +
+          table +
+          " VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+      )
+      .run(item.id, JSON.stringify(item));
+  }
+  get<T>(
+    table:
+      "subjects" | "runs" | "attempts" | "exchanges" | "inputs" | "sessions",
+    key: string,
+  ): T {
+    const row = this.db
+      .prepare("SELECT body FROM " + table + " WHERE id=?")
+      .get(key);
+    if (!row) throw Error("unknown " + table);
+    return JSON.parse(String(row.body));
+  }
+  subject(key: string) {
+    return this.get<Subject>("subjects", key);
+  }
+  run(key: string) {
+    return this.get<Run>("runs", key);
+  }
+  all<T>(
+    table:
+      "subjects" | "runs" | "entries" | "exchanges" | "inputs" | "sessions",
+    active = false,
+  ): T[] {
+    const where = active
+      ? " WHERE json_extract(body,'$.status') IN ('running','waiting','queued','uncertain','delegated')"
+      : "";
+    return this.db
+      .prepare("SELECT body FROM " + table + where + " ORDER BY rowid")
+      .all()
+      .map((r) => {
+        const item = JSON.parse(String(r.body));
+        if (table === "entries" && earlierRoles.has(item.role)) {
+          // Background notices on the console use a user-supplied title.
+          if (
+            item.subject !== "main" ||
+            this.db
+              .prepare("SELECT 1 FROM exchanges WHERE id=?")
+              .get(item.run ?? null)
+          )
+            item.role = earlierRoles.get(item.role);
+        }
+        return item;
+      });
+  }
+  pendingExchanges(): Exchange[] {
+    return this.db
+      .prepare(
+        "SELECT body FROM exchanges WHERE json_extract(body,'$.status')<>'done' ORDER BY rowid",
+      )
+      .all()
+      .map((r) => JSON.parse(String(r.body)));
+  }
+  active() {
+    return this.all<Run>("runs", true);
+  }
+  entry(
+    subject: string,
+    role: string,
+    text: string,
+    run?: string,
+    inputId?: string,
+    commandIds?: string[],
+  ) {
+    this.db.prepare("INSERT INTO entries VALUES(?)").run(
+      JSON.stringify({
+        subject,
+        role,
+        text,
+        run,
+        inputId,
+        commandIds,
+        at: Date.now(),
+      }),
+    );
+    this.event("message", subject);
+  }
+  snapshot() {
+    return {
+      throughSeq: this.seq(),
+      exchanges: this.all<Exchange>("exchanges"),
+      subjects: this.all<Subject>("subjects"),
+      inputs: this.all<NativeInput>("inputs"),
+      runs: this.all<Run>("runs").map(({ policy, ...rest }) => rest),
+      entries: this.all<Entry>("entries"),
+      events: this.db
+        .prepare("SELECT * FROM events ORDER BY seq DESC LIMIT 30")
+        .all(),
+    };
+  }
+  create(s: Subject) {
+    this.put("subjects", s);
+    this.event("subject.created", s.id);
+  }
+  enqueue(s: Subject, text: string, notify = false) {
+    const r: Run = { id: id(), subject: s.id, text, notify, status: "queued" };
+    this.put("runs", r);
+    this.entry(s.id, "You", text, r.id);
+    this.event("run.queued", r.id);
+    return { subjectId: s.id, runId: r.id };
+  }
+}

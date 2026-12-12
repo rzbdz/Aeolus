@@ -1,0 +1,60 @@
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    sync::mpsc::Sender,
+    time::Duration,
+};
+
+fn connect() -> std::io::Result<UnixStream> {
+    let s = UnixStream::connect(std::env::var("AEOLUS_SOCKET").unwrap_or_default())?;
+    s.set_read_timeout(Some(Duration::from_secs(4)))?;
+    s.set_write_timeout(Some(Duration::from_secs(4)))?;
+    Ok(s)
+}
+pub fn call(path: &str, body: Option<Value>) -> Result<Value, String> {
+    let mut s = connect().map_err(|e| e.to_string())?;
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let raw = body.map(|v| v.to_string()).unwrap_or_default();
+    write!(s,"{method} /v1/{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{raw}",raw.len()).map_err(|e|e.to_string())?;
+    let mut text = String::new();
+    s.read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(text.split_once("\r\n\r\n").ok_or("No response")?.1)
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(e.to_owned());
+    }
+    Ok(v)
+}
+fn stream(tx: &Sender<Value>) -> Option<()> {
+    let snap = call("snapshot", None).ok()?;
+    let mut seq = snap["throughSeq"].as_u64()?;
+    tx.send(snap).ok()?;
+    let mut sock = connect().ok()?;
+    sock.set_read_timeout(None).ok()?;
+    write!(
+        sock,
+        "GET /v1/events/stream HTTP/1.0\r\nHost: localhost\r\nLast-Event-ID: {seq}\r\n\r\n"
+    )
+    .ok()?;
+    for line in BufReader::new(sock).lines() {
+        let line = line.ok()?;
+        if let Some(id) = line.strip_prefix("id: ")
+            && id.parse::<u64>().ok()? > seq
+        {
+            let snap = call("snapshot", None).ok()?;
+            seq = snap["throughSeq"].as_u64()?;
+            tx.send(snap).ok()?;
+        }
+    }
+    None
+}
+pub fn listen(tx: Sender<Value>) {
+    loop {
+        stream(&tx);
+        if tx.send(Value::Null).is_err() {
+            break;
+        };
+        std::thread::sleep(Duration::from_secs(1))
+    }
+}

@@ -1,0 +1,122 @@
+import { request } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { socket, id } from "../core/config.ts";
+const [cmd = "tui", target, ...rest] = process.argv.slice(2);
+function call(path: string, b?: object) {
+  return new Promise<any>((resolve, reject) => {
+    const req = request(
+      { socketPath: socket, path: "/v1/" + path, method: b ? "POST" : "GET" },
+      (res) => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", (s) => (data += s));
+        res.on("end", () => {
+          try {
+            const out = JSON.parse(data);
+            out.error ? reject(Error(out.error)) : resolve(out);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(b ? JSON.stringify({ ...b, requestId: id() }) : undefined);
+  });
+}
+async function start() {
+  try {
+    await call("health");
+    return;
+  } catch {}
+  const p = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../daemon.ts", import.meta.url))],
+    { detached: true, stdio: "ignore" },
+  );
+  p.unref();
+  for (let i = 0; i < 60; i++) {
+    await wait(100);
+    try {
+      await call("health");
+      return;
+    } catch {}
+  }
+  throw Error(
+    "Startup failed. Run aeolus daemon in the foreground for details",
+  );
+}
+async function main() {
+  if (cmd === "daemon") {
+    if (target === "stop") return call("daemon/stop", {});
+    if (target === "start") return start();
+    if (target === "status") return call("health");
+    if (target) throw Error("usage: aeolus daemon [start|stop|status]");
+    await import("../daemon.ts");
+    return;
+  }
+  if (cmd === "tui") {
+    const dir = fileURLToPath(new URL("../../tui/", import.meta.url));
+    const exe = dir + "target/debug/aeolus-tui";
+    await start();
+    const r = spawnSync(
+      existsSync(exe) ? exe : "cargo",
+      existsSync(exe)
+        ? []
+        : ["run", "--locked", "--quiet", "--manifest-path", dir + "Cargo.toml"],
+      { stdio: "inherit", env: { ...process.env, AEOLUS_SOCKET: socket } },
+    );
+    if (r.error) throw r.error;
+    process.exitCode = r.status ?? 1;
+    return;
+  }
+  if (cmd === "status") return call("snapshot");
+  const text = rest.join(" ");
+  if (cmd === "ask") {
+    const message = [target, ...rest].join(" ");
+    if (!message.trim()) throw Error("usage: aeolus ask TEXT");
+    return call("mainstage/send", { text: message });
+  }
+  if (cmd === "new") {
+    if (
+      !target ||
+      !text.trim() ||
+      !(isAbsolute(target) || target.startsWith("~/"))
+    )
+      throw Error(
+        "usage: aeolus new DIR TEXT (use an absolute path or ~/ prefix)",
+      );
+    const cwd = target.startsWith("~/") ? homedir() + target.slice(1) : target;
+    return call("subjects", { cwd, text });
+  }
+  if (target && /^[\w-]+$/.test(target)) {
+    if (cmd === "send" && text.trim())
+      return call(`subjects/${target}/send`, { text });
+    if (cmd === "rotate" && !rest.length)
+      return call(`subjects/${target}/rotate`, {});
+    if (cmd === "cancel" && !rest.length)
+      return call(`runs/${target}/cancel`, {});
+    if (cmd === "answer" && text.trim()) {
+      const { questionId } = await call(`runs/${target}`);
+      if (!questionId) throw Error("This run has no pending question");
+      return call(`runs/${target}/answer`, { text, questionId });
+    }
+    if (cmd === "resolve" && text === "--confirmed-stopped")
+      return call(`runs/${target}/resolve`, { confirmStopped: true });
+  }
+  throw Error(
+    "usage: aeolus [tui|daemon [start|stop|status]|status|ask TEXT|new DIR TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
+  );
+}
+try {
+  const result = await main();
+  if (result) console.log(JSON.stringify(result, null, 2));
+} catch (e) {
+  console.error(String(e));
+  process.exitCode = 1;
+}

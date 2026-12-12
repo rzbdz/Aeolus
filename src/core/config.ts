@@ -1,0 +1,126 @@
+import { loadModels } from "./models.ts";
+import { dirname, isAbsolute } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve, join } from "node:path";
+import { execFileSync } from "node:child_process";
+export const home = resolve(
+  process.env.AEOLUS_HOME || join(homedir(), ".local/state/aeolus"),
+);
+export const socket = join(home, "aeolusd.sock");
+export type Executor = { command: string; args: string[] };
+export type Config = {
+  architect: { adapter: string; model?: string };
+  timeoutMs?: number;
+  rotateAfterTurns?: number;
+  contextWindow?: number;
+  models?: ReturnType<typeof loadModels>;
+  executors: Record<string, Executor>;
+  dir: string;
+};
+export const configFile = () =>
+  resolve(
+    process.env.AEOLUS_CONFIG || join(homedir(), ".config/aeolus/config.json"),
+  );
+export function config(file = configFile()): Config {
+  const dir = dirname(file);
+  const raw = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    Object.keys(raw).some(
+      (k) =>
+        ![
+          "architect",
+          "executors",
+          "models",
+          "timeoutMs",
+          "rotateAfterTurns",
+          "contextWindow",
+        ].includes(k),
+    )
+  )
+    throw Error(
+      "Unsupported configuration field. See docs/specs/02-capability-hub.md",
+    );
+  const {
+    architect = { adapter: "claude" },
+    executors = {},
+    timeoutMs,
+    rotateAfterTurns,
+    contextWindow,
+  } = raw;
+  if (
+    typeof architect?.adapter !== "string" ||
+    !architect.adapter.trim() ||
+    (architect.model !== undefined && typeof architect.model !== "string") ||
+    Object.keys(architect).some((k) => !["adapter", "model"].includes(k))
+  )
+    throw Error("Invalid architect configuration");
+  if (!executors || typeof executors !== "object" || Array.isArray(executors))
+    throw Error("Invalid executor configuration");
+  for (const [name, e] of Object.entries<Executor>(executors)) {
+    if (
+      !/^[a-zA-Z0-9_-]+$/.test(name) ||
+      typeof e?.command !== "string" ||
+      !isAbsolute(e.command) ||
+      !Array.isArray(e.args) ||
+      !e.args.every((x) => typeof x === "string")
+    )
+      throw Error(
+        "An executor needs an alias, an absolute command path, and an argument array",
+      );
+  }
+  for (const n of [timeoutMs, rotateAfterTurns, contextWindow])
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
+      throw Error("Configuration values must be positive integers");
+  return {
+    dir,
+    architect,
+    executors,
+    timeoutMs,
+    rotateAfterTurns,
+    contextWindow,
+    models: raw.models === undefined ? undefined : loadModels(dir, raw.models),
+  };
+}
+export function workspace(dir: string) {
+  if (typeof dir !== "string") throw Error("Specify a working directory");
+  if (dir.startsWith("~/")) dir = join(homedir(), dir.slice(2));
+  if (!isAbsolute(dir)) throw Error("Specify an absolute working directory");
+  const cwd = realpathSync(dir);
+  if (!statSync(cwd).isDirectory()) throw Error("Invalid working directory");
+  let key = cwd;
+  try {
+    key = realpathSync(
+      execFileSync("git", ["rev-parse", "--show-toplevel"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim(),
+    );
+  } catch {}
+  const privateDir = (p: string) =>
+    existsSync(p) ? realpathSync(p) : resolve(p);
+  const state = privateDir(home);
+  if (
+    [
+      state,
+      privateDir(join(homedir(), ".config/aeolus")),
+      ...(process.env.AEOLUS_CONFIG ? [privateDir(dirname(configFile()))] : []),
+    ].some((p) => cwd === p || cwd.startsWith(p + "/"))
+  )
+    throw Error("Cannot run in an application data directory");
+  return { cwd, key };
+}
+export const id = () => crypto.randomUUID();
+export function identity(pid: number) {
+  try {
+    const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return fields[0] === "Z" ? undefined : fields[19];
+  } catch {
+    return undefined;
+  }
+}

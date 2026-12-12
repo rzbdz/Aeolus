@@ -1,0 +1,358 @@
+import { test, after } from "node:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import type { Run, Subject, NativeInput } from "../src/core/db.ts";
+
+const root = mkdtempSync(join(tmpdir(), "ae-core-"));
+process.env.AEOLUS_HOME = join(root, "state");
+process.env.AEOLUS_CONFIG = join(root, "config", "config.json");
+const { config, workspace, id, identity, home } =
+  await import("../src/core/config.ts");
+const { Store, earlierRoles } = await import("../src/core/db.ts");
+const { Dispatcher } = await import("../src/control/dispatcher.ts");
+const { base, reconcile } = await import("../src/control/inputs.ts");
+const { rotate } = await import("../src/control/session.ts");
+mkdirSync(home + "/workers", { recursive: true });
+mkdirSync(root + "/config");
+mkdirSync(root + "/project");
+after(() => rmSync(root, { recursive: true, force: true }));
+test("validate configuration and private directories including symlinks", () => {
+  assert.equal(config().architect.adapter, "claude");
+  assert.equal(identity(-1), undefined);
+  const path = process.env.AEOLUS_CONFIG!;
+  for (const bad of [
+    null,
+    [],
+    { extra: "x" },
+    { timeoutMs: 0 },
+    { architect: null },
+    { architect: { adapter: "a", model: 1 } },
+    { executors: null },
+    { executors: { bad: { command: "relative", args: [] } } },
+    { executors: { bad: { command: "/x", args: [1] } } },
+  ]) {
+    writeFileSync(path, JSON.stringify(bad));
+    assert.throws(() => config());
+  }
+  writeFileSync(
+    path,
+    JSON.stringify({
+      architect: { adapter: "test", model: "local" },
+      models: { fast: { model: "x", baseUrl: "https://localhost" } },
+    }),
+  );
+  assert.equal(config().models?.fast.model, "x");
+  symlinkSync(home, root + "/link");
+  for (const bad of [
+    root + "/link",
+    "relative",
+    path,
+    root + "/config",
+    root + "/none",
+  ])
+    assert.throws(() => workspace(bad));
+  assert.equal(workspace(root + "/project").cwd, root + "/project");
+  writeFileSync(path, "{}");
+});
+
+test("schema migration preserves native handles and quarantines unverifiable legacy runs", () => {
+  const legacy = new DatabaseSync(join(home, "state.sqlite"));
+  legacy.exec(
+    "CREATE TABLE subjects(id TEXT PRIMARY KEY,body TEXT);CREATE TABLE runs(id TEXT PRIMARY KEY,body TEXT);PRAGMA user_version=1;",
+  );
+  legacy
+    .prepare("INSERT INTO subjects VALUES(?,?)")
+    .run("old", JSON.stringify({ architect: "legacy", session: "native" }));
+  for (const status of [
+    "running",
+    "queued",
+    "delegated",
+    "waiting",
+    "completed",
+  ])
+    legacy
+      .prepare("INSERT INTO runs VALUES(?,?)")
+      .run(status, JSON.stringify({ id: status, status, mode: "legacy" }));
+  legacy.close();
+  const store = new Store();
+  try {
+    assert.deepEqual(store.subject("old"), {
+      adapter: "claude",
+      session: "native",
+    });
+    assert.equal(store.run("waiting").questionId, "waiting");
+    for (const r of store.active().filter((r) => r.id !== "waiting"))
+      assert.equal(r.status, "uncertain");
+    assert.equal(store.run("completed").status, "completed");
+    assert.throws(() => new Store(), /running/);
+    assert.throws(() =>
+      store.tx(() =>
+        store.once("id", "a", () => {
+          throw Error("rollback");
+        }),
+      ),
+    );
+    assert.deepEqual(
+      store.once("id", "b", () => ({ ok: true })),
+      { ok: true },
+    );
+    assert.throws(() => store.once("", "", () => true));
+    assert.deepEqual(store.events(0), []);
+  } finally {
+    store.db.close();
+  }
+  rmSync(join(home, "state.sqlite"));
+});
+
+test("recover lost workers without retry, reconcile inputs, reject stale rotations", () => {
+  const db = new Store();
+  try {
+    const d = new Dispatcher(db, config());
+    const s: Subject = {
+      id: id(),
+      title: "project",
+      adapter: "claude",
+      session: id(),
+      turns: 1,
+      resume: true,
+      ...workspace(root + "/project"),
+    };
+    db.create(s);
+    const r: Run = {
+      id: id(),
+      subject: s.id,
+      session: s.session,
+      status: "running",
+      attempt: id(),
+      text: "original",
+      notify: true,
+    };
+    db.put("runs", r);
+    const a = { id: r.attempt!, started: 0 };
+    db.put("attempts", a);
+    const input: NativeInput = {
+      id: id(),
+      text: "follow",
+      attempt: r.attempt,
+      run: r.id,
+      subject: s.id,
+      status: "sending",
+    };
+    db.put("inputs", input);
+    assert.throws(() => base({ ...r, attempt: "../bad" }));
+    for (const status of ["queued", "started", "unknown"]) {
+      writeFileSync(
+        base(r) + ".inputs",
+        JSON.stringify({ [input.id]: status }),
+      );
+      reconcile(db, r, false);
+      assert.equal(db.get<NativeInput>("inputs", input.id).status, status);
+    }
+    writeFileSync(base(r) + ".inputs", "{}");
+    d.tick();
+    assert.equal(db.get<NativeInput>("inputs", input.id).status, "unknown");
+    assert.throws(() => rotate(db, s), /Verify outstanding inputs/);
+    assert.equal(db.run(r.id).status, "uncertain");
+    assert.throws(() => d.action("/v1/runs/" + r.id + "/resolve", {}));
+    d.action("/v1/runs/" + r.id + "/resolve", { confirmStopped: true });
+    assert.equal(db.run(r.id).status, "failed");
+    db.entry(s.id, "You", "long".repeat(2000), r.id);
+    assert.throws(() => rotate(db, s), /Handoff/);
+    assert.equal(db.subject(s.id).session, s.session);
+    s.rotatePending = true;
+    db.put("subjects", s);
+    d.tick();
+    assert.equal(db.subject(s.id).rotatePending, false);
+    const queued = db.enqueue(s, "missing");
+    d.cfg.architect.adapter = "unknown";
+    d.tick();
+    assert.equal(db.run(queued.runId).status, "failed");
+    assert.throws(() => d.action("/v1/unknown", {}));
+    assert.throws(() => d.action("/v1/mainstage/send", { text: "?" }));
+  } finally {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  }
+});
+
+test("late cancel preserves a published result, unresolved startup archives the handle", () => {
+  const db = new Store();
+  try {
+    const cfg = config();
+    const d = new Dispatcher(db, cfg);
+    const s: Subject = {
+      id: id(),
+      title: "late",
+      adapter: "claude",
+      session: id(),
+      resume: false,
+      turns: 0,
+      ...workspace(root + "/project"),
+    };
+    db.create(s);
+    const start = () => {
+      const run: Run = {
+        id: id(),
+        attempt: id(),
+        session: s.session,
+        subject: s.id,
+        status: "running",
+        text: "one",
+      };
+      db.put("attempts", { id: run.attempt!, started: 0 });
+      db.put("runs", run);
+      return run;
+    };
+    const a = start();
+    writeFileSync(
+      base(a) + ".done",
+      JSON.stringify({ result: "already saved" }),
+    );
+    d.action("/v1/runs/" + a.id + "/cancel", {});
+    d.observe(db.run(a.id));
+    assert.equal(db.run(a.id).status, "completed");
+    assert.equal(db.run(a.id).result, "already saved");
+    db.put("subjects", s);
+    const b = start();
+    writeFileSync(
+      base(b) + ".done",
+      JSON.stringify({ unconfirmed: true, error: "unverified" }),
+    );
+    d.observe(b);
+    assert.equal(db.run(b.id).status, "uncertain");
+    d.action("/v1/runs/" + b.id + "/resolve", { confirmStopped: true });
+    assert.notEqual(db.subject(s.id).session, s.session);
+    const c = start();
+    writeFileSync(base(c) + ".done", JSON.stringify({ result: "final" }));
+    d.action("/v1/subjects/" + s.id + "/send", { text: "another" });
+    assert.equal(db.run(c.id).status, "completed");
+    assert.equal(db.active().filter((r) => r.subject === s.id).length, 1);
+  } finally {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  }
+});
+
+test("native channel failures never invent acknowledgements or run a second writer", async () => {
+  const db = new Store();
+  try {
+    const d = new Dispatcher(db, config());
+    const s: Subject = {
+      id: id(),
+      title: "test",
+      adapter: "claude",
+      session: id(),
+      resume: true,
+      turns: 1,
+      ...workspace(root + "/project"),
+    };
+    db.create(s);
+    const run: Run = {
+      id: id(),
+      attempt: id(),
+      session: s.session,
+      subject: s.id,
+      status: "running",
+      text: "one",
+    };
+    db.put("runs", run);
+    const send = () =>
+      d.action("/v1/subjects/" + s.id + "/send", { text: "follow" }, true)
+        .inputId!;
+    const early = send();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(db.get<NativeInput>("inputs", early).status, "sending");
+    const first = send();
+    writeFileSync(base(run) + ".sock", "");
+    await new Promise((r) => setTimeout(r, 120));
+    const status = (key: string) => db.get<NativeInput>("inputs", key).status;
+    assert.equal(status(first), "rejected");
+    assert.equal(status(early), "rejected");
+    const second = send();
+    run.cancel = true;
+    db.put("runs", run);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(status(second), "rejected");
+    run.cancel = false;
+    db.put("runs", run);
+    const third = send();
+    writeFileSync(base(run) + ".inputs", "{}");
+    reconcile(db, run, true);
+    assert.equal(status(third), "rejected");
+    assert.equal(db.run(run.id).status, "running");
+  } finally {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  }
+});
+
+test("legacy role labels are translated without renaming user-defined subject titles", () => {
+  const db = new Store();
+  const legacy = [...earlierRoles].find(([, role]) => role === "Console")![0];
+  try {
+    db.db.exec("BEGIN");
+    db.db.prepare("INSERT INTO exchanges VALUES (?, ?)").run("old-turn", "{}");
+    db.entry("old-project", legacy, "A project reply");
+    db.entry("main", legacy, "A console reply", "old-turn");
+    db.entry("main", legacy, "A subject notification", "old-run");
+    assert.deepEqual(
+      db
+        .all<{ role: string }>("entries")
+        .slice(-3)
+        .map((e) => e.role),
+      ["Console", "Console", legacy],
+    );
+  } finally {
+    db.db.exec("ROLLBACK; DELETE FROM owner");
+    db.db.close();
+  }
+});
+
+test("rotation retains constraints when dropping old evidence and reopening a newer schema fails closed", async () => {
+  const { homedir } = await import("node:os");
+  assert.throws(() => workspace(undefined as unknown as string));
+  const cfg = process.env.AEOLUS_CONFIG!;
+  delete process.env.AEOLUS_CONFIG;
+  try {
+    assert.equal(workspace("~/").cwd, homedir());
+  } finally {
+    process.env.AEOLUS_CONFIG = cfg;
+  }
+  const db = new Store();
+  const s: Subject = {
+    id: id(),
+    title: "retain",
+    session: id(),
+    turns: 4,
+    resume: true,
+    adapter: "claude",
+    ...workspace(root + "/project"),
+  };
+  db.create(s);
+  for (let k = 0; k < 5; k++) {
+    const run = db.run(db.enqueue(s, "rule " + k).runId);
+    db.put("runs", {
+      ...run,
+      status: "completed",
+      session: s.session,
+      ended: Date.now(),
+      result: "✓".repeat(550),
+    });
+  }
+  rotate(db, s);
+  const seed = JSON.parse(s.seed!);
+  assert.equal(seed.requests.length, 5);
+  assert(seed.records.length >= 1 && seed.records.length < 5);
+  db.db.exec("DELETE FROM owner;PRAGMA user_version=99");
+  db.db.close();
+  assert.throws(() => new Store(), /newer version/);
+});

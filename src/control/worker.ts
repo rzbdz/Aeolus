@@ -1,0 +1,257 @@
+// A detached worker owns exactly one process group and never opens the database.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import { createServer } from "node:net";
+import { writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
+import {
+  architect,
+  type Spec,
+  type Outcome,
+  type Receipt,
+  type Invocation,
+} from "./harness.ts";
+import { identity } from "../core/config.ts";
+
+export async function runWorker(base: string, spec: Spec, open = architect) {
+  function publish(ext: string, data: unknown) {
+    writeFileSync(base + ".tmp", JSON.stringify(data), { mode: 0o600 });
+    renameSync(base + ".tmp", base + ext);
+  }
+  const receipts: Record<string, Receipt> = Object.create(null);
+  const cancelled = () => existsSync(base + ".cancel");
+  let invocation: Omit<Invocation, "read"> & {
+    live: boolean;
+    read?: Invocation["read"];
+  };
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    if (cancelled()) throw Error("cancelled");
+    invocation = spec.executor
+      ? {
+          bin: spec.executor.command,
+          args: spec.executor.args,
+          live: false,
+          cancel: "SIGTERM",
+          input: (_, prompt) => prompt,
+        }
+      : open(spec);
+    child = spawn(invocation.bin, invocation.args, {
+      detached: true,
+      stdio: "pipe",
+    });
+  } catch (error) {
+    if (!spec.executor) publish(".inputs", { [spec.commandId]: "rejected" });
+    publish(".done", { result: "", error: String(error) });
+    return;
+  }
+  const pid = child.pid;
+  publish(".pid", { pid, birth: pid && identity(pid) });
+  let closing = false,
+    stopped = "",
+    err = "",
+    output = "";
+  let outcome: Outcome | undefined;
+  let conflict = false;
+  const replies: NonNullable<Outcome["replies"]> = [];
+  let last: string[] = [];
+  // These sets contain identifiers only. Input bytes go directly to the CLI.
+  const sent = new Set<string>();
+  const answered = new Set<string>();
+  const pending = () =>
+    [...sent].some(
+      (id) =>
+        receipts[id] !== "rejected" &&
+        (receipts[id] !== "completed" || !answered.has(id)),
+    );
+  function send(id: string, prompt: string) {
+    if (sent.has(id) || Object.hasOwn(receipts, id)) return;
+    if (closing || cancelled() || !child.stdin.writable || !pid) {
+      receipts[id] = "rejected";
+      publish(".inputs", receipts);
+      return;
+    }
+    sent.add(id);
+    child.stdin.write(invocation.input(id, prompt));
+  }
+  const server = createServer((socket) => {
+    let raw = "";
+    socket.setEncoding("utf8");
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on("error", () => socket.destroy());
+    function consume(b: string) {
+      raw += b;
+      if (!raw.includes("\n")) return;
+      socket.off("data", consume);
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        socket.destroy();
+        return;
+      }
+      if (
+        typeof data?.commandId === "string" &&
+        typeof data.prompt === "string"
+      )
+        send(data.commandId, data.prompt);
+      socket.end();
+    }
+    socket.on("data", consume);
+  });
+  let drained: Promise<void> | undefined;
+  function closeInput() {
+    if (closing) return;
+    closing = true;
+    if (server.listening)
+      drained = new Promise((resolve) => server.close(() => resolve()));
+    child.stdin.end();
+  }
+  const signal = (sig: NodeJS.Signals) => {
+    if (pid)
+      try {
+        process.kill(-pid, sig);
+      } catch {}
+  };
+  let timer: NodeJS.Timeout | undefined;
+  function stop(reason: string) {
+    if (stopped) return;
+    stopped = reason;
+    closeInput();
+    signal(invocation.cancel);
+    timer = setTimeout(() => signal("SIGKILL"), 2000);
+  }
+  const cancel = () => stop("cancelled");
+  process.on("SIGTERM", cancel);
+  const start = Date.now();
+  const check = setInterval(() => {
+    if (cancelled()) cancel();
+    if (Date.now() - start >= spec.timeoutMs) stop("timeout");
+  }, 100);
+  child.on("error", (e) => {
+    err = e.message;
+  });
+  child.stdin.on("error", () => {
+    if (!closing) stop("Input channel disconnected");
+  });
+  child.stderr.on("data", (b) => {
+    err = (err + b).slice(-1200);
+  });
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    if (!invocation.read) {
+      output = (output + line + "\n").slice(-64000);
+      return;
+    }
+    const event = invocation.read(line);
+    if (!event) return;
+    if (event.type === "progress") {
+      publish(".progress", { text: event.text });
+      return;
+    }
+    if (event.type === "receipt") {
+      const { id, state } = event;
+      if (!sent.has(id)) return;
+      if (
+        receipts[id] === "rejected" ||
+        receipts[id] === "completed" ||
+        (receipts[id] === "started" && state === "queued")
+      )
+        return;
+      receipts[id] = state;
+      publish(".inputs", receipts);
+      // A refused follow-up must not terminate the active command.
+      if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
+    } else {
+      const ids =
+        event.commandIds ??
+        [...sent].filter(
+          (id) =>
+            !answered.has(id) &&
+            ["started", "completed"].includes(receipts[id]),
+        );
+      if (ids.some((id) => !sent.has(id))) return;
+      if (outcome) {
+        replies.push({ commandIds: last, text: outcome.result });
+        if (outcome.delegate || outcome.question || outcome.error)
+          conflict = true;
+      }
+      outcome = event.outcome;
+      last = ids;
+      for (const id of ids) answered.add(id);
+    }
+    // Tool-interleaved inputs may complete before a shared result, or after it.
+    if (outcome && !pending()) closeInput();
+  });
+
+  const exit = new Promise<number | null>((resolve) =>
+    child.on("close", resolve),
+  );
+  if (invocation.live) {
+    server.on("error", () => stop("Cannot listen for additional input"));
+    server.listen(base + ".sock", () => {
+      if (server.listening) chmodSync(base + ".sock", 0o600);
+    });
+    send(spec.commandId, spec.prompt);
+  } else child.stdin.end(invocation.input(spec.commandId, spec.prompt));
+
+  const code = await exit;
+  closeInput();
+  clearInterval(check);
+  process.off("SIGTERM", cancel);
+  await drained;
+  function groupAlive() {
+    if (!pid) return false;
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  }
+  if (timer && groupAlive()) signal("SIGKILL");
+  clearTimeout(timer);
+  const alive = groupAlive();
+  if (spec.executor && output.trim()) outcome = { result: output.trim() };
+  if (invocation.live) {
+    for (const id of sent)
+      if (receipts[id] !== "completed" && receipts[id] !== "rejected")
+        receipts[id] = "unknown";
+    publish(".inputs", receipts);
+  }
+  const unconfirmed =
+    alive ||
+    conflict ||
+    (!stopped && pending()) ||
+    (stopped !== "cancelled" && Object.values(receipts).includes("unknown"));
+  let error = stopped || outcome?.error;
+  if (pid && receipts[spec.commandId] === "rejected")
+    error = "CLI rejected the input";
+  if (alive) error = "Child processes remain. Check the run.";
+  else if (conflict)
+    error =
+      "Additional input conflicts with a handoff, question, or error. Check the run.";
+  else if (!error && (code !== 0 || !outcome))
+    error = err || "Missing run result";
+  else if (!error && unconfirmed)
+    error = "Check native input or reply delivery";
+  const done: Outcome = error
+    ? {
+        result: outcome?.result ?? "",
+        error,
+        usage: outcome?.usage,
+        context: outcome?.context,
+      }
+    : outcome!;
+  if (last.length) done.commandIds = last;
+  if (unconfirmed) done.unconfirmed = true;
+  if (error && outcome?.result && outcome.result !== error && !spec.executor)
+    replies.push({ commandIds: last, text: outcome.result });
+  if (replies.length) done.replies = replies;
+  publish(".done", done);
+}
+
+if (import.meta.main) {
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) input += chunk;
+  await runWorker(process.argv[2], JSON.parse(input));
+}

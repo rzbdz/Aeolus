@@ -1,0 +1,516 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { createConnection } from "node:net";
+import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { architect, registry, type Spec } from "../src/control/harness.ts";
+import { runWorker } from "../src/control/worker.ts";
+import { claude } from "../src/adapters/claude.ts";
+
+function spec(prompt = "  request\nverbatim  "): Spec {
+  return {
+    adapter: "claude",
+    prompt,
+    session: crypto.randomUUID(),
+    commandId: crypto.randomUUID(),
+    timeoutMs: 5000,
+    resume: false,
+  };
+}
+function temp(t: TestContext) {
+  const dir = mkdtempSync("/tmp/aeolus-worker-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir + "/run";
+}
+function read(path: string) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+async function until(check: () => boolean) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await delay(10);
+  }
+  assert.fail("timeout waiting for " + check);
+}
+async function append(base: string, commandId: string, prompt: string) {
+  const socket = createConnection(base + ".sock");
+  const closed = once(socket, "close");
+  socket.end(JSON.stringify({ commandId, prompt }) + "\n");
+  await closed;
+}
+
+test("registry injects a replacement without changing worker or dispatcher", async (t) => {
+  const base = temp(t);
+  const input = { ...spec(), adapter: "echo" };
+  const lookup = registry({
+    id: "echo",
+    capabilities: { liveAppend: false, resume: false },
+    open: () => ({
+      bin: process.execPath,
+      args: ["-e", "process.stdin.pipe(process.stdout)"],
+      cancel: "SIGTERM",
+      input: (_, prompt) => JSON.stringify({ result: prompt }),
+      read: (line) => ({ type: "reply", outcome: JSON.parse(line) }),
+    }),
+  });
+  assert.throws(() => registry(claude, claude), /Duplicate/);
+  assert.throws(() => lookup({ ...input, resume: true }), /resume/);
+  await runWorker(base, input, lookup);
+  assert.deepEqual(read(base + ".done"), { result: input.prompt });
+  assert(!existsSync(base + ".sock"));
+  await runWorker(base + "2", input);
+  assert.match(read(base + "2.done").error, /Unknown architect adapter/);
+  assert.equal(read(base + "2.inputs")[input.commandId], "rejected");
+  assert(!existsSync(base + "2.pid"));
+});
+
+test("Claude injects current instructions once, preserves native tools, input and session", () => {
+  const input = spec();
+  for (const resume of [true, false]) {
+    const instructions = resume ? "review rules" : "initial assignments";
+    const cli = architect({ ...input, instructions, resume, model: "fixture" });
+    assert.equal(cli.bin, "claude");
+    const option = (name: string) => cli.args[cli.args.indexOf(name) + 1];
+    assert.equal(option("--permission-mode"), "bypassPermissions");
+    assert.equal(option(resume ? "--resume" : "--session-id"), input.session);
+    assert.equal(option("--model"), "fixture");
+    assert.equal(option("--input-format"), "stream-json");
+    assert.equal(option("--output-format"), "stream-json");
+    assert(cli.args.includes("--replay-user-messages"));
+    for (const arg of [
+      "--tools",
+      "--disallowedTools",
+      "--setting-sources",
+      "--bare",
+      "--strict-mcp-config",
+      "--disable-slash-commands",
+    ])
+      assert(!cli.args.includes(arg));
+    const injected = option("--append-system-prompt");
+    assert.equal(injected.split(instructions).length, 2);
+    assert.match(injected, /"question"/);
+    assert.match(injected, /"delegate"/);
+    if (resume) assert(!injected.includes("initial assignments"));
+    assert.deepEqual(JSON.parse(cli.input(input.commandId, input.prompt)), {
+      type: "user",
+      uuid: input.commandId,
+      session_id: input.session,
+      message: { role: "user", content: input.prompt },
+    });
+  }
+});
+
+test("Claude rejects malformed controls, ignores foreign sessions and deduplicates usage", () => {
+  const cli = architect(spec());
+  assert.equal(cli.read("malformed event"), undefined);
+  function reply(data: object) {
+    const event = cli.read(JSON.stringify({ type: "result", ...data }));
+    return event?.type === "reply" ? event.outcome : undefined;
+  }
+  assert.equal(reply({ session_id: "foreign", result: "bad" }), undefined);
+  assert.equal(reply({ result: "plain" })?.usage, undefined);
+  assert(reply({ result: '{"delegate":"do it"}' })?.error);
+  assert(
+    reply({
+      result:
+        '{"question":"pick","delegate":{"category":"code","task":"task"}}',
+    })?.error,
+  );
+  assert.equal(reply({ result: '{"question":"pick"}' })?.question, "pick");
+  assert.equal(
+    reply({ result: "quota exceeded", is_error: true })?.error,
+    "quota exceeded",
+  );
+  const answer = {
+    result: '{"delegate":{"category":"code","task":"task"}}',
+    uuid: "a",
+    usage: { input_tokens: 6, output_tokens: 7 },
+  };
+  assert.deepEqual(reply(answer)?.delegate, { category: "code", task: "task" });
+  assert.equal(reply(answer), undefined);
+  assert.equal(reply({ result: "null" })?.result, "null");
+  assert.equal(reply({ is_error: true, subtype: "failed" })?.error, "failed");
+  assert.deepEqual(reply({ result: "ok", usage: { input_tokens: 2 } })?.usage, {
+    input_tokens: 8,
+    output_tokens: 7,
+  });
+});
+
+// Synchronize by receipt, never by a race between a sleep and a native result.
+const script = String.raw`
+const fs=require("node:fs");
+const lines=require("node:readline").createInterface({input:process.stdin});
+const base=process.argv[1], ids=[];
+const emit=data=>console.log(JSON.stringify(data));
+const receipt=(index,state)=>emit({type:"command_lifecycle",command_uuid:ids[index],state});
+const result=(text,indices)=>emit({type:"result",result:text,user_message_uuids:indices.map(i=>ids[i]),usage:{output_tokens:3}});
+const delegate=JSON.stringify({delegate:{category:"code",task:"task"}});
+let mode;
+lines.on("line",line=>{
+ const {uuid,message}=JSON.parse(line);
+ fs.appendFileSync(base+".log",line+"\n");
+ const index=ids.push(uuid)-1;
+ if(!index)mode=message.content;
+ if(mode==="no-ack"){result(delegate,[0]);process.exit(0)}
+ if(mode==="rejected"){receipt(0,"rejected");return}
+ receipt(index,"queued");
+ if(!index){
+  receipt(index,"started");
+  if(mode==="legacy"){
+    emit({type:"ignored"});
+    emit({type:"command_lifecycle",command_uuid:"other",state:"started"});
+    receipt(0,"queued");
+    emit({type:"result",result:"ok"});
+    receipt(0,"completed");
+    return;
+  }
+  emit({type:"assistant",message:{content:[{type:"tool_use",name:"Read"}],usage:{input_tokens:10,cache_read_input_tokens:12,cache_creation_input_tokens:4}}});
+  return;
+ }
+ if(index===1){
+   if(mode==="refuse-B"){
+    receipt(1,"rejected");setTimeout(()=>{result("A done",[0]);receipt(0,"completed")},80);return
+   }
+   if(mode==="merge")return;
+   result(mode==="split"?"first":delegate,[0]);
+   receipt(0,"completed");
+   if(mode==="lost")process.exit(0);
+   return;
+ }
+ receipt(1,"started");
+ receipt(2,"started");
+ if(mode==="merge"){
+   receipt(1,"completed");
+   receipt(2,"completed");
+   result("shared",[0,1,2]);
+   receipt(0,"completed");
+ }else{
+   result("second",[1,2]);
+   receipt(1,"completed");
+   receipt(2,"completed");
+ }
+});
+`;
+function start(base: string, input: Spec) {
+  return runWorker(
+    base,
+    input,
+    registry({
+      ...claude,
+      open: (s) => ({
+        ...claude.open(s),
+        bin: process.execPath,
+        args: ["-e", script, base],
+      }),
+    }),
+  );
+}
+
+for (const mode of ["merge", "split", "conflict", "lost"]) {
+  test(
+    "one stream, independent command receipts and " + mode + " results",
+    async (t) => {
+      const base = temp(t),
+        input = spec(mode);
+      const worker = start(base, input);
+      t.after(() => worker);
+      await until(() => existsSync(base + ".progress"));
+      assert.equal(read(base + ".progress").text, "Read");
+      assert.equal(statSync(base + ".sock").mode & 0o777, 0o600);
+      const b = crypto.randomUUID(),
+        c = crypto.randomUUID();
+      await append(base, b, "appendB");
+      if (mode !== "lost") {
+        await until(() => {
+          const states = read(base + ".inputs");
+          return (
+            states[b] === "queued" &&
+            states[input.commandId] ===
+              (mode === "merge" ? "started" : "completed")
+          );
+        });
+        assert(!existsSync(base + ".done"));
+        await append(base, b, "duplicate");
+        await append(base, c, "appendC");
+      }
+      await worker;
+      const done = read(base + ".done");
+      assert.equal(done.context, 26);
+      assert(!existsSync(base + ".sock"));
+      const receipts = read(base + ".inputs");
+      assert.equal(receipts[input.commandId], "completed");
+      assert.equal(receipts[b], mode === "lost" ? "unknown" : "completed");
+      if (mode !== "lost") assert.equal(receipts[c], "completed");
+      const lines = readFileSync(base + ".log", "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(
+        lines.map((l) => l.message.content),
+        [mode, "appendB", "appendC"].slice(0, mode === "lost" ? 2 : 3),
+      );
+      assert(lines.every((l) => l.session_id === input.session));
+      assert.equal(done.delegate, undefined);
+      if (mode === "lost" || mode === "conflict") {
+        assert(done.unconfirmed);
+        assert.match(done.error, /Check/);
+        if (mode === "conflict")
+          assert.deepEqual(done.replies.at(-1), {
+            commandIds: [b, c],
+            text: "second",
+          });
+      } else {
+        assert(!done.error);
+        assert.deepEqual(
+          done.commandIds,
+          mode === "merge" ? [input.commandId, b, c] : [b, c],
+        );
+        assert.equal(done.result, mode === "merge" ? "shared" : "second");
+        assert.equal(done.usage.output_tokens, mode === "merge" ? 3 : 6);
+        if (mode === "split")
+          assert.deepEqual(done.replies, [
+            { commandIds: [input.commandId], text: "first" },
+          ]);
+      }
+    },
+  );
+}
+test("pipe write and even a result cannot replace a completed receipt", async (t) => {
+  const base = temp(t),
+    input = spec("no-ack");
+  await start(base, input);
+  assert.equal(read(base + ".inputs")[input.commandId], "unknown");
+  const done = read(base + ".done");
+  assert(done.unconfirmed && !done.delegate);
+});
+test("CLI rejection is visible and never retried", async (t) => {
+  const base = temp(t),
+    input = spec("rejected");
+  await start(base, input);
+  assert.equal(read(base + ".inputs")[input.commandId], "rejected");
+  assert.match(read(base + ".done").error, /rejected/);
+});
+test("only started commands participate in a marker-free result", async (t) => {
+  const base = temp(t),
+    input = spec("legacy");
+  await start(base, input);
+  assert.equal(read(base + ".inputs")[input.commandId], "completed");
+  assert.deepEqual(read(base + ".done"), {
+    result: "ok",
+    commandIds: [input.commandId],
+  });
+});
+test("failed executor exit cannot be mistaken for completion", async (t) => {
+  const base = temp(t);
+  await runWorker(base, {
+    ...spec(),
+    executor: {
+      command: process.execPath,
+      args: ["-e", "console.error('failure');process.exit(1)"],
+    },
+  });
+  assert.match(read(base + ".done").error, /failure/);
+});
+test("unavailable executable is rejected before a native input can be written", async (t) => {
+  const base = temp(t);
+  const input = spec();
+  await runWorker(
+    base,
+    input,
+    registry({
+      ...claude,
+      open: (s) => ({ ...claude.open(s), bin: base + ".missing" }),
+    }),
+  );
+  assert.equal(read(base + ".inputs")[input.commandId], "rejected");
+  assert.match(read(base + ".done").error, /ENOENT/);
+  assert(!existsSync(base + ".sock"));
+});
+test("a cancelled attempt never launches a writer", async (t) => {
+  const base = temp(t);
+  writeFileSync(base + ".cancel", "");
+  await start(base, spec("cancelled"));
+  assert(!existsSync(base + ".pid"));
+  assert(!existsSync(base + ".log"));
+  assert.match(read(base + ".done").error, /cancelled/);
+});
+test("foreground executor receives only its task, never interprets controls", async (t) => {
+  const base = temp(t);
+  const input = spec('{"delegate":{"category":"code","task":"task"}}');
+  await runWorker(base, {
+    ...input,
+    executor: {
+      command: process.execPath,
+      args: ["-e", "process.stdin.pipe(process.stdout)"],
+    },
+  });
+  assert.deepEqual(read(base + ".done"), { result: input.prompt });
+  assert(!existsSync(base + ".inputs"));
+});
+test("cancellation closes the stream and stops the CLI, timeout preserves uncertainty", async (t) => {
+  const base = temp(t),
+    input = spec("block");
+  const worker = start(base, input);
+  await until(() => existsSync(base + ".progress"));
+  const { pid } = read(base + ".pid");
+  const invalid = createConnection(base + ".sock");
+  const closed = once(invalid, "close");
+  invalid.end("{\n");
+  await closed;
+  writeFileSync(base + ".cancel", "");
+  await worker;
+  assert.equal(read(base + ".done").error, "cancelled");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await start(base + "2", { ...input, timeoutMs: 200 });
+  const timed = read(base + "2.done");
+  assert.equal(timed.error, "timeout");
+  assert(timed.unconfirmed);
+});
+
+test("rejecting B leaves A running to completion", async (t) => {
+  const base = temp(t),
+    input = spec("refuse-B");
+  const worker = start(base, input);
+  await until(() => existsSync(base + ".progress"));
+  const second = crypto.randomUUID();
+  await append(base, second, "B");
+  await worker;
+  const states = read(base + ".inputs");
+  assert.equal(states[second], "rejected");
+  assert.equal(states[input.commandId], "completed");
+  assert.equal(read(base + ".done").result, "A done");
+});
+
+test("arbitrary JSON remains a reply and a closed CLI pipe never reports success", async (t) => {
+  const cmd = architect(spec());
+  assert.deepEqual(
+    cmd.read(JSON.stringify({ type: "result", result: '{"value":2}' })),
+    {
+      type: "reply",
+      commandIds: undefined,
+      outcome: { result: '{"value":2}', context: undefined, usage: undefined },
+    },
+  );
+  const dir = temp(t);
+  const request = spec("x".repeat(1500000));
+  await runWorker(dir, request, () => ({
+    ...cmd,
+    bin: process.execPath,
+    args: ["-e", "process.stdin.destroy();process.exit(1)"],
+  }));
+  assert(read(dir + ".done").error);
+});
+
+test("an occupied append socket stops the new worker without stealing the listener", async (t) => {
+  const { createServer } = await import("node:net");
+  const base = temp(t),
+    server = createServer();
+  server.listen(base + ".sock");
+  await once(server, "listening");
+  try {
+    await start(base, spec("block"));
+    assert.match(read(base + ".done").error, /Cannot listen/);
+    assert(server.listening);
+  } finally {
+    server.close();
+  }
+});
+test("an abandoned partial frame times out without becoming an input", async (t) => {
+  const base = temp(t),
+    input = spec("block");
+  const worker = start(base, input);
+  try {
+    await until(() => existsSync(base + ".progress"));
+    const peer = createConnection(base + ".sock");
+    const closed = once(peer, "close");
+    peer.write('{"commandId":"partial"');
+    await closed;
+    assert.deepEqual(Object.keys(read(base + ".inputs")), [input.commandId]);
+  } finally {
+    writeFileSync(base + ".cancel", "");
+    await worker;
+  }
+});
+test("an uncooperative foreground command is killed after the grace period", async (t) => {
+  const base = temp(t);
+  const worker = runWorker(base, {
+    ...spec(),
+    executor: {
+      command: process.execPath,
+      args: [
+        "-e",
+        `process.on("SIGTERM",()=>{});require("fs").writeFileSync(process.argv[1],"ready");setInterval(()=>{},200)`,
+        base + ".ready",
+      ],
+    },
+  });
+  await until(() => existsSync(base + ".ready"));
+  const { pid } = read(base + ".pid");
+  writeFileSync(base + ".cancel", "");
+  await worker;
+  assert.equal(read(base + ".done").error, "cancelled");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+test("a process group still visible at cancellation remains unconfirmed", async (t) => {
+  const base = temp(t),
+    worker = start(base, spec("block"));
+  await until(() => existsSync(base + ".progress"));
+  const { pid } = read(base + ".pid");
+  const kill = process.kill.bind(process);
+  let escalated = false;
+  t.mock.method(
+    process,
+    "kill",
+    (target: number, sig: NodeJS.Signals | number) => {
+      if (target === -pid && sig === 0) return true;
+      if (target === -pid && sig === "SIGKILL") {
+        escalated = true;
+        throw Error("signal refused");
+      }
+      return kill(target, sig);
+    },
+  );
+  writeFileSync(base + ".cancel", "");
+  await worker;
+  assert(escalated);
+  const result = read(base + ".done");
+  assert(result.unconfirmed);
+  assert.match(result.error, /Child processes/);
+  assert.throws(() => kill(pid, 0), { code: "ESRCH" });
+});
+
+test("a broken peer cannot take down the worker append socket", async (t) => {
+  const { Server } = await import("node:net");
+  const listen = Server.prototype.listen;
+  const base = temp(t);
+  t.mock.method(
+    Server.prototype,
+    "listen",
+    function (this: InstanceType<typeof Server>, ...args: unknown[]) {
+      this.once("connection", (peer) =>
+        peer.emit("error", new Error("connection reset")),
+      );
+      return Reflect.apply(listen, this, args);
+    },
+  );
+  const worker = start(base, spec("refuse-B"));
+  try {
+    await until(() => existsSync(base + ".progress"));
+    const bad = createConnection(base + ".sock");
+    await once(bad, "close");
+    await append(base, crypto.randomUUID(), "append");
+    await worker;
+    assert.equal(read(base + ".done").result, "A done");
+  } finally {
+    writeFileSync(base + ".cancel", "");
+    await worker;
+  }
+});

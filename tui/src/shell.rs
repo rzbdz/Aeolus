@@ -1,0 +1,601 @@
+use crate::daemon;
+use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers as M};
+use ratatui_textarea::{CursorMove, TextArea};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Default, Copy, Clone)]
+pub enum Focus {
+    Tree,
+    Feed,
+    Read,
+    #[default]
+    Input,
+}
+#[derive(Debug, PartialEq, Copy, Clone)]
+pub enum PaneDirection {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutMenu {
+    Root,
+    Tabs,
+}
+
+#[derive(Default)]
+pub struct Draft {
+    pub id: String,
+    pub(crate) reader: std::cell::RefCell<crate::reader::Reader>,
+    pub details: bool,
+    pub text: TextArea<'static>,
+    // Pin the recipient while typing, even when another client answers a question.
+    recipient: Option<(String, Value)>,
+    retry: Option<(String, Value)>,
+}
+#[derive(Default)]
+pub struct App {
+    pub clipboard: Option<String>,
+    pub data: Value,
+    pub online: bool,
+    pub tabs: Vec<Draft>,
+    pub tab: usize,
+    pub focus: Focus,
+    pub pane_move: Option<PaneDirection>,
+    pub selected: usize,
+    pub tree_open: bool,
+    pub shortcuts: Option<ShortcutMenu>,
+    pub insert_mode: bool,
+    pub preview: Option<Draft>,
+    pub parked: HashMap<String, Draft>,
+    pub origin: Focus,
+    pub feed: bool,
+    pub feed_target: Option<String>,
+    pub pending_delete: bool,
+    pub overlay: String,
+    pub info: String,
+
+    pub directory: TextArea<'static>,
+    pub editing_dir: bool,
+    pub narrow: bool,
+}
+pub fn items(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+impl App {
+    pub fn draft(&self) -> &Draft {
+        self.preview
+            .as_ref()
+            .unwrap_or_else(|| &self.tabs[self.tab])
+    }
+    pub fn draft_mut(&mut self) -> &mut Draft {
+        self.preview
+            .as_mut()
+            .unwrap_or_else(|| &mut self.tabs[self.tab])
+    }
+    pub fn current(&self) -> &str {
+        &self.draft().id
+    }
+    pub fn editor(&self) -> &TextArea<'static> {
+        if self.editing_dir {
+            &self.directory
+        } else {
+            &self.draft().text
+        }
+    }
+    pub fn inserting(&self) -> bool {
+        self.focus == Focus::Input && self.insert_mode
+    }
+    pub fn title(&self, id: &str) -> &str {
+        if id == "main" {
+            return "Console";
+        }
+        items(&self.data["subjects"])
+            .iter()
+            .find(|s| s["id"] == id)
+            .and_then(|s| s["title"].as_str())
+            .unwrap_or("New subject")
+    }
+    pub fn active(&self, id: &str) -> Option<&Value> {
+        items(&self.data["runs"])
+            .iter()
+            .filter(|r| {
+                r["subject"] == id
+                    && matches!(
+                        r["status"].as_str(),
+                        Some("running" | "waiting" | "uncertain" | "queued" | "delegated")
+                    )
+            })
+            .min_by_key(|r| match r["status"].as_str() {
+                Some("waiting" | "uncertain") => 0,
+                Some("delegated") => 1,
+                Some("queued") => 3,
+                _ => 2,
+            })
+    }
+    pub fn group(&self, id: &str) -> usize {
+        match self.active(id).and_then(|r| r["status"].as_str()) {
+            Some("waiting" | "uncertain") => 0,
+            Some(_) => 1,
+            None if items(&self.data["runs"])
+                .iter()
+                .rev()
+                .find(|r| r["subject"] == id && r["parent"].is_null())
+                .is_some_and(|r| r["status"] == "failed") =>
+            {
+                0
+            }
+            None => 2,
+        }
+    }
+    pub fn tree(&self) -> Vec<String> {
+        let mut ids: Vec<_> = items(&self.data["subjects"])
+            .iter()
+            .rev()
+            .filter_map(|s| s["id"].as_str().map(String::from))
+            .collect();
+        ids.sort_by_key(|id| self.group(id));
+        ids
+    }
+    fn focus(&mut self, focus: Focus) {
+        self.draft_mut().reader.get_mut().cancel();
+        self.focus = focus;
+        self.insert_mode = false;
+        self.pending_delete = false;
+        self.info.clear();
+    }
+    fn horizontal(&mut self, direction: PaneDirection) {
+        use PaneDirection::*;
+        // A preview owns the whole interaction surface. Never enter a pane behind it.
+        match (self.focus, direction) {
+            _ if self.preview.is_some() => self.pane_move = Some(direction),
+            (Focus::Tree, Right) | (Focus::Feed, Left) => self.focus(Focus::Read),
+            (Focus::Read | Focus::Input, Left) if self.tree_open && !self.narrow => {
+                self.focus(Focus::Tree)
+            }
+            (Focus::Read | Focus::Input, Right) if self.feed => {
+                self.feed_target = crate::feed::rows(&self.data, self.current())
+                    .first()
+                    .map(|r| r.id.to_owned());
+                self.focus(Focus::Feed)
+            }
+            _ => self.pane_move = Some(direction),
+        }
+    }
+    fn insert(&mut self) {
+        self.focus(Focus::Input);
+        self.insert_mode = true;
+    }
+    fn dismiss(&mut self) {
+        if let Some(draft) = self.preview.take() {
+            self.parked.insert(draft.id.clone(), draft);
+            self.editing_dir = false;
+            self.focus(self.origin);
+        }
+    }
+    pub fn open(&mut self, id: String) {
+        let initial = self.tabs.is_empty();
+        if initial {
+            self.tabs.push(Draft {
+                id: "main".into(),
+                ..Default::default()
+            });
+        }
+        self.dismiss();
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            self.tab = i;
+            self.focus(if initial { Focus::Input } else { Focus::Read });
+        } else {
+            self.origin = self.focus;
+            self.editing_dir = id.is_empty();
+            self.preview = Some(self.parked.remove(&id).unwrap_or_else(|| Draft {
+                id,
+                ..Default::default()
+            }));
+            self.focus(if self.editing_dir {
+                Focus::Input
+            } else {
+                Focus::Read
+            });
+        }
+        if self.preview.is_none() {
+            self.feed_target = None
+        }
+    }
+    fn pin(&mut self) {
+        if !self.current().is_empty()
+            && let Some(d) = self.preview.take()
+        {
+            self.tabs.push(d);
+            self.feed_target = None;
+            self.tab = self.tabs.len() - 1;
+            self.focus(Focus::Read);
+        }
+    }
+    pub fn can_close_tab(&self) -> bool {
+        self.tab != 0 && self.preview.is_none()
+    }
+    fn close_tab(&mut self) {
+        let draft = self.tabs.remove(self.tab);
+        self.parked.insert(draft.id.clone(), draft);
+        self.tab = self.tab.min(self.tabs.len() - 1);
+        self.feed_target = None;
+        self.focus(Focus::Read);
+    }
+    fn cycle(&mut self, forward: bool) {
+        if self.preview.is_some() {
+            self.dismiss();
+            return;
+        }
+        let n = self.tabs.len();
+        self.tab = (self.tab + if forward { 1 } else { n - 1 }) % n;
+        self.feed_target = None;
+        self.focus(Focus::Read)
+    }
+    fn recipient(&self) -> (String, Value) {
+        let id = self.current();
+        if id == "main" {
+            ("mainstage/send".into(), json!({}))
+        } else if id.is_empty() {
+            ("subjects".into(), json!({}))
+        } else if let Some(r) = self.active(id).filter(|r| r["status"] == "waiting") {
+            (
+                format!("runs/{}/answer", r["id"].as_str().unwrap_or("")),
+                json!({"questionId":r["questionId"]}),
+            )
+        } else {
+            (format!("subjects/{id}/send"), json!({}))
+        }
+    }
+    fn cwd(&self) -> Result<String, String> {
+        let dir = self.directory.lines().join("\n");
+        if dir.contains('\n') {
+            return Err("Enter a single-line directory".into());
+        }
+        if let Some(sub) = dir.strip_prefix("~/") {
+            let home = std::env::home_dir().ok_or("Home directory not found")?;
+            return Ok(format!("{}/{sub}", home.display()));
+        }
+        if dir.starts_with('/') {
+            Ok(dir)
+        } else {
+            Err("Use an absolute path or ~/ path".into())
+        }
+    }
+    pub fn request(&mut self) -> Result<(String, Value), String> {
+        let recipient = self.recipient();
+        let (path, mut body) = recipient.clone();
+        if path == "subjects" {
+            body["cwd"] = json!(self.cwd()?);
+        }
+        let draft = self.draft_mut();
+        if let Some(old) = &draft.recipient
+            && old != &recipient
+        {
+            return Err("Pending question changed. Clear the draft and try again.".into());
+        }
+        body["text"] = json!(draft.text.lines().join("\n"));
+        if let Some((route, old)) = &draft.retry
+            && *route == path
+        {
+            body["requestId"] = old["requestId"].clone();
+            if *old == body {
+                return Ok((path, body));
+            }
+        }
+        body["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        draft.retry = Some((path.clone(), body.clone()));
+        Ok((path, body))
+    }
+    fn send(&mut self) -> Result<(), String> {
+        if self.editing_dir {
+            self.cwd()?;
+            self.editing_dir = false;
+            self.focus(Focus::Input);
+            return Ok(());
+        }
+        if self.editor().lines().join("\n").trim().is_empty() {
+            return Ok(());
+        }
+        if !self.online {
+            return Err("Offline. Draft saved.".into());
+        }
+        if self.current() == "main" && self.data["mainstage"] == false {
+            return Err("Console disabled · Press N to start a subject".into());
+        }
+        let (path, body) = self.request()?;
+        let out = daemon::call(&path, Some(body))?;
+        if path == "subjects" {
+            let id = out["subjectId"]
+                .as_str()
+                .ok_or("Missing subject ID. Verify the task before retrying.")?;
+            self.preview = None;
+            self.focus = self.origin;
+            self.directory = TextArea::default();
+            self.open(id.to_string());
+        } else {
+            self.focus(Focus::Input);
+            let draft = self.draft_mut();
+            draft.text = TextArea::default();
+            draft.retry = None;
+            draft.recipient = None;
+        }
+        self.info = match out["delivery"].as_str() {
+            Some("rejected") => "Not delivered",
+            Some("sending") => "",
+            _ => "Accepted",
+        }
+        .into();
+        self.draft_mut().reader = Default::default();
+        Ok(())
+    }
+    fn edit(&mut self, action: impl FnOnce(&mut TextArea<'static>)) {
+        self.info.clear();
+        if self.editing_dir {
+            action(&mut self.directory);
+            return;
+        }
+        let target = self.recipient();
+        let draft = self.draft_mut();
+        action(&mut draft.text);
+        if draft.text.lines().iter().all(String::is_empty) {
+            draft.recipient = None;
+            draft.retry = None;
+        } else {
+            draft.recipient.get_or_insert(target);
+        }
+    }
+    pub fn paste(&mut self, s: &str) {
+        if self.focus == Focus::Input && self.overlay.is_empty() && self.shortcuts.is_none() {
+            self.edit(|t| {
+                t.insert_str(s);
+            });
+        }
+    }
+    fn submit(&mut self) {
+        if let Err(e) = self.send() {
+            self.info = e
+        }
+    }
+    fn draft_motion(&mut self, key: KeyCode) -> bool {
+        use CursorMove as C;
+        let twice = std::mem::take(&mut self.pending_delete);
+        let motion = match key {
+            Char('h') | Left => C::Back,
+            Char('l') | Right => C::Forward,
+            Char('j') | Down => C::Down,
+            Char('k') | Up => C::Up,
+            Char('0') | Home => C::Head,
+            Char('$') | End => C::End,
+            Char('w') => C::WordForward,
+            Char('b') => C::WordBack,
+            Char('x') => {
+                self.edit(|t| {
+                    t.delete_next_char();
+                });
+                return true;
+            }
+            Char('d') => {
+                if twice {
+                    self.edit(|t| {
+                        t.move_cursor(C::Head);
+                        if !t.lines()[t.cursor().0].is_empty() {
+                            t.delete_line_by_end();
+                        }
+                        if t.lines().len() > 1 {
+                            if t.cursor().0 + 1 < t.lines().len() {
+                                t.delete_next_char();
+                            } else {
+                                t.delete_char();
+                                t.move_cursor(C::Head);
+                            }
+                        }
+                    })
+                } else {
+                    self.pending_delete = true
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        self.edit(|t| t.move_cursor(motion));
+        true
+    }
+    pub fn key(&mut self, k: KeyEvent) -> bool {
+        if self.tabs.is_empty() {
+            self.open("main".into())
+        }
+        if k.modifiers.contains(M::CONTROL) && k.code == Char('c') {
+            return true;
+        }
+        if !self.overlay.is_empty() {
+            if self.overlay == "Inbox" {
+                let ids = self.tree();
+                let n = ids.iter().take_while(|id| self.group(id) == 0).count();
+                self.selected = self.selected.min(n.saturating_sub(1));
+                match k.code {
+                    Down | Char('j') => {
+                        self.selected = (self.selected + 1).min(n.saturating_sub(1));
+                        return false;
+                    }
+                    Up | Char('k') => {
+                        self.selected = self.selected.saturating_sub(1);
+                        return false;
+                    }
+                    Enter if n > 0 => self.open(ids[self.selected].clone()),
+                    _ => {}
+                }
+            }
+            self.overlay.clear();
+            return false;
+        }
+        if let Some(menu) = self.shortcuts {
+            if !k.modifiers.is_empty() {
+                return false;
+            }
+            match (menu, k.code) {
+                (ShortcutMenu::Root, Char('b')) if self.can_close_tab() => {
+                    self.shortcuts = Some(ShortcutMenu::Tabs);
+                    return false;
+                }
+                (ShortcutMenu::Tabs, Char('d')) if self.can_close_tab() => self.close_tab(),
+                (ShortcutMenu::Root, Char('e')) if self.preview.is_none() => {
+                    self.tree_open = if self.narrow {
+                        self.focus != Focus::Tree
+                    } else {
+                        !self.tree_open
+                    };
+                    if !self.tree_open {
+                        self.focus(Focus::Read)
+                    } else if self.narrow {
+                        self.focus(Focus::Tree)
+                    }
+                }
+                (ShortcutMenu::Root, Char('f')) if self.preview.is_none() => {
+                    self.feed = !self.feed;
+                    self.feed_target = None;
+                    if !self.feed && self.focus == Focus::Feed {
+                        self.focus(Focus::Read)
+                    }
+                }
+                (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),
+                (ShortcutMenu::Root, Char('n')) => {
+                    self.selected = 0;
+                    self.overlay = "Inbox".into()
+                }
+                (_, Esc) => {}
+                _ => return false,
+            }
+            self.shortcuts = None;
+            return false;
+        }
+        if k.modifiers.contains(M::CONTROL) {
+            match k.code {
+                Char('k') => self.focus(Focus::Read),
+                Char('j') if self.focus == Focus::Input => self.insert(),
+                Char('j') => self.focus(Focus::Input),
+                Char('h') => self.horizontal(PaneDirection::Left),
+                Char('l') => self.horizontal(PaneDirection::Right),
+                _ => {}
+            }
+            return false;
+        }
+        if self.inserting() {
+            match k.code {
+                Esc => self.focus(Focus::Input),
+                Enter if k.modifiers.is_empty() => self.submit(),
+                Enter => self.edit(|t| t.insert_newline()),
+                _ => self.edit(|t| {
+                    t.input(k);
+                }),
+            }
+            return false;
+        }
+        if self.focus == Focus::Read {
+            use crate::reader::Action;
+            match self.draft_mut().reader.get_mut().key(k.code) {
+                Action::Pass => {}
+                Action::Handled => {
+                    self.info.clear();
+                    return false;
+                }
+                Action::Missing => {
+                    self.info = "Nothing to copy".into();
+                    return false;
+                }
+                Action::Copy(text) => {
+                    if text.len() > 1024 * 1024 {
+                        self.info = "Selection exceeds 1 MiB".into();
+                    } else {
+                        self.info = "Sent to clipboard".into();
+                        self.clipboard = Some(text);
+                    }
+                    return false;
+                }
+            }
+        }
+        if self.focus == Focus::Input && self.draft_motion(k.code) {
+            return false;
+        }
+        match k.code {
+            Char(' ') => self.shortcuts = Some(ShortcutMenu::Root),
+            Char('i' | 'a') => {
+                if k.code == Char('a') && self.focus == Focus::Input {
+                    self.edit(|t| t.move_cursor(CursorMove::Forward))
+                }
+                self.insert()
+            }
+            Char('p') if self.preview.is_some() => self.pin(),
+            Esc | Char('q') if self.preview.is_some() => self.dismiss(),
+            Esc => self.focus(Focus::Read),
+            Char('q') if self.focus == Focus::Tree => {
+                self.tree_open = false;
+                self.focus(Focus::Read)
+            }
+            Char('q') => return true,
+            Char('N') => self.open(String::new()),
+            Char('H') | BackTab => self.cycle(false),
+            Char('L') | Tab => self.cycle(true),
+            Enter if self.focus == Focus::Input => self.submit(),
+            Char('j' | 'k') | Down | Up | Enter if self.focus == Focus::Feed => {
+                let rows = crate::feed::rows(&self.data, &self.tabs[self.tab].id);
+                let last = rows.len().saturating_sub(1);
+                let index = crate::feed::selection(&rows, self.feed_target.as_deref());
+                match k.code {
+                    Enter => {
+                        if let Some(row) = rows.get(index) {
+                            self.open(row.subject.to_owned())
+                        }
+                    }
+                    _ => {
+                        let next = if matches!(k.code, Up | Char('k')) {
+                            index.saturating_sub(1)
+                        } else {
+                            (index + 1).min(last)
+                        };
+                        self.feed_target = rows.get(next).map(|row| row.id.to_owned());
+                    }
+                }
+            }
+            Char('j') | Down if self.focus == Focus::Tree => {
+                self.selected = (self.selected + 1).min(self.tree().len().saturating_sub(1))
+            }
+            Char('k') | Up if self.focus == Focus::Tree => {
+                self.selected = self.selected.saturating_sub(1)
+            }
+            Enter if self.focus == Focus::Tree => {
+                if let Some(id) = self.tree().get(self.selected) {
+                    self.open(id.clone())
+                }
+            }
+            Enter if self.current() == "main" => {
+                if let Some(id) = items(&self.data["exchanges"])
+                    .iter()
+                    .rev()
+                    .find_map(|x| x["subject"].as_str())
+                {
+                    self.open(id.to_owned())
+                }
+            }
+            Enter => self.draft_mut().details = !self.draft().details,
+            Char('R') | Char('X') if !self.current().is_empty() && self.current() != "main" => {
+                let path = if k.code == Char('R') {
+                    format!("subjects/{}/rotate", self.current())
+                } else if let Some(r) = self.active(self.current()) {
+                    format!("runs/{}/cancel", r["id"].as_str().unwrap())
+                } else {
+                    return false;
+                };
+                self.info = daemon::call(
+                    &path,
+                    Some(json!({"requestId":uuid::Uuid::new_v4().to_string()})),
+                )
+                .map(|_| "Accepted".to_string())
+                .unwrap_or_else(|e| e)
+            }
+            _ => {}
+        }
+        false
+    }
+}

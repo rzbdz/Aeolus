@@ -1,0 +1,116 @@
+import { id, type Config } from "../core/config.ts";
+import type { Run, Store, Subject, Entry } from "../core/db.ts";
+
+export function finish(
+  db: Store,
+  r: Run,
+  status: "completed" | "failed" | "cancelled" | "waiting" | "uncertain",
+  message: string,
+  commandIds?: string[],
+) {
+  r.status = status;
+  r.progress = undefined;
+  if (status !== "waiting" && status !== "uncertain") r.ended = Date.now();
+  if (status !== "waiting") {
+    r.result = message;
+    r.question = r.questionId = undefined;
+  }
+  db.put("runs", r);
+  const role = r.parent
+    ? "Execution result"
+    : status === "uncertain"
+      ? "Needs review"
+      : "Architect";
+  db.entry(r.subject, role, message, r.id, undefined, commandIds);
+  if (r.notify)
+    db.entry(
+      "main",
+      db.subject(r.subject).title,
+      message.slice(-1800),
+      r.id,
+      undefined,
+      commandIds,
+    );
+  db.event("run." + status, r.id);
+}
+export function projected(text: string) {
+  let tokens = 0;
+  for (const c of text) tokens += c.codePointAt(0)! < 128 ? 1 / 3 : 1.25;
+  return Math.ceil(tokens);
+}
+export function due(s: Subject, cfg: Config, text = "") {
+  return (
+    !!s.rotatePending ||
+    s.turns >= (cfg.rotateAfterTurns ?? 10) ||
+    (s.context ?? 0) + projected(text) >= (cfg.contextWindow ?? 64000) * 0.7
+  );
+}
+export function rotate(db: Store, s: Subject) {
+  // Rebuild from the original ledger across rotations, never from a previous summary.
+  const runs = db
+    .all<Run>("runs")
+    .filter((r) => r.subject === s.id && !r.parent && r.session && r.ended);
+  const turns = new Set(runs.map((r) => r.id));
+  if (
+    db.db
+      .prepare(
+        `SELECT 1 FROM inputs i JOIN runs r ON json_extract(i.body,'$.run')=r.id
+    WHERE json_extract(r.body,'$.session')=? AND json_extract(r.body,'$.checked') IS NOT 1 AND
+    json_extract(i.body,'$.status') NOT IN ('completed','rejected') LIMIT 1`,
+      )
+      .get(s.session)
+  )
+    throw Error("Verify outstanding inputs before rotating");
+  const entries = db
+    .all<Entry>("entries")
+    .filter((e) => e.run && turns.has(e.run));
+  const constraints = entries
+    .filter(
+      (e) =>
+        e.role === "You" &&
+        (!e.inputId ||
+          db.get<{ status: string }>("inputs", e.inputId).status ===
+            "completed"),
+    )
+    .map((e) => e.text);
+  // A single native process may finish several independent operations.
+  // Keep their receipts when a later reply becomes the final run result.
+  const earlierReplies = entries
+    .filter((e) => e.role === "Architect" && e.inputId && e.subject === s.id)
+    .map((e) => ({
+      run: e.run,
+      commandIds: e.commandIds ?? [e.inputId],
+      result: e.text.slice(-550),
+    }));
+  const records = runs.map((r) => ({
+    id: r.id,
+    status: r.status,
+    completedWork: r.result?.slice(-550),
+    delegations: r.history?.map((t) => t.slice(0, 160)),
+  }));
+  const checkpoint = {
+    goal: s.title,
+    workspace: s.cwd,
+    requests: constraints,
+    earlierReplies,
+    records,
+    warning:
+      "Verify workspace and completed actions before proceeding. Do not repeat prior effects.",
+  };
+  while (records.length > 1 && projected(JSON.stringify(checkpoint)) > 1900)
+    records.shift();
+  if (projected(JSON.stringify(checkpoint)) > 2000)
+    throw Error(
+      "Handoff constraints are too long. Shorten the request or review the history.",
+    );
+  const previous = s.session;
+  db.put("sessions", { ...s, id: previous, subject: s.id });
+  if (runs.length) s.seed = JSON.stringify(checkpoint);
+  s.session = id();
+  s.resume = false;
+  s.turns = 0;
+  s.context = undefined;
+  s.rotatePending = false;
+  db.put("subjects", s);
+  db.event("session.rotated", s.id);
+}

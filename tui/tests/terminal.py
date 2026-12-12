@@ -1,0 +1,171 @@
+"""Linux PTY smoke test. Run after cargo build --locked --offline."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+NODE = shutil.which("node")
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]")
+BIN = ROOT / "tui/target/debug/aeolus-tui"
+
+# One receipt and result from a local CLI stub. No network or user config.
+STUB = """
+import json, sys
+msg = json.loads(sys.stdin.readline())
+uid = msg["uuid"]
+print(json.dumps(dict(type="result", result="**fixture-result**", user_message_uuids=[uid])))
+print(json.dumps(dict(type="command_lifecycle", state="completed", command_uuid=uid)))
+"""
+
+
+def smoke(home, tmux=False):
+    state = home / "state"
+    project = home / "project A"
+    project.mkdir()
+    stub = home / "claude"
+    stub.write_text(f"#!{sys.executable}\n" + STUB)
+    stub.chmod(0o700)
+    env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
+               AEOLUS_HOME=str(state), AEOLUS_SOCKET=str(state / "aeolusd.sock"))
+    if tmux:
+        env["TMUX"] = "isolated"
+        env["TMUX_PANE"] = "%42"
+        # Exercise the subprocess boundary without touching a live tmux server.
+        fake = home / "tmux"
+        fake.write_text(f"#!{sys.executable}\n" + """
+import os, sys
+from pathlib import Path
+if sys.argv[1:] == ["select-pane", "-t", "%42", "-L"]:
+    sys.exit("no neighbor")
+assert sys.argv[1:] == ["load-buffer", "-w", "-"]
+dest = Path(os.environ["HOME"]) / "copy"
+if dest.exists():
+    sys.exit(1)
+dest.write_bytes(sys.stdin.buffer.read())
+""")
+        fake.chmod(0o700)
+    master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (28, 80))
+    daemon = subprocess.Popen([NODE, ROOT / "src/daemon.ts"], env=env)
+    ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+
+    def expect(text):
+        deadline = time.monotonic() + 10
+        output = b""
+        while text.encode() not in ANSI.sub(b"", output):
+            if time.monotonic() > deadline:
+                raise AssertionError((text, ANSI.sub(b"", output).decode(errors="replace")[-500:]))
+            if select.select([master], [], [], 0.1)[0]:
+                output += os.read(master, 65536)
+
+    def send(keys):
+        os.write(master, keys.encode())
+
+    try:
+        expect("Console disabled")
+        if tmux:
+            send("\x08")
+            expect("no neighbor")
+            send("\x1b[200~saved-draft\x1b[201~")
+            expect("saved-draft")
+            send("\x0byy")
+            expect("Sent to clipboard")
+            assert (home / "copy").read_text() == "Press N and choose a directory to start a subject."
+            send("yy")
+            expect("Clipboard write failed")
+            send("\x0a\x0a!")
+            expect("!")
+            send("\x03")
+            assert ui.wait(timeout=4) == 0
+            return
+        send("\x0b")  # Ctrl+K from NORMAL
+        expect("der")  # The terminal may reuse the a in Draft.
+        send("yy")
+        payload = base64.b64encode("Press N and choose a directory to start a subject.".encode()).decode()
+        expect(f"\x1b]52;c;{payload}\x07")
+        send("v")
+        expect("VISU")  # NORMAL and VISUAL share the unchanged AL suffix.
+        send("lly")
+        expect("\x1b]52;c;" + base64.b64encode("Pre".encode()).decode() + "\x07")
+        send("jj\x1b[Byy")  # Repeated j and Down keep the same line selected.
+        expect(f"\x1b]52;c;{payload}\x07")
+        send("\x0a")  # Ctrl+J, distinct from Enter (CR).
+        expect("ft")
+        send("N")
+        expect("Target directory")
+        send("i~/project A\r")
+        expect("subject")
+        send("\x1b[200~Hello\nAB\x1b[201~\r")
+        expect("fixture-result")
+        daemon.terminate()
+        daemon.wait(timeout=4)
+        expect("Offline")
+        send("ioffline-draft\r")
+        expect("saved")
+        daemon = subprocess.Popen([NODE, ROOT / "src/daemon.ts"], env=env)
+        expect("●")
+        send("\r")
+        expect("fixture-result")
+        snap = json.loads(subprocess.check_output(
+            [NODE, ROOT / "bin/aeolus", "status"], env=env))
+        assert [s["cwd"] for s in snap["subjects"]] == [str(project)]
+        assert [r["text"] for r in snap["runs"]] == ["Hello\nAB", "offline-draft"]
+        send("\x0b")  # Ctrl+K, reader
+        expect("der")  # The terminal may reuse the a in Draft.
+        reply = base64.b64encode(b"fixture-result").decode()
+        send("jj\x1b[Byy")
+        expect(f"\x1b]52;c;{reply}\x07")
+        send("p")
+        expect("Directory")
+        send("H")
+        expect("Console disabled")
+        send(" ")
+        expect("Space")
+        time.sleep(1.3)  # Longer than the former one-second timeout.
+        send("?f")
+        expect("All")
+        send("L")
+        expect("fixture-result")
+        send("jj\x1b[Byy")
+        expect(f"\x1b]52;c;{reply}\x07")
+        send("\x0a\x0a")  # Ctrl+J twice, draft then INSERT
+        expect("INSERT")
+        send("\x1b[200~draft-only\x1b[201~")
+        expect("draft-only")
+        send("\x1b")
+        expect("NORMAL")
+        send(" b")
+        expect("current")
+        send("d")
+        expect("Console disabled")
+        send("\x0c\r")  # Reopen the task from the activity column.
+        expect("draft-only")
+        send("yy")
+        expect(f"\x1b]52;c;{reply}\x07")
+        send("\x03")
+        assert ui.wait(timeout=4) == 0
+    finally:
+        for p in (ui, daemon):
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=4)
+        os.close(master)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="aeolus-pty-", dir="/tmp") as temp:
+        smoke(Path(temp))
+    with tempfile.TemporaryDirectory(prefix="aeolus-pty-tmux-", dir="/tmp") as temp:
+        smoke(Path(temp), tmux=True)
