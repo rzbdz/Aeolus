@@ -52,6 +52,11 @@ async function start() {
   );
 }
 async function main() {
+  if (cmd === "--version" || cmd === "-V") {
+    const { displayVersion, versionInfo } = await import("../core/version.ts");
+    console.log("aeolus " + displayVersion(versionInfo()));
+    return;
+  }
   if (cmd === "daemon") {
     if (target === "stop") return call("daemon/stop", {});
     if (target === "start") return start();
@@ -110,7 +115,7 @@ async function main() {
       return call(`runs/${target}/resolve`, { confirmStopped: true });
   }
   throw Error(
-    "usage: aeolus [tui|daemon [start|stop|status]|status|ask TEXT|new DIR TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
+    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|ask TEXT|new DIR TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
   );
 }
 try {
