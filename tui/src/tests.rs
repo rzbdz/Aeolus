@@ -563,6 +563,13 @@ fn session_commands_report_transport_and_delivery_errors() {
     a.data["runs"] = json!([]);
     press(&mut a, Char('X'));
 
+    use std::os::unix::fs::DirBuilderExt;
+    let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
+    a.enable_drafts(&state);
     a.open(String::new());
     a.paste("/tmp");
     press(&mut a, Enter);
@@ -571,10 +578,16 @@ fn session_commands_report_transport_and_delivery_errors() {
     for error in ["Missing subject ID", "UTF-8", "No response"] {
         press(&mut a, Enter);
         assert!(a.info.contains(error), "{}", a.info);
+        a = app(json!({}));
+        a.enable_drafts(&state);
+        a.open(String::new());
+        press(&mut a, Enter);
         assert_eq!(a.request().unwrap(), original);
     }
     press(&mut a, Enter);
     assert_eq!(a.current(), "recovered");
+    assert!(!state.join("drafts/draft-.json").exists());
+    std::fs::remove_dir_all(state).unwrap();
     assert!(!a.inserting());
     let result = crate::daemon::call("subjects", Some(json!({"text":"x".repeat(4*1024*1024)})));
     assert!(result.is_err());
@@ -1498,6 +1511,7 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     press(&mut b, Enter);
     assert_eq!(b.editor().lines(), &["create this"]);
     b.open("main".into());
+    ctrl(&mut b, 'j');
     for c in "dddd".chars() {
         press(&mut b, Char(c));
     }
@@ -1511,7 +1525,22 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     assert!(bad.info.contains("Cannot restore"));
     bad.paste("retain corrupt file");
     assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    for doc in [
+        json!({"text":["answer"],"directory":[]}),
+        json!({"text":[],"directory":[],"retry":["subjects",{}]}),
+    ] {
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(start().info.contains("invalid draft"));
+    }
     bad.open("../escape".into());
     assert!(bad.info.contains("invalid subject"));
+    fs::set_permissions(
+        state.join("drafts"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    assert!(start().info.contains("unsafe draft directory"));
+    fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(start().info.contains("unsafe state directory"));
     fs::remove_dir_all(&state).unwrap();
 }

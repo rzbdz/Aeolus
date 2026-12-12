@@ -85,6 +85,16 @@ impl App {
             return Ok(());
         };
         let doc: Document = serde_json::from_slice(&bytes)?;
+        if (doc.text.iter().any(|l| !l.is_empty()) && doc.recipient.is_none())
+            || doc.retry.as_ref().is_some_and(|(_, body)| {
+                body["requestId"]
+                    .as_str()
+                    .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                    .is_none()
+            })
+        {
+            return Err(io::Error::other("invalid draft recipient or request ID"));
+        }
         if self.current().is_empty() {
             self.directory = editor(doc.directory);
         }
@@ -96,7 +106,7 @@ impl App {
         Ok(())
     }
 
-    fn persist(&mut self) -> io::Result<()> {
+    fn persist(&mut self, durable: bool) -> io::Result<()> {
         let Some(path) = self.draft_path()? else {
             return Ok(());
         };
@@ -130,14 +140,30 @@ impl App {
             if let Some(data) = &next {
                 replace(&path, data)?;
             } else {
-                fs::remove_file(path)?;
+                fs::remove_file(&path)?;
             }
             draft.saved = next;
+        }
+        if durable {
+            if draft.saved.is_some() {
+                File::open(&path)?.sync_all()?;
+            }
+            lock.sync_all()?;
+            File::open(path.parent().unwrap().parent().unwrap())?.sync_all()?;
         }
         Ok(())
     }
 
+    pub(super) fn autosave(&mut self) {
+        self.draft_mut().save_error = None;
+        if let Err(e) = self.persist(false) {
+            self.info = format!("Draft not saved · {e}");
+            self.draft_mut().save_error = Some(self.info.clone());
+        }
+    }
+
     pub(crate) fn save(&mut self) -> Result<(), String> {
-        self.persist().map_err(|e| format!("Draft not saved · {e}"))
+        self.persist(true)
+            .map_err(|e| format!("Draft not saved · {e}"))
     }
 }

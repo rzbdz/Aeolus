@@ -33,6 +33,7 @@ pub struct Draft {
     pub text: TextArea<'static>,
     // Pin the recipient while typing, even when another client answers a question.
     recipient: Option<(String, Value)>,
+    pub(crate) save_error: Option<String>,
     saved: Option<Vec<u8>>,
     retry: Option<(String, Value)>,
 }
@@ -323,7 +324,9 @@ impl App {
     }
     fn send(&mut self) -> Result<(), String> {
         if self.editing_dir {
-            self.cwd()?;
+            let target = self.cwd()?;
+            self.directory = TextArea::new(vec![target]);
+            self.autosave();
             self.editing_dir = false;
             self.focus(Focus::Input);
             return Ok(());
@@ -384,9 +387,7 @@ impl App {
         self.info.clear();
         if self.editing_dir {
             action(&mut self.directory);
-            if let Err(e) = self.save() {
-                self.info = e;
-            }
+            self.autosave();
             return;
         }
         let target = self.recipient();
@@ -398,9 +399,7 @@ impl App {
         } else {
             draft.recipient.get_or_insert(target);
         }
-        if let Err(e) = self.save() {
-            self.info = e;
-        }
+        self.autosave();
     }
     pub fn paste(&mut self, s: &str) {
         if self.focus == Focus::Input && self.overlay.is_empty() && self.shortcuts.is_none() {
