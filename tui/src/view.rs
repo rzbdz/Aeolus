@@ -16,8 +16,9 @@ fn panel(label: &str, active: bool) -> Block<'static> {
 }
 
 fn header(f: &mut Frame, app: &App, area: Rect, counts: [usize; 3]) {
-    let left = Line::from(vec![
-        " Aeolus   ".bold(),
+    let mut left = Line::from(vec![
+        " Aeolus".bold(),
+        "   ".into(),
         format!("Inbox {}  ", counts[0]).fg(DANGER),
         format!("Running {} ", counts[1]).fg(WARN),
     ]);
@@ -53,6 +54,10 @@ fn header(f: &mut Frame, app: &App, area: Rect, counts: [usize; 3]) {
     }
     let [info, bar] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(w as u16)]).areas(area);
+    let version = concat!(" v", env!("CARGO_PKG_VERSION"), env!("AEOLUS_SUFFIX"));
+    if left.width() + version.len() <= info.width as usize {
+        left.spans.insert(1, version.fg(MUTED));
+    }
     f.render_widget(left, info);
     f.render_widget(Line::from(tabs[start..end].to_vec()).right_aligned(), bar);
 }
@@ -217,6 +222,19 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
             }
         } else {
             lines.extend([
+                concat!(
+                    "Aeolus v",
+                    env!("CARGO_PKG_VERSION"),
+                    "   Commit ",
+                    env!("AEOLUS_REVISION"),
+                    env!("AEOLUS_SUFFIX")
+                )
+                .bold()
+                .into(),
+                concat!("License ", env!("CARGO_PKG_LICENSE"))
+                    .fg(MUTED)
+                    .into(),
+                "".into(),
                 "Ctrl+H/L panes or tmux   Ctrl+K reader   Ctrl+J draft".into(),
                 "i/a or Ctrl+J insert   Enter send   Alt+Enter newline".into(),
                 "Esc normal mode   h/j/k/l move   w/b words   x/dd delete".into(),

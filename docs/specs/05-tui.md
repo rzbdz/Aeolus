@@ -4,6 +4,10 @@ The Rust client connects to the local daemon. The console and newly opened
 subjects start in NORMAL mode. Both sidebars start closed. A subject opens
 in a preview over the current tab. Pin it to keep it visible in the tab bar.
 
+The header shows the TUI build version when there is room next to the tabs
+and counters. A `-dirty` suffix indicates tracked changes at build time.
+Press `Space h` for the build revision and license, even when offline.
+
 ## Panels and tabs
 
 Press Space to show available actions in the lower-right corner. The menu

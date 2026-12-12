@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { displayVersion, versionInfo } from "../src/core/version.ts";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -81,7 +82,10 @@ test("CLI boots the private daemon and shuts it down on request", async (t) => {
   await assert.rejects(cli("daemon", "unknown"), /usage/);
   await cli("daemon", "start");
   await cli("daemon", "start");
-  assert.equal(JSON.parse((await cli("daemon", "status")).stdout).ok, true);
+  assert.deepEqual(JSON.parse((await cli("daemon", "status")).stdout), {
+    ok: true,
+    ...versionInfo(),
+  });
   assert.equal(JSON.parse((await cli("status")).stdout).mainstage, false);
   await assert.rejects(cli("answer", "absent", "no"), /unknown runs/);
   assert.equal(JSON.parse((await cli("daemon", "stop")).stdout).stopping, true);
@@ -151,4 +155,22 @@ test("daemon reports invalid settings in the foreground and fails readiness in t
     );
   await assert.rejects(cli(), /positive integer/);
   await assert.rejects(cli("start"), /Startup failed/);
+});
+
+test("version flags work outside the checkout without starting a daemon", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aeolus-version-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const flag of ["--version", "-V"]) {
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      [resolve("bin/aeolus"), flag],
+      {
+        cwd: dir,
+        env: { HOME: dir, AEOLUS_HOME: dir, PATH: process.env.PATH },
+      },
+    );
+    assert.equal(stdout, "aeolus " + displayVersion(versionInfo()) + "\n");
+    assert.equal(stderr, "");
+  }
+  assert.deepEqual(readdirSync(dir), []);
 });

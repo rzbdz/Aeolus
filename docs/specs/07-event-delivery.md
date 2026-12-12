@@ -9,10 +9,14 @@ project work. Keep the directory and socket private.
 
 | GET path | Response |
 | --- | --- |
-| `/v1/health` | Daemon availability |
+| `/v1/health` | Daemon availability and startup version |
 | `/v1/snapshot` | Current state and its event cursor |
 | `/v1/runs/:id` | A single run |
 | `/v1/events/stream` | Server-sent events after a cursor |
+
+The health response contains `ok`, `version`, `commit`, and `dirty`. The daemon
+captures this information at startup. Both `commit` and `dirty` are null
+when Git metadata is unavailable.
 
 A snapshot includes `throughSeq`, exchanges, subjects, inputs, runs,
 transcript entries, the latest 30 events, and the `mainstage` availability
