@@ -50,6 +50,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     stopped = "",
     err = "",
     output = "";
+  let lastOutput = 0;
   let outcome: Outcome | undefined;
   let conflict = false;
   const replies: NonNullable<Outcome["replies"]> = [];
@@ -139,12 +140,18 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   createInterface({ input: child.stdout }).on("line", (line) => {
     if (!invocation.read) {
       output = (output + line + "\n").slice(-64000);
+      // Do not stream potentially sensitive executor output into progress.
+      const at = Date.now();
+      if (at - lastOutput >= 1000) {
+        publish(".progress", { text: "Receiving executor output", at });
+        lastOutput = at;
+      }
       return;
     }
     const event = invocation.read(line);
     if (!event) return;
     if (event.type === "progress") {
-      publish(".progress", { text: event.text });
+      publish(".progress", { text: event.text, at: Date.now() });
       return;
     }
     if (event.type === "receipt") {

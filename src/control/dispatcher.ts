@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
-import { id, identity, workspace, type Config } from "../core/config.ts";
+import {
+  id,
+  identity,
+  overlaps,
+  workspace,
+  type Config,
+} from "../core/config.ts";
 import { Store, type Subject, type Run } from "../core/db.ts";
 import type { Outcome, Spec } from "./harness.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
@@ -187,15 +193,7 @@ export class Dispatcher {
       if (r.status !== "queued") continue;
       if (r.parent && this.db.run(r.parent).status !== "delegated") continue;
       const s = this.db.subject(r.subject);
-      if (
-        held.some(
-          (k) =>
-            k === s.key ||
-            k.startsWith(s.key + "/") ||
-            s.key.startsWith(k + "/"),
-        )
-      )
-        continue;
+      if (held.some((key) => overlaps(key, s.key))) continue;
       const previous = r.attempt;
       try {
         this.start(r, s);
@@ -256,6 +254,7 @@ export class Dispatcher {
       throw Error("Input exceeds the architect context limit. Split the task.");
     this.db.tx(() => {
       r.started ??= a.started;
+      r.activityAt = a.started;
       r.status = "running";
       r.attempt = a.id;
       r.session = s.session;
@@ -290,6 +289,17 @@ export class Dispatcher {
       Date.now() - a.started > 2000;
     this.db.tx(() => {
       const unresolved = reconcile(this.db, r, !!out, lost);
+      const progress = read<{ text: string; at?: number }>(path + ".progress");
+      if (
+        progress &&
+        (progress.text !== r.progress ||
+          (progress.at && progress.at > (r.activityAt ?? 0)))
+      ) {
+        r.progress = progress.text;
+        r.activityAt = progress.at ?? Date.now();
+        this.db.put("runs", r);
+        this.db.event("run.progress", r.id);
+      }
       if (lost)
         return finish(
           this.db,
@@ -297,16 +307,9 @@ export class Dispatcher {
           "uncertain",
           "Worker connection lost. Confirm execution has stopped before releasing the workspace.",
         );
-      if (!out) {
-        const p = read<{ text: string }>(path + ".progress")?.text;
-        if (p && p !== r.progress) {
-          r.progress = p;
-          this.db.put("runs", r);
-          this.db.event("run.progress", r.id);
-        }
-        return;
-      }
+      if (!out) return;
       a.finished = Date.now();
+      r.activityAt = a.finished;
       a.usage = out.usage;
       a.commandIds = out.commandIds;
       this.db.put("attempts", a);
@@ -339,7 +342,6 @@ export class Dispatcher {
         );
       r.question = r.questionId = r.answer = undefined;
       r.review = undefined;
-      r.progress = undefined;
       const s = this.db.subject(r.subject);
       for (const reply of out.replies ?? []) {
         this.db.entry(

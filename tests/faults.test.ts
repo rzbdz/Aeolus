@@ -201,3 +201,29 @@ finally:
     await exit;
   }
 });
+
+test("identical tool calls refresh activity only on new evidence", () => {
+  const { db, d, r, close } = fixture();
+  try {
+    const started = Date.now();
+    db.put("attempts", {
+      id: r.attempt!,
+      started,
+      pid: process.pid,
+      birth: "stale",
+    });
+    for (const at of [started, started + 1]) {
+      writeFileSync(
+        base(r) + ".progress",
+        JSON.stringify({ text: "Read", at }),
+      );
+      d.observe(r);
+      assert.equal(db.run(r.id).activityAt, at);
+      const seq = db.seq();
+      d.observe(r);
+      assert.equal(db.seq(), seq);
+    }
+  } finally {
+    close();
+  }
+});

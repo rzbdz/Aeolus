@@ -9,7 +9,7 @@ export function finish(
   commandIds?: string[],
 ) {
   r.status = status;
-  r.progress = undefined;
+  if (status !== "uncertain" && status !== "failed") r.progress = undefined;
   if (status !== "waiting" && status !== "uncertain") r.ended = Date.now();
   if (status !== "waiting") {
     r.result = message;

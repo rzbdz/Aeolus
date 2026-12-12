@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { home, id, identity } from "./config.ts";
+import { home, id, identity, overlaps } from "./config.ts";
 export type Subject = {
   id: string;
   title: string;
@@ -80,6 +80,7 @@ export type Run = {
   ended?: number;
   result?: string;
   progress?: string;
+  activityAt?: number;
   usage?: unknown;
   cancel?: boolean;
   question?: string;
@@ -281,12 +282,25 @@ export class Store {
     this.event("message", subject);
   }
   snapshot() {
+    const subjects = this.all<Subject>("subjects");
+    const keys = new Map(subjects.map((s) => [s.id, s.key]));
+    const runs = this.all<Run>("runs");
+    const writers = runs.filter(
+      (r) => r.status === "running" || r.status === "uncertain",
+    );
     return {
       throughSeq: this.seq(),
       exchanges: this.all<Exchange>("exchanges"),
-      subjects: this.all<Subject>("subjects"),
+      subjects,
       inputs: this.all<NativeInput>("inputs"),
-      runs: this.all<Run>("runs").map(({ policy, ...rest }) => rest),
+      runs: runs.map(({ policy, ...run }) => {
+        if (run.status !== "queued") return run;
+        const key = keys.get(run.subject)!;
+        const blockedBy = writers
+          .filter((w) => overlaps(key, keys.get(w.subject)!))
+          .map((w) => w.id);
+        return { ...run, blockedBy };
+      }),
       entries: this.all<Entry>("entries"),
       events: this.db
         .prepare("SELECT * FROM events ORDER BY seq DESC LIMIT 30")

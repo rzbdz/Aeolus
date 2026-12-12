@@ -82,6 +82,9 @@ test("answers consume a single question, cancellation and manual rotation", asyn
   const c = await api("subjects", { cwd, text: "block" });
   await until((s) => s.runs[1].progress);
   const d = await api("subjects", { cwd, text: "queued behind workspace" });
+  const blocked = await api();
+  assert.deepEqual(blocked.runs[2].blockedBy, [c.runId]);
+  assert(blocked.runs[1].activityAt >= blocked.runs[1].started);
   await api("runs/" + d.runId + "/cancel", {});
   await api("runs/" + c.runId + "/cancel", {});
   await until((s) =>
