@@ -1279,3 +1279,23 @@ fn empty_preview_has_a_cursor_and_new_entries_replace_the_placeholder() {
     keys(&mut a, "kyy");
     assert_eq!(a.clipboard.take().as_deref(), Some("First line"));
 }
+
+#[test]
+fn version_yields_to_tabs_and_help_shows_the_compiled_revision() {
+    let mut a = app(json!({}));
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    let header = screen(&a, 120);
+    assert!(header.contains(&format!("Aeolus{version}{}", env!("AEOLUS_SUFFIX"))));
+    let narrow = screen(&a, 44);
+    assert!(!narrow.contains(version));
+    assert!(narrow.contains("Console") && narrow.contains("Running0"));
+    press(&mut a, Char(' '));
+    press(&mut a, Char('h'));
+    let help = screen(&a, 100);
+    assert!(help.contains(concat!(
+        "Commit",
+        env!("AEOLUS_REVISION"),
+        env!("AEOLUS_SUFFIX")
+    )));
+    assert!(help.contains(concat!("License", env!("CARGO_PKG_LICENSE"))));
+}
