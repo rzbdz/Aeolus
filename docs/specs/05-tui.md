@@ -27,7 +27,7 @@ waits for a valid action or Esc. Unrelated keys leave it open.
 
 Narrow terminals have less space for adjacent panels. Ctrl+H and Ctrl+L
 never open a hidden sidebar. Closing a tab leaves the subject and its
-running work intact. Drafts live in the client until it exits.
+running work intact. Drafts survive restarts. The client persists their recipient and request ID before sending, and clears them on acceptance.
 
 ## Reading and copying
 

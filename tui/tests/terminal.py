@@ -77,6 +77,18 @@ dest.write_bytes(sys.stdin.buffer.read())
 
     try:
         expect("Console disabled")
+        if not tmux:
+            send("\x1b[200~crash-draft\x1b[201~")
+            expect("crash-draft")
+            ui.kill()
+            ui.wait(timeout=4)
+            os.close(master)
+            master, slave = pty.openpty()
+            termios.tcsetwinsize(slave, (28, 80))
+            ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
+            os.close(slave)
+            expect("crash-draft")
+            send("dd")
         send("\x0c")
         if tmux:
             send("\x08")

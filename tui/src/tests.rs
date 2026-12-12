@@ -542,6 +542,10 @@ fn session_commands_report_transport_and_delivery_errors() {
         a.paste("hello");
         press(&mut a, Enter);
         assert_eq!(a.info, label);
+        assert_eq!(
+            a.editor().lines(),
+            &[if label.is_empty() { "" } else { "hello" }]
+        );
         assert!(!a.inserting());
     }
     press(&mut a, Char('R'));
@@ -1449,4 +1453,65 @@ fn draft_motion_and_empty_panels() {
     press(&mut a, Enter);
     a.data = json!({"subjects":[{"id":"x","title":"First"},{"id":"y","title":"Second"}]});
     assert!(screen(&a, 140).contains("Second"));
+}
+
+#[test]
+fn private_drafts_bind_retries_and_questions_across_restarts() {
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, symlink},
+    };
+    let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let start = || {
+        let mut a = App::default();
+        a.enable_drafts(&state);
+        a.open("main".into());
+        a
+    };
+    let mut a = start();
+    let mut stale = start();
+    a.paste("line one\nsecond 🦀");
+    let request = a.request().unwrap();
+    a.save().unwrap();
+    let path = state.join("drafts/draft-main.json");
+    assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+    stale.paste("stale");
+    assert!(stale.info.contains("another client"));
+    a.data = json!({"runs":[{"id":"r","subject":"s","status":"waiting","questionId":"q"}]});
+    a.open("s".into());
+    press(&mut a, Char('i'));
+    a.paste("old answer");
+    a.open(String::new());
+    a.paste("/tmp");
+    press(&mut a, Enter);
+    a.paste("create this");
+    let mut b = start();
+    assert_eq!(b.request().unwrap(), request);
+    b.paste("!");
+    assert_ne!(b.request().unwrap(), request);
+    b.open("s".into());
+    assert_eq!(b.editor().lines(), &["old answer"]);
+    assert!(b.request().unwrap_err().contains("changed"));
+    b.open(String::new());
+    assert_eq!(b.editor().lines(), &["/tmp"]);
+    press(&mut b, Enter);
+    assert_eq!(b.editor().lines(), &["create this"]);
+    b.open("main".into());
+    for c in "dddd".chars() {
+        press(&mut b, Char(c));
+    }
+    assert!(!path.exists());
+    symlink("/dev/null", &path).unwrap();
+    assert!(start().info.contains("unsafe"));
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, "invalid").unwrap();
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let mut bad = start();
+    assert!(bad.info.contains("Cannot restore"));
+    bad.paste("retain corrupt file");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    bad.open("../escape".into());
+    assert!(bad.info.contains("invalid subject"));
+    fs::remove_dir_all(&state).unwrap();
 }

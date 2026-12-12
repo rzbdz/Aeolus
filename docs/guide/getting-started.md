@@ -48,10 +48,13 @@ need a reply. Press the keys in sequence.
 
 ## Return to your work
 
-Save any unsent text before quitting with Ctrl+C. The daemon keeps accepted
-work running. Launch `./bin/aeolus` again and press `Space e`. On wide screens, press Ctrl+H
-to focus the subject tree. Select a subject
-with `j` or `k`, and press Enter to open its history.
+Press Ctrl+C to quit. The daemon keeps accepted work running. Aeolus saves
+[unsent drafts](terminal.md#manage-a-subject) locally and restores them
+when you reopen the same editor. It never submits them automatically.
+
+Launch `./bin/aeolus` again and press `Space e`. On wide screens, press
+Ctrl+H to focus the subject tree. Select a subject with `j` or `k`, then
+press Enter to open its history.
 
 Continue with [terminal navigation](terminal.md), use the
 [command line](cli.md) to submit work directly, or learn how to
