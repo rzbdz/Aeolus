@@ -450,9 +450,8 @@ impl Reader {
             for (part, &start) in row.wraps.iter().enumerate() {
                 let end = row.wraps.get(part + 1).copied().unwrap_or(row.len());
                 if y < self.top {
-                    if end > start {
-                        chars.nth(end - start - 1);
-                    }
+                    // Skip exactly the graphemes belonging to this hidden segment.
+                    chars.by_ref().take(end - start).for_each(drop);
                     y += 1;
                     continue;
                 }
@@ -483,4 +482,11 @@ impl Reader {
             }
         }
     }
+}
+
+#[test]
+fn empty_row_has_no_word_class() {
+    let mut reader = Reader::default();
+    reader.sync(&[Line::default()], &vec![], 10);
+    assert_eq!(reader.rows[0].class(0), 0);
 }

@@ -96,9 +96,6 @@ fn wrap_fragments_limited(
             pos += 1;
         }
     }
-    if rows.is_empty() {
-        rows.push(Vec::new());
-    }
     rows
 }
 
@@ -137,9 +134,6 @@ pub fn wrap_plain_limited(text: &str, width: usize, max_lines: usize) -> Vec<Str
                 .collect::<String>();
             output.push(line);
         }
-    }
-    if output.is_empty() {
-        output.push(String::new());
     }
     output
 }
@@ -214,7 +208,7 @@ pub(super) fn fit_columns(
     by_room: bool,
 ) -> Option<Vec<usize>> {
     let cols = natural.len();
-    if cols == 0 {
+    if cols == 0 || floors.len() != cols {
         return None;
     }
     let overhead = cols * 3 - 1;
@@ -233,7 +227,9 @@ pub(super) fn fit_columns(
                 } else {
                     widths[col]
                 }
-            })?;
+            })
+            // The combined floors fit, but the current widths do not.
+            .expect("at least one column must still exceed its floor");
         widths[target] -= 1;
         total -= 1;
     }
@@ -319,16 +315,15 @@ mod tests {
             }
             rows.push(fragments_from_chars(row));
         }
-        if rows.is_empty() {
-            rows.push(Vec::new());
-        }
         rows
     }
 
     #[test]
     fn wrap_fragments_matches_old_implementation() {
+        assert!(wrap_fragments_limited(&[], 5, 0).is_empty());
         let long_word = "abcdefghij".repeat(20);
         let cases = [
+            "a🦀abc",
             "the quick brown fox jumps over the lazy dog",
             long_word.as_str(),
             "The sensor writes samples in order and displays them in the console.",
