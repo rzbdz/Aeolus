@@ -1,5 +1,5 @@
 import { id, type Config } from "../core/config.ts";
-import type { Run, Store, Subject, Entry } from "../core/db.ts";
+import type { Run, Store, Subject, Entry, NativeInput } from "../core/db.ts";
 
 export function finish(
   db: Store,
@@ -75,16 +75,7 @@ export function rotate(db: Store, s: Subject) {
   const entries = db
     .all<Entry>("entries")
     .filter((e) => e.run && turns.has(e.run));
-  const constraints = entries
-    .filter(
-      (e) =>
-        e.subject === s.id &&
-        e.role === "You" &&
-        (!e.inputId ||
-          db.get<{ status: string }>("inputs", e.inputId).status ===
-            "completed"),
-    )
-    .map((e) => e.text);
+  const constraints = confirmedRequests(db, s, entries);
   // A single native process may finish several independent operations.
   // Keep their receipts when a later reply becomes the final run result.
   const earlierReplies = entries
@@ -138,4 +129,30 @@ export function rotate(db: Store, s: Subject) {
   s.rotatePending = false;
   db.put("subjects", s);
   db.event("session.rotated", s.id);
+}
+
+// Answers are recorded on delivery, after live inputs may already be in the ledger.
+// Place them before corrections made during the same attempt.
+export function confirmedRequests(db: Store, s: Subject, entries: Entry[]) {
+  const requests: string[] = [];
+  const answers = new Map<string, Entry>();
+  for (const e of entries)
+    if (e.subject === s.id && e.role === "You" && e.commandIds?.length)
+      answers.set(e.commandIds[0], e);
+  const emitted = new Set<Entry>();
+  for (const e of entries) {
+    if (e.subject !== s.id || e.role !== "You" || emitted.has(e)) continue;
+    if (e.inputId) {
+      const input = db.get<NativeInput>("inputs", e.inputId);
+      if (input.status !== "completed") continue;
+      const answer = answers.get(input.attempt!);
+      if (answer && !emitted.has(answer)) {
+        requests.push(answer.text);
+        emitted.add(answer);
+      }
+    }
+    requests.push(e.text);
+    emitted.add(e);
+  }
+  return requests;
 }

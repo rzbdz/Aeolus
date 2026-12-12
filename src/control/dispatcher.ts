@@ -472,53 +472,6 @@ export class Dispatcher {
         read<Record<string, string>>(path + ".inputs")?.[a.id] === "rejected"
       )
         return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
-      if (
-        !r.parent &&
-        out.exhausted &&
-        out.error &&
-        !r.cancel &&
-        !out.unconfirmed &&
-        !unresolved
-      ) {
-        if (
-          this.cfg.architect.autoHandoff &&
-          !r.handoff &&
-          quota?.state === "exhausted" &&
-          this.quotas.current(s.adapter).state === "exhausted"
-        ) {
-          if (out.nativeSession) s.session = out.nativeSession;
-          this.db.put("subjects", s);
-          if (r.answer) {
-            this.db.entry(r.subject, "You", r.answer, r.id);
-            r.answer = undefined;
-          }
-          for (const reply of out.replies ?? [])
-            this.db.entry(
-              r.subject,
-              "Architect",
-              reply.text,
-              r.id,
-              reply.commandIds[0],
-              reply.commandIds,
-            );
-          r.handoffPending = true;
-          r.status = "queued";
-          this.db.put("runs", r);
-          this.db.event("run.quota_blocked", r.id);
-          return;
-        }
-      }
-      if (r.answer)
-        this.db.entry(
-          r.subject,
-          out.unconfirmed || unresolved || out.error
-            ? "Verify answer delivery"
-            : "You",
-          r.answer,
-          r.id,
-        );
-      r.question = r.questionId = r.answer = undefined;
-      r.review = undefined;
       for (const reply of out.replies ?? []) {
         this.db.entry(
           s.id,
@@ -538,6 +491,46 @@ export class Dispatcher {
             reply.commandIds,
           );
       }
+      if (
+        !r.parent &&
+        out.exhausted &&
+        out.error &&
+        !r.cancel &&
+        !out.unconfirmed &&
+        !unresolved
+      ) {
+        if (
+          this.cfg.architect.autoHandoff &&
+          !r.handoff &&
+          quota?.state === "exhausted" &&
+          this.quotas.current(s.adapter).state === "exhausted"
+        ) {
+          if (out.nativeSession) s.session = out.nativeSession;
+          this.db.put("subjects", s);
+          if (r.answer) {
+            this.db.entry(r.subject, "You", r.answer, r.id, undefined, [a.id]);
+            r.answer = undefined;
+          }
+          r.handoffPending = true;
+          r.status = "queued";
+          this.db.put("runs", r);
+          this.db.event("run.quota_blocked", r.id);
+          return;
+        }
+      }
+      if (r.answer)
+        this.db.entry(
+          r.subject,
+          out.unconfirmed || unresolved || out.error
+            ? "Verify answer delivery"
+            : "You",
+          r.answer,
+          r.id,
+          undefined,
+          [a.id],
+        );
+      r.question = r.questionId = r.answer = undefined;
+      r.review = undefined;
       if (out.unconfirmed || unresolved) {
         r.issue ??= "delivery_unknown";
         return finish(

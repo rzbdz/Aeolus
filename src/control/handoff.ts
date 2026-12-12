@@ -1,7 +1,7 @@
 import type { Config } from "../core/config.ts";
-import type { Store, Subject, Run, NativeInput, Entry } from "../core/db.ts";
-import { rotate, projected } from "./session.ts";
 import { enabledAdapters } from "./harness.ts";
+import type { Store, Subject, Run, Entry } from "../core/db.ts";
+import { rotate, projected, confirmedRequests } from "./session.ts";
 import { base, read } from "./inputs.ts";
 import type { Quotas, Quota } from "./quota.ts";
 
@@ -101,14 +101,7 @@ export function checkpoint(db: Store, r: Run, s: Subject) {
         (e.run === r.id ||
           (e.role === "Execution result" && children.has(e.run!))),
     );
-  const requests = entries
-    .filter(
-      (e) =>
-        e.role === "You" &&
-        (!e.inputId ||
-          db.get<NativeInput>("inputs", e.inputId).status === "completed"),
-    )
-    .map((e) => e.text);
+  const requests = confirmedRequests(db, s, entries);
   const reports = entries
     .filter((e) => e.role === "Architect" || e.role === "Execution result")
     .slice(-4)

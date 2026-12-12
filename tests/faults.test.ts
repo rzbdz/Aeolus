@@ -810,3 +810,50 @@ for (const kind of ["cancelled", "unconfirmed", "expired"]) {
     assert.equal(db.subject(s.id).adapter, "claude");
   });
 }
+
+test("a delivered answer precedes live corrections and intermediate replies reach the console", (t) => {
+  const { d, s, r, db, close } = fixture();
+  t.after(close);
+  d.cfg.architect.autoHandoff = true;
+  r.notify = true;
+  r.answer = "publish";
+  db.put("runs", r);
+  db.entry(s.id, "You", "original", r.id);
+  for (const text of ["wait", "do not publish"]) {
+    const input = {
+      id: id(),
+      attempt: r.attempt,
+      status: "completed",
+      run: r.id,
+    };
+    db.put("inputs", input);
+    db.entry(s.id, "You", text, r.id, input.id);
+  }
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
+  writeFileSync(
+    base(r) + ".done",
+    JSON.stringify({
+      result: "",
+      error: "quota",
+      exhausted: true,
+      replies: [{ commandIds: [r.attempt], text: "progress reply" }],
+    }),
+  );
+  d.observe(r);
+  assert.deepEqual(JSON.parse(checkpoint(db, r, s)).requests, [
+    "original",
+    "publish",
+    "wait",
+    "do not publish",
+  ]);
+  const reply = db
+    .all<import("../src/core/db.ts").Entry>("entries")
+    .find(
+      (e) =>
+        e.subject === "main" && e.run === r.id && e.text === "progress reply",
+    );
+  assert.deepEqual(reply?.commandIds, [r.attempt]);
+});

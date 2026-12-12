@@ -714,3 +714,19 @@ test("a consumed steer invalidates a previous final delegation even before the s
     assert.equal(!!reply.outcome.unconfirmed, !final);
   }
 });
+
+test("a silent architect exit cannot establish delivery or a quota failure", async (t) => {
+  const base = temp(t);
+  const input = spec();
+  await runWorker(base, input, () => ({
+    ...architect(input),
+    live: false,
+    bin: process.execPath,
+    args: ["-e", "process.stdin.resume()"],
+  }));
+  const failed = read(base + ".done");
+  assert.equal(failed.error, "Missing run result");
+  assert.equal(failed.unconfirmed, true);
+  assert.equal(failed.exhausted, undefined);
+  assert(!existsSync(base + ".quota"));
+});
