@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { request } from "node:http";
+import { setTimeout as wait } from "node:timers/promises";
+const fixture = String.raw`#!/usr/bin/env node
+const fs=require("node:fs")
+const log=v=>console.log(JSON.stringify(v))
+require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
+ const {uuid,message,session_id}=JSON.parse(l);
+ const input=message.content;
+ const state=state=>log({type:"command_lifecycle",state,command_uuid:uuid})
+ if (input==="reject-answer") return state("rejected")
+ state("queued")
+ fs.appendFileSync("calls",JSON.stringify({input,session_id,secret:!!process.env.AEOLUS_TEST_SECRET,args:process.argv.slice(2)})+"\n")
+ state("started")
+ log({type:"assistant",message:{content:[{type:"tool_use",name:"read"}],usage:{input_tokens:20}}})
+ let result="ok "+input
+ if(input==="ask")result=JSON.stringify({question:"which?"})
+ if(input==="develop"||input==="repeat"||input==="missing"||input==="bad")result=JSON.stringify({delegate:{category:input==="missing"?"unknown":"code",task:input}})
+ if(input.startsWith("Review ") && input.includes("repeat"))result=JSON.stringify({delegate:{category:"code",task:"repeat"}})
+ if(input.startsWith("Review ") && input.includes("develop"))result=JSON.stringify({delegate:{category:"tests",task:"verify"}})
+ setTimeout(()=>{
+ log({type:"result",uuid,result,user_message_uuids:[uuid],usage:{output_tokens:5}})
+ state("completed")
+ }, input==="slow"?1500:input==="block"?30000:30)
+})
+`;
+export async function setup(config?: object) {
+  const dir = mkdtempSync("/tmp/aeolus-test-");
+  mkdirSync(dir + "/config");
+  mkdirSync(dir + "/project");
+  if (config)
+    writeFileSync(dir + "/config/config.json", JSON.stringify(config));
+  writeFileSync(dir + "/claude", fixture, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    AEOLUS_TEST_SECRET: "private",
+    AEOLUS_CONFIG: dir + "/config/config.json",
+    AEOLUS_HOME: dir + "/state",
+    PATH: dir + ":" + process.env.PATH,
+  };
+  const launch = (cwd = dir) =>
+    spawn(
+      process.execPath,
+      [fileURLToPath(new URL("../src/daemon.ts", import.meta.url))],
+      {
+        env,
+        cwd,
+        stdio: ["ignore", "inherit", "inherit"],
+      },
+    );
+  let p = launch();
+  const api = (path = "snapshot", data?: any) =>
+    new Promise<any>((resolve, reject) => {
+      const q = request(
+        {
+          socketPath: env.AEOLUS_HOME + "/aeolusd.sock",
+          path: "/v1/" + path,
+          method: data ? "POST" : "GET",
+          agent: false,
+        },
+        (res) => {
+          let str = "";
+          res.setEncoding("utf8");
+          res.on("data", (b) => (str += b));
+          res.on("end", () => {
+            const out = JSON.parse(str);
+            if (out.error) reject(Error(out.error));
+            else resolve(out);
+          });
+        },
+      );
+      q.on("error", reject);
+      q.end(
+        data
+          ? JSON.stringify({ requestId: crypto.randomUUID(), ...data })
+          : undefined,
+      );
+    });
+  const until = async (check: (v: any) => boolean) => {
+    for (let i = 0; i < 160; i++) {
+      const v = await api().catch(() => null);
+      if (v && check(v)) return v;
+      await wait(50);
+    }
+    throw Error("timeout: " + check.toString());
+  };
+  const stop = async (sig: NodeJS.Signals = "SIGKILL") => {
+    if (p.exitCode === null && !p.signalCode) {
+      p.kill(sig);
+      await once(p, "exit");
+    }
+  };
+  const restart = async () => {
+    await stop();
+    p = launch(dir + "/project");
+    await until(() => true);
+  };
+  await until(() => true);
+  return {
+    dir,
+    cwd: dir + "/project",
+    api,
+    until,
+    restart,
+    close: async () => {
+      await stop("SIGTERM");
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+export function calls(cwd: string) {
+  return readFileSync(cwd + "/calls", "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+}
