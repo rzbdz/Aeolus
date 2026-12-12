@@ -9,7 +9,15 @@ export function finish(
   commandIds?: string[],
 ) {
   r.status = status;
-  r.handoffPending = undefined;
+  if (r.handoffPending) {
+    const source = db.subject(r.subject);
+    if (!source.resume) {
+      db.put("sessions", { ...source, id: source.session, subject: source.id });
+      source.session = id();
+      db.put("subjects", source);
+    }
+    r.handoffPending = undefined;
+  }
   if (status !== "uncertain" && status !== "failed") r.progress = undefined;
   if (status !== "waiting" && status !== "uncertain") r.ended = Date.now();
   if (status !== "waiting") {

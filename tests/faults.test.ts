@@ -601,6 +601,10 @@ test("handoff waits for the probe, respects cancellation and fails closed on loo
   const h = new Handoffs();
   r.status = "queued";
   r.handoffPending = true;
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
   const prepare = () => h.prepare(db, d.cfg, d.quotas, s, r);
   assert.throws(prepare, /disabled/);
   d.cfg.architect.autoHandoff = true;
@@ -625,6 +629,10 @@ test("a handoff carries confirmed corrections and review evidence, and rolls bac
   db.put("subjects", s);
   r.notify = true;
   r.handoffPending = true;
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
   r.status = "queued";
   r.review = "verify result";
   r.history = ["prior delegation"];
@@ -634,7 +642,9 @@ test("a handoff carries confirmed corrections and review evidence, and rolls bac
     db.put("inputs", input);
     db.entry(s.id, "You", status, r.id, input.id);
   }
-  db.entry(s.id, "Execution result", "evidence", r.id);
+  const child = { id: id(), parent: r.id };
+  db.put("runs", child);
+  db.entry(s.id, "Execution result", "evidence", child.id);
   const data = JSON.parse(checkpoint(db, r, s));
   assert.deepEqual(data.requests, ["completed"]);
   assert.deepEqual(data.reports, ["evidence"]);
@@ -659,7 +669,7 @@ test("a handoff carries confirmed corrections and review evidence, and rolls bac
   assert.equal(db.run(r.id).handoff?.session, s.session);
 });
 
-test("quota failures preserve partial replies but never transfer cancelled or uncertain work", (t) => {
+test("quota failures preserve partial replies and retire a cancelled first session", (t) => {
   const { db, d, r, s, close } = fixture();
   t.after(close);
   d.cfg.architect.autoHandoff = true;
@@ -671,10 +681,132 @@ test("quota failures preserve partial replies but never transfer cancelled or un
     replies: [{ commandIds: [r.attempt], text: "partial" }],
   };
   writeFileSync(base(r) + ".done", JSON.stringify(out));
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
   d.observe(r);
   assert.equal(db.subject(s.id).session, out.nativeSession);
   assert.deepEqual(JSON.parse(checkpoint(db, r, s)).reports, ["partial"]);
   assert.equal(db.run(r.id).handoffPending, true);
   d.end(r, "cancelled", "Cancelled");
   assert.equal(db.run(r.id).handoffPending, undefined);
+  assert.notEqual(db.subject(s.id).session, out.nativeSession);
 });
+
+test("preflight rechecks source availability and a failed attempt cannot replay after restart", async (t) => {
+  const { d, s, r, db, close } = fixture();
+  t.after(close);
+  d.cfg.architect.autoHandoff = true;
+  const at = Date.now();
+  d.quotas.record("claude", { state: "exhausted", checkedAt: at, windows: [] });
+  t.mock.method(d.quotas, "refresh", async () => {
+    d.quotas.record("codex", {
+      state: "available",
+      checkedAt: at,
+      windows: [],
+    });
+  });
+  const h = new Handoffs();
+  r.status = "queued";
+  assert(!h.prepare(db, d.cfg, d.quotas, s, r));
+  assert.equal(r.handoffPending, undefined);
+  await flush();
+  d.quotas.record("claude", {
+    state: "available",
+    checkedAt: at + 1,
+    windows: [],
+  });
+  assert(h.prepare(db, d.cfg, d.quotas, s, r));
+  assert.equal(s.adapter, "claude");
+  r.handoffPending = true;
+  const reopened = new Dispatcher(db, d.cfg);
+  const retry = () => new Handoffs().prepare(db, d.cfg, reopened.quotas, s, r);
+  assert.throws(retry, /expired/);
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: at - 61000, windows: [] }),
+  );
+  assert.throws(retry, /expired/);
+});
+
+test("launch validation rolls back the switch and preserves the previous usage baseline", (t) => {
+  const { d, s, r, db, close } = fixture();
+  t.after(close);
+  d.cfg.architect.autoHandoff = true;
+  s.adapter = "codex";
+  s.resume = true;
+  db.put("subjects", s);
+  const totals = { input_tokens: 50 };
+  writeFileSync(
+    base(r) + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
+  writeFileSync(
+    base(r) + ".done",
+    JSON.stringify({
+      result: "",
+      error: "quota",
+      exhausted: true,
+      nativeSession: s.session,
+      totals,
+    }),
+  );
+  d.observe(r);
+  d.quotas.record("claude", {
+    state: "available",
+    checkedAt: Date.now(),
+    windows: [],
+  });
+  d.cfg.contextWindow = 2000;
+  d.collaboration = {
+    prepare: () => "x".repeat(7000),
+    delegate() {},
+    collect() {},
+  };
+  assert.throws(() => d.start(db.run(r.id), db.subject(s.id)), /Input exceeds/);
+  assert.equal(db.subject(s.id).adapter, "codex");
+  assert.equal(db.subject(s.id).session, s.session);
+  assert.deepEqual(db.subject(s.id).nativeUsage, totals);
+  assert.equal(db.run(r.id).handoff, undefined);
+  assert(db.run(r.id).handoffPending);
+  d.end(db.run(r.id), "failed", "no transfer");
+  assert.equal(db.subject(s.id).session, s.session);
+});
+
+for (const kind of ["cancelled", "unconfirmed", "expired"]) {
+  test("never transfer a quota failure when " + kind, (t) => {
+    const { d, s, r, db, close } = fixture();
+    t.after(close);
+    d.cfg.architect.autoHandoff = true;
+    r.cancel = kind === "cancelled";
+    writeFileSync(
+      base(r) + ".quota",
+      JSON.stringify({
+        state: "exhausted",
+        checkedAt: Date.now() - (kind === "expired" ? 61000 : 0),
+        windows: [],
+      }),
+    );
+    writeFileSync(
+      base(r) + ".done",
+      JSON.stringify({
+        result: "",
+        error: "limit",
+        exhausted: true,
+        unconfirmed: kind === "unconfirmed",
+      }),
+    );
+    d.observe(r);
+    assert.equal(
+      db.run(r.id).status,
+      kind === "unconfirmed"
+        ? "uncertain"
+        : kind === "cancelled"
+          ? "cancelled"
+          : "failed",
+    );
+    assert.equal(db.run(r.id).handoffPending, undefined);
+    assert.equal(db.subject(s.id).adapter, "claude");
+  });
+}

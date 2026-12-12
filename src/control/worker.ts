@@ -162,7 +162,8 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   }
   function handle(event: Update) {
     if (event.type === "quota") {
-      limitRejected = event.quota.state === "exhausted";
+      limitRejected =
+        spec.adapter === "claude" && event.quota.state === "exhausted";
       publish(".quota", event.quota);
       return;
     }
@@ -284,8 +285,15 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     !unconfirmed &&
     outcome?.error &&
     (limitRejected || outcome.exhausted)
-  )
+  ) {
+    if (outcome.exhausted)
+      publish(".quota", {
+        state: "exhausted",
+        checkedAt: Date.now(),
+        windows: [],
+      });
     done.exhausted = true;
+  }
   if (last.length) done.commandIds = last;
   if (unconfirmed) done.unconfirmed = true;
   if (alive) done.issue = "process_alive";

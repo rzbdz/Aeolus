@@ -1,7 +1,9 @@
 import type { Config } from "../core/config.ts";
 import type { Store, Subject, Run, NativeInput, Entry } from "../core/db.ts";
 import { rotate, projected } from "./session.ts";
-import type { Quotas } from "./quota.ts";
+import { enabledAdapters } from "./harness.ts";
+import { base, read } from "./inputs.ts";
+import type { Quotas, Quota } from "./quota.ts";
 
 // Only the availability read is asynchronous. The dispatcher rechecks current
 // run, cancellation and workspace ownership on every tick before committing.
@@ -14,27 +16,31 @@ export class Handoffs {
   }
   prepare(db: Store, cfg: Config, quotas: Quotas, s: Subject, r: Run) {
     if (r.parent || r.handoff) return true;
-    if (
-      !r.handoffPending &&
-      (!cfg.architect.autoHandoff ||
-        quotas.current(s.adapter).state !== "exhausted")
-    )
+    const from = s.adapter;
+    // A failed attempt must never be replayed as a fresh dispatch after restart.
+    // A preflight probe alone does not commit a run to a transfer.
+    if (r.handoffPending) {
+      if (!cfg.architect.autoHandoff)
+        throw Error("Quota exhausted. Automatic handoff disabled.");
+      const evidence = read<Quota>(base(r) + ".quota");
+      if (evidence) quotas.record(from, evidence);
+      if (!evidence || quotas.current(from).state !== "exhausted")
+        throw Error("Quota evidence expired. Inspect the failed attempt.");
+    } else if (
+      !cfg.architect.autoHandoff ||
+      quotas.current(from).state !== "exhausted"
+    ) {
+      this.checks.delete(r.id);
       return true;
-    if (!cfg.architect.autoHandoff)
-      throw Error("Quota exhausted. Automatic handoff disabled.");
-    const from = s.adapter,
-      to = from === "claude" ? "codex" : "claude";
-    if (!r.handoffPending) {
-      r.handoffPending = true;
-      db.put("runs", r);
-      db.event("run.quota_blocked", r.id);
     }
-    if (to === "codex" && !this.checks.has(r.id)) {
+    const to = enabledAdapters(cfg).find((a) => a.id !== from)?.id;
+    if (!to) throw Error("Quota exhausted. No other architect is enabled.");
+    if (quotas.current(to).state === "unknown" && !this.checks.has(r.id)) {
       this.checks.set(r.id, false);
       void quotas
-        .refresh(cfg)
+        .refresh(cfg, to)
         .catch(() => {
-          quotas.record("codex", {
+          quotas.record(to, {
             state: "unknown",
             checkedAt: Date.now(),
             windows: [],
@@ -81,9 +87,20 @@ export class Handoffs {
 }
 
 export function checkpoint(db: Store, r: Run, s: Subject) {
+  const children = new Set(
+    db
+      .all<Run>("runs")
+      .filter((child) => child.parent === r.id)
+      .map((child) => child.id),
+  );
   const entries = db
     .all<Entry>("entries")
-    .filter((e) => e.subject === s.id && e.run === r.id);
+    .filter(
+      (e) =>
+        e.subject === s.id &&
+        (e.run === r.id ||
+          (e.role === "Execution result" && children.has(e.run!))),
+    );
   const requests = entries
     .filter(
       (e) =>

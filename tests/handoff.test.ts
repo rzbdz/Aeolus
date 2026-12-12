@@ -107,3 +107,40 @@ for (const [label, enabled, input, availability] of [
     assert.equal(snapshot.subjects[0].adapter, "claude");
     assert(!existsSync(cwd + "/codex-calls"));
   });
+
+test("a consumed answer is recorded once when the other architect has no quota", async (t) => {
+  const { api, create, done } = await start(t, true, false);
+  const run = await create("ask");
+  const waiting = await done(run.runId, "waiting");
+  await api("runs/" + run.runId + "/answer", {
+    text: "denied",
+    questionId: waiting.runs[0].questionId,
+  });
+  const snapshot = await done(run.runId, "failed");
+  assert.deepEqual(
+    snapshot.entries
+      .filter((e: any) => e.text === "denied")
+      .map((e: any) => e.role),
+    ["You"],
+  );
+  assert.equal(snapshot.runs[0].handoffPending, undefined);
+});
+
+test("a single enabled architect never probes or transfers to a disabled replacement", async (t) => {
+  const { follow, api, dir, cwd, until, close } = await setup({
+    architect: { adapter: "claude", enabled: ["claude"], autoHandoff: true },
+  });
+  t.after(close);
+  writeFileSync(
+    dir + "/codex",
+    '#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.HOME+"/unexpected","")',
+    { mode: 0o700 },
+  );
+  const { runId } = await follow("limited");
+  const snap = await until((s) =>
+    s.runs.some((r: any) => r.id === runId && r.status === "failed"),
+  );
+  assert.match(snap.runs[0].result, /No other architect/);
+  assert.equal(snap.subjects[0].adapter, "claude");
+  assert(!existsSync(dir + "/unexpected"));
+});

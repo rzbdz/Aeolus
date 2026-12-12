@@ -271,22 +271,44 @@ export class Dispatcher {
       if (held.some((key) => overlaps(key, s.key))) continue;
       const previous = r.attempt;
       try {
-        if (this.handoffs.prepare(this.db, this.cfg, this.quotas, s, r))
-          this.start(r, s);
+        this.start(r, s);
         held.push(s.key);
       } catch (e) {
         this.db.tx(() => {
-          if (r.attempt !== previous) {
+          const stored = this.db.run(r.id);
+          if (stored.attempt !== previous) {
             held.push(s.key);
             r.issue = "launch_failed";
             finish(this.db, r, "uncertain", String(e));
-          } else if (r.answer) this.rejectAnswer(this.db.run(r.id), String(e));
-          else this.end(this.db.run(r.id), "failed", String(e));
+          } else if (stored.answer) this.rejectAnswer(stored, String(e));
+          else this.end(stored, "failed", String(e));
         });
       }
     }
   }
   start(r: Run, s: Subject) {
+    const launch = this.db.tx(() => {
+      if (!this.handoffs.prepare(this.db, this.cfg, this.quotas, s, r)) return;
+      return this.plan(r, s);
+    });
+    if (!launch) return;
+    const { a, spec } = launch;
+    const env = { ...process.env };
+    for (const name of this.cfg.models?.secretNames ?? []) delete env[name];
+    const worker = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("./worker.ts", import.meta.url)), base(r)],
+      { cwd: s.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"], env },
+    );
+    worker.on("error", () => {});
+    worker.stdin.on("error", () => {});
+    a.pid = worker.pid;
+    a.birth = a.pid ? identity(a.pid) : undefined;
+    this.db.put("attempts", a);
+    worker.stdin.end(JSON.stringify(spec));
+    worker.unref();
+  }
+  private plan(r: Run, s: Subject) {
     if (
       !adapters.some((a) => a.id === s.adapter) ||
       workspace(s.cwd).key !== s.key
@@ -368,20 +390,7 @@ export class Dispatcher {
       this.db.put("runs", r);
       this.db.event("run.started", r.id);
     });
-    const env = { ...process.env };
-    for (const name of this.cfg.models?.secretNames ?? []) delete env[name];
-    const worker = spawn(
-      process.execPath,
-      [fileURLToPath(new URL("./worker.ts", import.meta.url)), base(r)],
-      { cwd: s.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"], env },
-    );
-    worker.on("error", () => {});
-    worker.stdin.on("error", () => {});
-    a.pid = worker.pid;
-    a.birth = a.pid ? identity(a.pid) : undefined;
-    this.db.put("attempts", a);
-    worker.stdin.end(JSON.stringify(spec));
-    worker.unref();
+    return { a, spec };
   }
   observe(r: Run) {
     const path = base(r),
@@ -445,6 +454,24 @@ export class Dispatcher {
         }
         r.usage = totals;
       }
+      const s = this.db.subject(r.subject);
+      if (
+        !r.parent &&
+        s.resume &&
+        out.nativeSession === s.session &&
+        out.totals
+      ) {
+        s.nativeUsage = out.totals;
+        this.db.put("subjects", s);
+      }
+      if (
+        r.answer &&
+        !r.cancel &&
+        !out.unconfirmed &&
+        !unresolved &&
+        read<Record<string, string>>(path + ".inputs")?.[a.id] === "rejected"
+      )
+        return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       if (
         !r.parent &&
         out.exhausted &&
@@ -453,20 +480,18 @@ export class Dispatcher {
         !out.unconfirmed &&
         !unresolved
       ) {
-        const source = this.db.subject(r.subject);
-        if (!quota)
-          this.quotas.record(source.adapter, {
-            state: "exhausted",
-            checkedAt: a.finished,
-            windows: [],
-          });
         if (
           this.cfg.architect.autoHandoff &&
           !r.handoff &&
-          this.quotas.current(source.adapter).state === "exhausted"
+          quota?.state === "exhausted" &&
+          this.quotas.current(s.adapter).state === "exhausted"
         ) {
-          if (out.nativeSession) source.session = out.nativeSession;
-          this.db.put("subjects", source);
+          if (out.nativeSession) s.session = out.nativeSession;
+          this.db.put("subjects", s);
+          if (r.answer) {
+            this.db.entry(r.subject, "You", r.answer, r.id);
+            r.answer = undefined;
+          }
           for (const reply of out.replies ?? [])
             this.db.entry(
               r.subject,
@@ -483,14 +508,6 @@ export class Dispatcher {
           return;
         }
       }
-      if (
-        r.answer &&
-        !r.cancel &&
-        !out.unconfirmed &&
-        !unresolved &&
-        read<Record<string, string>>(path + ".inputs")?.[a.id] === "rejected"
-      )
-        return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       if (r.answer)
         this.db.entry(
           r.subject,
@@ -502,16 +519,6 @@ export class Dispatcher {
         );
       r.question = r.questionId = r.answer = undefined;
       r.review = undefined;
-      const s = this.db.subject(r.subject);
-      if (
-        !r.parent &&
-        s.resume &&
-        out.nativeSession === s.session &&
-        out.totals
-      ) {
-        s.nativeUsage = out.totals;
-        this.db.put("subjects", s);
-      }
       for (const reply of out.replies ?? []) {
         this.db.entry(
           s.id,
