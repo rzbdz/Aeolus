@@ -13,6 +13,10 @@ test("CLI sends explicit targets and preserves the original message", async (t) 
   const requests: unknown[] = [];
   const ids = new Set<string>();
   const server = createServer(async (req, res) => {
+    if (req.url === "/v1/quota") {
+      res.end('{"codex":{"state":"available"}}');
+      return;
+    }
     if (req.url === "/v1/runs/idle") {
       res.end("{}");
       return;
@@ -40,6 +44,10 @@ test("CLI sends explicit targets and preserves the original message", async (t) 
       cwd: dir,
       env: { HOME: dir, AEOLUS_HOME: dir },
     });
+  assert.equal(
+    JSON.parse((await cli("quota")).stdout).codex.state,
+    "available",
+  );
   await assert.rejects(cli("new", "/project", "work"), /usage/);
   await assert.rejects(cli("ask"), /ask TEXT/);
   await assert.rejects(cli("send", "s"), /send ID TEXT/);

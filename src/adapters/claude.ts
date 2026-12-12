@@ -1,3 +1,4 @@
+import { claudeQuota } from "../control/quota-data.ts";
 import type { ArchitectAdapter } from "../control/harness.ts";
 import { protocol, decode } from "./protocol.ts";
 
@@ -52,6 +53,8 @@ export const claude: ArchitectAdapter = {
           return;
         }
         if (!e || (e.session_id && e.session_id !== spec.session)) return;
+        if (e.type === "rate_limit_event")
+          return { type: "quota", quota: claudeQuota(e.rate_limit_info) };
         if (
           e.type === "command_lifecycle" &&
           ["queued", "started", "completed", "rejected"].includes(e.state)

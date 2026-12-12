@@ -10,6 +10,8 @@ project work. Keep the directory and socket private.
 | GET path | Response |
 | --- | --- |
 | `/v1/health` | Daemon availability and startup version |
+| `/v1/quota?poll=1` | Shared automatic usage snapshot with a 60-second refresh interval per idle adapter |
+| `/v1/quota` | Architect availability and usage windows, without account identifiers |
 | `/v1/snapshot` | Current state and its event cursor |
 | `/v1/runs/:id` | A single run |
 | `/v1/events/stream` | Server-sent events after a cursor |

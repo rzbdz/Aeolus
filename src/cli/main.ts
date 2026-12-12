@@ -78,6 +78,7 @@ async function main() {
     process.exitCode = r.status ?? 1;
     return;
   }
+  if (cmd === "quota" && !target) return call("quota");
   if (cmd === "status") return call("snapshot");
   const text = rest.join(" ");
   if (cmd === "ask") {
@@ -101,7 +102,7 @@ async function main() {
       return call(`runs/${target}/resolve`, { confirmStopped: true });
   }
   throw Error(
-    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|ask TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
+    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|quota|ask TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
   );
 }
 try {

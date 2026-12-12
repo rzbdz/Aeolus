@@ -1,0 +1,352 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { setup } from "./fixture.ts";
+import type { Config } from "../src/core/config.ts";
+
+const root = mkdtempSync("/tmp/aeolus-quota-");
+process.env.AEOLUS_HOME = root;
+const { codexQuota, claudeQuota, Quotas, readCodex } =
+  await import("../src/control/quota.ts");
+after(() => rmSync(root, { recursive: true, force: true }));
+
+test("only structured subscription evidence is actionable and snapshots expire", () => {
+  assert.equal(
+    codexQuota({ rateLimits: { rateLimitReachedType: {} } }).state,
+    "unknown",
+  );
+  const cache = new Quotas();
+  assert.equal(cache.current("claude").state, "unknown");
+  for (const q of [null, {}, { status: "rejected", rateLimitType: "other" }])
+    assert.equal(claudeQuota(q).state, "unknown");
+  const q = claudeQuota({
+    status: "allowed_warning",
+    rateLimitType: "five_hour",
+    utilization: 0.751,
+    resetsAt: 2000000000,
+  });
+  assert.equal(q.state, "available");
+  assert.equal(q.windows[0].usedPercent, 75.1);
+  cache.record("claude", q);
+  cache.record("claude", {
+    ...q,
+    state: "exhausted",
+    checkedAt: q.checkedAt - 1,
+  });
+  assert.deepEqual(cache.current("claude"), q);
+  assert.equal(
+    claudeQuota({ status: "rejected", rateLimitType: "seven_day" }).state,
+    "exhausted",
+  );
+  assert.equal(
+    claudeQuota({ status: "rejected", errorCode: "credits_required" }).state,
+    "exhausted",
+  );
+  cache.record("past", { ...q, checkedAt: Date.now() - 61000 });
+  assert.equal(cache.current("past").state, "unknown");
+  cache.record(
+    "elapsed",
+    claudeQuota({ status: "allowed", utilization: 0.5, resetsAt: 1 }),
+  );
+  assert.equal(cache.current("elapsed").state, "unknown");
+  const data = {
+    ordinaryUsageAllowed: true,
+    accountId: "private",
+    rateLimitsByLimitId: {
+      codex: {
+        primary: { usedPercent: 27, windowDurationMins: 300 },
+        secondary: { usedPercent: 101 },
+      },
+    },
+  };
+  const snapshot = codexQuota(data);
+  assert.equal(snapshot.state, "available");
+  assert.equal(snapshot.windows.length, 1);
+  assert(!JSON.stringify(snapshot).includes("private"));
+  for (const x of [
+    { ordinaryUsageAllowed: false },
+    { rateLimits: { spendControlReached: true } },
+    { rateLimits: { rateLimitReachedType: "rate_limit_reached" } },
+  ])
+    assert.equal(codexQuota(x).state, "exhausted");
+  for (const x of [null, { rateLimits: { primary: { usedPercent: 0 } } }])
+    assert.equal(codexQuota(x).state, "unknown");
+});
+test("quota RPC is bounded, excludes secrets and combines overlapping requests", async (t) => {
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    delete process.env.TEST_SECRET;
+  });
+  process.env.PATH = root;
+  process.env.TEST_SECRET = "secret";
+  const cfg = { models: { secretNames: ["TEST_SECRET"] } } as unknown as Config;
+  const stub = (body: string) =>
+    writeFileSync(root + "/codex", "#!" + process.execPath + "\n" + body, {
+      mode: 0o700,
+    });
+  assert.equal((await readCodex(cfg)).state, "unknown");
+  stub("setInterval(()=>{},1000)");
+  assert.equal((await readCodex(cfg, 40)).state, "unknown");
+  for (const src of [
+    'console.log("x".repeat(1200000))',
+    'console.log(JSON.stringify({id:"init",error:{}}))',
+    "process.exit(1)",
+  ]) {
+    stub(src);
+    assert.equal((await readCodex(cfg)).state, "unknown");
+  }
+  stub(`if(process.env.TEST_SECRET)process.exit(1);
+ require("node:fs").appendFileSync("count","x");
+ console.log("broken");console.log("null");console.log('{"method":"notice"}');
+ process.stdin.on("data",b=>{
+ const msg=JSON.parse(b.toString().trim().split("\\n").at(-1));
+ console.log(JSON.stringify({id:msg.id,result:{ordinaryUsageAllowed:true}}))
+ })`);
+  const cache = new Quotas();
+  const out = await Promise.all([cache.refresh(cfg), cache.refresh(cfg)]);
+  assert.equal(out[0].codex.state, "available");
+  assert.equal(readFileSync(root + "/count", "utf8"), "x");
+});
+test("daemon quota query does not create a conversation or expose account details", async (t) => {
+  const { follow, api, dir, close, cwd, until } = await setup();
+  t.after(close);
+  writeFileSync(
+    dir + "/codex",
+    "#!/usr/bin/env node\n" + readFileSync("tests/fixtures/codex.cjs", "utf8"),
+    { mode: 0o700 },
+  );
+  assert.equal((await api("quota")).codex.windows[0].usedPercent, 16);
+  assert.equal((await api()).runs.length, 0);
+  await follow("quota-report");
+  await until((s) => s.runs[0]?.status === "completed");
+  assert.equal((await api("quota")).claude.state, "available");
+});
+test("an elapsed reset expires observations even when utilization is missing", () => {
+  const q = new Quotas();
+  q.record(
+    "claude",
+    claudeQuota({
+      status: "rejected",
+      rateLimitType: "five_hour",
+      resetsAt: 1,
+    }),
+  );
+  q.record(
+    "codex",
+    codexQuota({
+      ordinaryUsageAllowed: true,
+      rateLimits: { primary: { usedPercent: -1, resetsAt: 1 } },
+    }),
+  );
+  for (const name of ["claude", "codex"])
+    assert.equal(q.current(name).state, "unknown");
+});
+
+test("Claude subscription windows use percent for control replies and fractions for events", async () => {
+  const { claudeUsage } = await import("../src/control/quota.ts");
+  for (const data of [
+    null,
+    { rate_limits_available: true },
+    {
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 12 },
+        seven_day: { resets_at: "2040-01-01T00:00:00Z" },
+      },
+    },
+  ])
+    assert.equal(claudeUsage(data).state, "unknown");
+  const limits = {
+    five_hour: { utilization: 0 },
+    seven_day: { utilization: 66, resets_at: "2040-01-01T00:00:00Z" },
+  };
+  const q = claudeUsage({ rate_limits_available: true, rate_limits: limits });
+  assert.equal(q.state, "available");
+  assert.deepEqual(
+    q.windows.map((w) => w.usedPercent),
+    [0, 66],
+  );
+  assert.equal(q.windows[1].resetsAt, 2208988800);
+  limits.seven_day.utilization = 100;
+  assert.equal(
+    claudeUsage({ rate_limits_available: true, rate_limits: limits }).state,
+    "exhausted",
+  );
+  const event = claudeQuota({
+    status: "allowed",
+    unifiedWindows: {
+      five_hour: { utilization: 0.21 },
+      seven_day: { utilization: 1, status: "rejected" },
+    },
+  });
+  assert.equal(event.state, "exhausted");
+  assert.deepEqual(
+    event.windows.map((w) => w.usedPercent),
+    [21, 100],
+  );
+});
+
+test("sparse updates never renew an omitted window indefinitely", () => {
+  const cache = new Quotas();
+  const now = Date.now();
+  const first = codexQuota({
+    ordinaryUsageAllowed: true,
+    rateLimits: {
+      primary: { usedPercent: 9, windowDurationMins: 300 },
+      secondary: { usedPercent: 53, windowDurationMins: 10080 },
+    },
+  });
+  cache.record("codex", { ...first, checkedAt: now - 61000 });
+  const second = codexQuota({
+    rateLimits: { primary: { usedPercent: 17, windowDurationMins: 300 } },
+  });
+  cache.observe("codex", { ...second, checkedAt: now - 30000 });
+  assert.deepEqual(
+    cache.current("codex").windows.map((w) => w.usedPercent),
+    [17, 53],
+  );
+  cache.observe("codex", { ...second, checkedAt: now });
+  assert.equal(cache.current("codex").windows.length, 1);
+  cache.observe("codex", { ...first, checkedAt: now - 1 });
+  assert.equal(cache.current("codex").state, "unknown");
+  cache.observe("codex", { ...first, checkedAt: now + 61000 });
+  assert.equal(cache.current("codex").windows.length, 2);
+});
+
+test("Claude control requests ignore unrelated frames, errors and malformed replies", async () => {
+  const { readClaude } = await import("../src/control/quota.ts");
+  const path = process.env.PATH;
+  process.env.PATH = root;
+  try {
+    const cfg = {} as Config;
+    for (const ok of [true, false]) {
+      writeFileSync(
+        root + "/claude",
+        "#!" +
+          process.execPath +
+          "\n" +
+          `
+ const log=o=>console.log(JSON.stringify(o));
+ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
+ const {type,request_id,request}=JSON.parse(l);
+ if(type!=="control_request" || request.subtype!==(request_id==="init"?"initialize":"get_usage"))process.exit(1);
+ log({type:"system"});log({type:"control_response",response:{request_id:"other"}});
+ log({type:"control_response",response:{request_id,subtype:"${ok ? "success" : "error"}",response:{rate_limits_available:true,rate_limits:{five_hour:{utilization:11},seven_day:{utilization:22}}}}});
+ });`,
+        { mode: 0o700 },
+      );
+      assert.equal((await readClaude(cfg)).state, ok ? "available" : "unknown");
+    }
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
+test("only idle adapters are probed and simultaneous clients share the automatic cache", async (t) => {
+  const { follow, api, dir, close, cwd, until } = await setup();
+  t.after(close);
+  const codex = readFileSync("tests/fixtures/codex.cjs", "utf8")
+    .replace(
+      'if (method === "account/rateLimits/read")',
+      'if(method==="account/rateLimits/read")fs.appendFileSync("requests","x"); if (method === "account/rateLimits/read")',
+    )
+    .replace(
+      'if (params.input[0].text === "slow")',
+      'if(params.input[0].text==="slow") log({method:"account/rateLimits/updated",params:{rateLimits:{limitId:"codex",primary:{usedPercent:39,windowDurationMins:300}}}}); if (params.input[0].text === "slow")',
+    );
+  writeFileSync(dir + "/codex", "#!/usr/bin/env node\n" + codex, {
+    mode: 0o700,
+  });
+  const state = dir + "/state/";
+  const count = () => readFileSync(state + "requests", "utf8").length;
+  const first = await api("quota?poll=1");
+  assert.equal(first.claude.windows[1].usedPercent, 52);
+  await api("quota?poll=1");
+  assert.equal(count(), 1);
+  const run = await follow("slow", "codex");
+  await until((s) => s.runs[0]?.progress === "commandExecution");
+  const update = await api("quota");
+  assert.equal(count(), 1);
+  assert.equal(update.codex.windows[0].usedPercent, 39);
+  assert.equal(update.claude.state, "available");
+  await api("runs/" + run.runId + "/cancel", {});
+  await until((s) => s.runs[0]?.status === "cancelled");
+  await api("quota");
+  assert.equal(count(), 2);
+  const other = await follow("block", "claude");
+  await until((s) => s.runs[1]?.status === "running");
+  writeFileSync(dir + "/claude", "#!/usr/bin/env node\nprocess.exit(1)");
+  assert.equal((await api("quota")).claude.state, "available");
+  assert.equal(count(), 3);
+  await api("runs/" + other.runId + "/cancel", {});
+});
+
+test("Codex account events reject unrelated buckets and late lookups cannot replace live evidence", async () => {
+  const { codex } = await import("../src/adapters/codex.ts");
+  const rpc = codex.open({
+    adapter: "codex",
+    prompt: "inspect",
+    commandId: "current",
+    session: "",
+    resume: false,
+    timeoutMs: 500,
+  });
+  const update = (rateLimits: unknown) =>
+    rpc.read(
+      JSON.stringify({
+        method: "account/rateLimits/updated",
+        params: { rateLimits },
+      }),
+    );
+  assert.equal(update(null), undefined);
+  assert.equal(update({ limitId: "different" }), undefined);
+  assert.equal(update({ primary: { usedPercent: 10 } })?.type, "quota");
+  const path = process.env.PATH;
+  process.env.PATH = root;
+  try {
+    const cache = new Quotas();
+    const req = cache.refresh({} as Config, "claude");
+    cache.observe("claude", {
+      checkedAt: Date.now(),
+      state: "available",
+      windows: [{ minutes: 300, usedPercent: 15 }, { usedPercent: 10 }],
+    });
+    assert.equal((await req).claude.state, "available");
+    const q = cache.current("claude");
+    cache.observe("claude", {
+      checkedAt: q.checkedAt + 5,
+      state: "available",
+      windows: [{ usedPercent: 23 }],
+    });
+    assert.equal(cache.current("claude").windows.length, 2);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
+test("quota discovery follows the configured order and never starts a disabled adapter", async (t) => {
+  const { api, dir, close } = await setup({
+    architect: { adapter: "claude", enabled: ["claude"] },
+  });
+  t.after(close);
+  writeFileSync(
+    dir + "/codex",
+    '#!/usr/bin/env node\nrequire("node:fs").writeFileSync("unexpected","")',
+    { mode: 0o700 },
+  );
+  for (const path of ["quota", "quota?poll=1"])
+    assert.deepEqual(Object.keys(await api(path)), ["claude"]);
+  assert.throws(() => readFileSync(dir + "/state/unexpected"), {
+    code: "ENOENT",
+  });
+  const cache = new Quotas(() => true);
+  const cfg = {
+    architect: { adapter: "codex", enabled: ["codex", "claude"] },
+    executors: {},
+    dir,
+  };
+  assert.deepEqual(Object.keys(await cache.refresh(cfg)), ["codex", "claude"]);
+  cfg.architect.enabled.push("unsupported");
+  await assert.rejects(cache.refresh(cfg), /Unknown architect adapter/);
+});
