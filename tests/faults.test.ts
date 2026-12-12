@@ -321,3 +321,52 @@ test("rotation bounds intermediate replies and excludes background titles from u
     close();
   }
 });
+
+test("a surviving child group prevents a stale workspace release", async () => {
+  const { db, d, r, close } = fixture();
+  const child = childProcess.spawn("python3", [
+    "-c",
+    `
+import os,sys
+r,w=os.pipe()
+leader=os.fork()
+if not leader:
+ os.setpgid(0,0)
+ os.read(r,1)
+ os._exit(0)
+os.setpgid(leader,leader)
+member=os.fork()
+if not member:
+ os.setpgid(0,leader)
+ sys.stdin.read()
+ os._exit(0)
+os.setpgid(member,leader)
+os.write(w,b'x')
+os.waitpid(leader,0)
+print(leader,flush=True)
+os.waitpid(member,0)
+`,
+  ]);
+  try {
+    const [pid] = await once(child.stdout, "data");
+    d.observe(r);
+    d.observe(r);
+    const path = "/v1/runs/" + r.id + "/resolve";
+    const resolve = () =>
+      d.action(path, { confirmStopped: true, expectedAttempt: r.attempt });
+    assert.throws(
+      () => d.action(path, { confirmStopped: true, expectedAttempt: id() }),
+      /Run changed/,
+    );
+    writeFileSync(base(r) + ".pid", JSON.stringify({ pid: Number(pid) }));
+    assert.throws(resolve, /still running/);
+    const stopped = once(child, "close");
+    child.stdin.end();
+    await stopped;
+    resolve();
+    assert.equal(db.run(r.id).status, "failed");
+  } finally {
+    child.stdin.end();
+    close();
+  }
+});

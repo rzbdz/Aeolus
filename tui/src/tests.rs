@@ -1323,7 +1323,7 @@ fn queued_subject_names_the_workspace_holder_in_details() {
     a.open("b".into());
     assert!(screen(&a, 120).contains("Waitingforworkspace"));
     press(&mut a, Enter);
-    assert!(screen(&a, 120).contains("BlockedbyIndex·Needsreview·/sample"));
+    assert!(screen(&a, 120).contains("BlockedbyIndex·Needsreview·/sample·owner"));
     a.open("a".into());
     press(&mut a, Enter);
     let text = screen(&a, 120);
@@ -1351,7 +1351,7 @@ fn recovery_requires_a_current_run_and_explicit_confirmation() {
     press(&mut a, Esc);
     assert!(a.recovery.is_none());
     review(&mut a);
-    a.data["runs"][0]["id"] = json!("new");
+    a.data["runs"][0]["attempt"] = json!("changed-attempt");
     press(&mut a, Char('Y'));
     assert!(a.info.contains("Run changed"));
     review(&mut a);
@@ -1366,11 +1366,12 @@ fn delegation_keeps_one_activity_row_and_exposes_child_recovery_and_review() {
     let mut a = app(json!({
       "subjects":[{"id":"s","title":"Build"}],
       "runs":[{"subject":"s","id":"root","status":"delegated","child":"job"},
-        {"subject":"s","id":"job","parent":"root","executor":"worker","category":"code","status":"uncertain","result":"Missing receipt"}]
+        {"subject":"s","id":"job","parent":"root","executor":"worker","category":"code","status":"uncertain","result":"Missing receipt","progress":"Build step","question":"Stale question"}]
     }));
     a.feed = true;
     assert_eq!(crate::feed::rows(&a.data, "main").len(), 1);
     let feed = screen(&a, 140);
+    assert!(feed.contains("Buildstep") && !feed.contains("Stalequestion"));
     assert!(feed.contains("Needsreview") && feed.contains("Missingreceipt"));
     a.open("s".into());
     press(&mut a, Enter);

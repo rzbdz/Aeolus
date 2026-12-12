@@ -54,7 +54,7 @@ pub struct App {
     pub feed_target: Option<String>,
     pub pending_delete: bool,
     pub overlay: String,
-    pub(crate) recovery: Option<(String, Value)>,
+    pub(crate) recovery: Option<(String, Value, Value)>,
     pub info: String,
 
     pub directory: TextArea<'static>,
@@ -119,20 +119,20 @@ impl App {
         self.active(self.current())
             .filter(|r| r["status"] == "uncertain" && r["id"].is_string())
     }
-    fn resolve(&self, id: &str, issue: &Value) -> Result<Value, String> {
+    fn resolve(&self, id: &str, issue: &Value, attempt: &Value) -> Result<Value, String> {
         if !self.online {
             return Err("Offline. Check the run after reconnecting.".into());
         }
         if !self
             .uncertain()
-            .is_some_and(|r| r["id"] == id && &r["issue"] == issue)
+            .is_some_and(|r| r["id"] == id && &r["issue"] == issue && &r["attempt"] == attempt)
         {
             return Err("Run changed. Review its current status.".into());
         }
         daemon::call(
             &format!("runs/{id}/resolve"),
             Some(json!({
-                "confirmStopped": true, "expectedIssue": issue, "requestId":uuid::Uuid::new_v4().to_string()
+                "confirmStopped": true, "expectedIssue": issue, "expectedAttempt":attempt, "requestId":uuid::Uuid::new_v4().to_string()
             })),
         )
     }
@@ -434,11 +434,11 @@ impl App {
         if k.modifiers.contains(M::CONTROL) && k.code == Char('c') {
             return true;
         }
-        if let Some((id, issue)) = self.recovery.take() {
+        if let Some((id, issue, attempt)) = self.recovery.take() {
             self.overlay.clear();
             if k.code == Char('Y') && !k.modifiers.intersects(M::CONTROL | M::ALT) {
                 self.info = self
-                    .resolve(&id, &issue)
+                    .resolve(&id, &issue, &attempt)
                     .map(|_| "Marked stopped. No request was resent.".to_owned())
                     .unwrap_or_else(|e| e);
             }
@@ -496,8 +496,11 @@ impl App {
                 }
                 (ShortcutMenu::Root, Char('r')) if self.uncertain().is_some() => {
                     let r = self.uncertain().unwrap();
-                    self.recovery =
-                        Some((r["id"].as_str().unwrap().to_owned(), r["issue"].clone()));
+                    self.recovery = Some((
+                        r["id"].as_str().unwrap().to_owned(),
+                        r["issue"].clone(),
+                        r["attempt"].clone(),
+                    ));
                     self.overlay = "Review interrupted run".into();
                 }
                 (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),

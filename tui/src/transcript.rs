@@ -338,10 +338,11 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
                         .unwrap_or_default();
                     lines.push(Line::from(
                         format!(
-                            " Blocked by {} · {} · {}",
+                            " Blocked by {} · {} · {} · {:.8}",
                             app.title(subject),
                             state(owner),
-                            cwd
+                            cwd,
+                            blocker.as_str().unwrap_or_default()
                         )
                         .fg(WARN),
                     ));

@@ -29,6 +29,19 @@ function alive(process?: { pid?: number; birth?: string }) {
   );
 }
 
+function childGroupAlive(child?: { pid?: number; birth?: string }) {
+  if (!child?.pid || child.pid < 2) return false;
+  const current = identity(child.pid);
+  if (current) return !child.birth || current === child.birth;
+  // A detached CLI can leave the process group running after its leader exits.
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 function awaitingResult(r: Run) {
   return (
     r.status === "uncertain" &&
@@ -156,8 +169,9 @@ export class Dispatcher {
       b.confirmStopped === true
     ) {
       if (
-        b.expectedIssue !== undefined &&
-        b.expectedIssue !== (r.issue ?? null)
+        (b.expectedAttempt !== undefined &&
+          b.expectedAttempt !== (r.attempt ?? null)) ||
+        (b.expectedIssue !== undefined && b.expectedIssue !== (r.issue ?? null))
       )
         throw Error("Run changed. Review its current status.");
       if (r.attempt) {
@@ -169,7 +183,7 @@ export class Dispatcher {
           .get(r.attempt);
         if (
           (attempt && alive(JSON.parse(String(attempt.body)))) ||
-          alive(read(path + ".pid"))
+          childGroupAlive(read(path + ".pid"))
         )
           throw Error("The worker or its child is still running");
       }

@@ -63,8 +63,14 @@ pub fn render(f: &mut Frame, app: &App, area: Rect, active: bool) {
                 .fg(MUTED),
             ));
         }
+        if visible["status"] == "uncertain"
+            && let Some(progress) = visible["progress"].as_str()
+        {
+            lines.push(Line::from(format!("  Last: {progress}").fg(MUTED)));
+        }
         let detail = ["question", "result", "progress", "text"]
             .iter()
+            .filter(|k| **k != "question" || visible["status"] == "waiting")
             .filter_map(|k| visible[*k].as_str())
             .find(|v| !v.trim().is_empty() && v.trim() != name.trim());
         if let Some(v) = detail {

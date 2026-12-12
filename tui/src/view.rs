@@ -214,7 +214,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
             Rect::new(middle.right() - width, bottom - height, width, height),
         )
     } else {
-        if let Some((id, issue)) = &app.recovery {
+        if let Some((id, issue, attempt)) = &app.recovery {
             lines.extend([
                 "Confirm only after all related processes have stopped."
                     .fg(WARN)
@@ -227,7 +227,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
             ]);
             if let Some(r) = app
                 .uncertain()
-                .filter(|r| r["id"] == *id && r["issue"] == *issue)
+                .filter(|r| r["id"] == *id && r["issue"] == *issue && r["attempt"] == *attempt)
             {
                 lines.push(r["result"].as_str().unwrap_or_default().into());
             } else {
