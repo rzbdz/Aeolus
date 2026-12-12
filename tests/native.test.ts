@@ -373,6 +373,7 @@ test("cancellation closes the stream and stops the CLI, timeout preserves uncert
   const timed = read(base + "2.done");
   assert.equal(timed.error, "timeout");
   assert(timed.unconfirmed);
+  assert.equal(timed.issue, "timeout");
 });
 
 test("rejecting B leaves A running to completion", async (t) => {
@@ -483,6 +484,7 @@ test("a process group still visible at cancellation remains unconfirmed", async 
   assert(escalated);
   const result = read(base + ".done");
   assert(result.unconfirmed);
+  assert.equal(result.issue, "process_alive");
   assert.match(result.error, /Child processes/);
   assert.throws(() => kill(pid, 0), { code: "ESRCH" });
 });

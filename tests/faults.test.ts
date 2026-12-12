@@ -227,3 +227,70 @@ test("identical tool calls refresh activity only on new evidence", () => {
     close();
   }
 });
+
+test("a late result survives restart, wins over stale confirmation and is applied once", async () => {
+  const { db, d, r, s, close } = fixture();
+  const input = append(db, r, "late", true);
+  d.observe(r);
+  assert.equal(db.run(r.id).issue, "worker_lost");
+  close();
+  const reopened = new Store();
+  try {
+    const dispatcher = new Dispatcher(reopened, config());
+    const path = "/v1/runs/" + r.id + "/resolve";
+    const resolve = () => dispatcher.action(path, { confirmStopped: true });
+    writeFileSync(
+      base(r) + ".inputs",
+      JSON.stringify({ [input.inputId]: "completed" }),
+    );
+    writeFileSync(
+      base(r) + ".done",
+      JSON.stringify({ result: "late answer", usage: { output_tokens: 5 } }),
+    );
+    assert.throws(
+      () =>
+        dispatcher.action(path, { confirmStopped: true, expectedIssue: null }),
+      /Run changed/,
+    );
+    assert.throws(resolve, /result arrived/);
+    dispatcher.tick();
+    dispatcher.tick();
+    const done = reopened.run(r.id);
+    assert.equal(done.status, "completed");
+    assert.equal(done.result, "late answer");
+    assert.equal(done.issue, undefined);
+    assert.equal(
+      reopened.get<NativeInput>("inputs", input.inputId).status,
+      "completed",
+    );
+    assert.equal(reopened.subject(s.id).turns, 1);
+    assert.deepEqual(done.usage, { output_tokens: 5 });
+    assert.throws(resolve, /State changed/);
+  } finally {
+    reopened.db.exec("DELETE FROM owner");
+    reopened.db.close();
+  }
+});
+
+test("manual resolution refuses live identities and ignores reused PIDs", async () => {
+  const { identity } = await import("../src/core/config.ts");
+  const { db, d, r, close } = fixture();
+  try {
+    d.observe(r);
+    const resolve = () =>
+      d.action("/v1/runs/" + r.id + "/resolve", { confirmStopped: true });
+    const live = { pid: process.pid, birth: identity(process.pid) };
+    db.put("attempts", { id: r.attempt!, ...live });
+    assert.throws(resolve, /still running/);
+    db.put("attempts", { id: r.attempt!, started: 0 });
+    writeFileSync(base(r) + ".pid", JSON.stringify(live));
+    assert.throws(resolve, /still running/);
+    writeFileSync(base(r) + ".pid", JSON.stringify({ ...live, birth: "old" }));
+    resolve();
+    writeFileSync(base(r) + ".done", JSON.stringify({ result: "too late" }));
+    d.tick();
+    assert.equal(db.run(r.id).result, "Confirmed stopped");
+  } finally {
+    close();
+  }
+});

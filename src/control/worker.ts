@@ -250,6 +250,10 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     : outcome!;
   if (last.length) done.commandIds = last;
   if (unconfirmed) done.unconfirmed = true;
+  if (alive) done.issue = "process_alive";
+  else if (conflict) done.issue = "conflicting_reply";
+  else if (stopped === "timeout") done.issue = "timeout";
+  else if (unconfirmed) done.issue = "delivery_unknown";
   if (error && outcome?.result && outcome.result !== error && !spec.executor)
     replies.push({ commandIds: last, text: outcome.result });
   if (replies.length) done.replies = replies;

@@ -23,6 +23,19 @@ type Attempt = {
   usage?: unknown;
   commandIds?: string[];
 };
+function alive(process?: { pid?: number; birth?: string }) {
+  return (
+    !!process?.pid && !!process.birth && identity(process.pid) === process.birth
+  );
+}
+
+function awaitingResult(r: Run) {
+  return (
+    r.status === "uncertain" &&
+    (r.issue === "worker_lost" || r.issue === "launch_failed")
+  );
+}
+
 type Receipt = {
   subjectId?: string;
   runId?: string;
@@ -142,6 +155,24 @@ export class Dispatcher {
       r.status === "uncertain" &&
       b.confirmStopped === true
     ) {
+      if (
+        b.expectedIssue !== undefined &&
+        b.expectedIssue !== (r.issue ?? null)
+      )
+        throw Error("Run changed. Review its current status.");
+      if (r.attempt) {
+        const path = base(r);
+        if (awaitingResult(r) && read<Outcome>(path + ".done"))
+          throw Error("A result arrived. Refresh the run before resolving.");
+        const attempt = this.db.db
+          .prepare("SELECT body FROM attempts WHERE id=?")
+          .get(r.attempt);
+        if (
+          (attempt && alive(JSON.parse(String(attempt.body)))) ||
+          alive(read(path + ".pid"))
+        )
+          throw Error("The worker or its child is still running");
+      }
       r.checked = true;
       this.end(r, "failed", "Confirmed stopped");
       const s = this.db.subject(r.subject);
@@ -171,7 +202,11 @@ export class Dispatcher {
   tick() {
     this.stage?.tick();
     for (const r of this.db.active())
-      if (r.status === "running") this.observe(r);
+      if (
+        r.status === "running" ||
+        (awaitingResult(r) && existsSync(base(r) + ".done"))
+      )
+        this.observe(r);
     const active = this.db.active();
     for (const s of this.db.all<Subject>("subjects")) {
       if (s.rotatePending && !active.some((r) => r.subject === s.id)) {
@@ -202,6 +237,7 @@ export class Dispatcher {
         this.db.tx(() => {
           if (r.attempt !== previous) {
             held.push(s.key);
+            r.issue = "launch_failed";
             finish(this.db, r, "uncertain", String(e));
           } else if (r.answer) this.rejectAnswer(r, String(e));
           else this.end(r, "failed", String(e));
@@ -255,6 +291,7 @@ export class Dispatcher {
     this.db.tx(() => {
       r.started ??= a.started;
       r.activityAt = a.started;
+      r.issue = undefined;
       r.status = "running";
       r.attempt = a.id;
       r.session = s.session;
@@ -282,11 +319,11 @@ export class Dispatcher {
     const path = base(r),
       a = this.db.get<Attempt>("attempts", r.attempt!);
     const out = read<Outcome>(path + ".done");
+    // A lost attempt may publish a final result after the first reconciliation.
+    // Never dispatch a replacement or apply a terminal result twice.
+    if (r.status !== "running" && (!awaitingResult(r) || !out)) return;
     if (r.cancel && !out) writeFileSync(path + ".cancel", "", { mode: 0o600 });
-    const lost =
-      !out &&
-      (!a.pid || !a.birth || identity(a.pid) !== a.birth) &&
-      Date.now() - a.started > 2000;
+    const lost = !out && !alive(a) && Date.now() - a.started > 2000;
     this.db.tx(() => {
       const unresolved = reconcile(this.db, r, !!out, lost);
       const progress = read<{ text: string; at?: number }>(path + ".progress");
@@ -300,14 +337,21 @@ export class Dispatcher {
         this.db.put("runs", r);
         this.db.event("run.progress", r.id);
       }
-      if (lost)
+      if (lost) {
+        r.issue = "worker_lost";
         return finish(
           this.db,
           r,
           "uncertain",
           "Worker connection lost. Confirm execution has stopped before releasing the workspace.",
         );
+      }
       if (!out) return;
+      r.issue = out.issue;
+      if (r.status === "uncertain") {
+        r.result = undefined;
+        this.db.event("run.reconciled", r.id);
+      }
       a.finished = Date.now();
       r.activityAt = a.finished;
       a.usage = out.usage;
@@ -362,7 +406,8 @@ export class Dispatcher {
             reply.commandIds,
           );
       }
-      if (out.unconfirmed || unresolved)
+      if (out.unconfirmed || unresolved) {
+        r.issue ??= "delivery_unknown";
         return finish(
           this.db,
           r,
@@ -370,6 +415,7 @@ export class Dispatcher {
           out.error ||
             "Unable to confirm that execution stopped. Check the run.",
         );
+      }
       if (!r.parent) {
         if (!out.error) {
           s.resume = true;

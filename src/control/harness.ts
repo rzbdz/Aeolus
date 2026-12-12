@@ -1,3 +1,4 @@
+import type { Run } from "../core/db.ts";
 import { claude } from "../adapters/claude.ts";
 
 export type Spec = {
@@ -15,6 +16,7 @@ export type Outcome = {
   result: string;
   error?: string;
   unconfirmed?: boolean;
+  issue?: Run["issue"];
   usage?: unknown;
   context?: number;
   question?: string;

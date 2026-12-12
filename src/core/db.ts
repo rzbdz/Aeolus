@@ -63,6 +63,13 @@ export type Run = {
   history?: string[];
   notify?: boolean;
   checked?: boolean;
+  issue?:
+    | "worker_lost"
+    | "launch_failed"
+    | "timeout"
+    | "process_alive"
+    | "delivery_unknown"
+    | "conflicting_reply";
   id: string;
   subject: string;
   text: string;
