@@ -2,7 +2,7 @@
 
 The daemon reads configuration at startup. A missing JSON file allows direct
 subject work with the default architect. To enable the main console, configure
-`models.fast` as described under [Model roles](#model-roles).
+`models.fast` as shown in the [configuration guide](../guide/configuration.md).
 
 ## Files
 

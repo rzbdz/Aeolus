@@ -1,0 +1,58 @@
+# Getting started
+
+Build Aeolus on Linux and use it to inspect a project. For this walkthrough
+you need an authenticated Claude Code CLI. You can leave the main console
+model unconfigured.
+
+> [!WARNING]
+> The Claude Code adapter runs with `bypassPermissions`. It can execute
+> commands and modify files accessible to your account. Choose a trusted
+> checkout. A request to inspect files does not enforce read-only access.
+
+## Build from source
+
+Start in the Aeolus repository root, where `bin/aeolus`, `package.json`,
+and `tui/` are present. Install Git, Node.js 24.12 or later, pnpm, and a
+Rust toolchain that supports the 2024 edition. Make sure `claude` is on
+your `PATH` and signed in.
+
+```sh
+pnpm install --frozen-lockfile
+cargo build --locked --manifest-path tui/Cargo.toml
+./bin/aeolus --version
+./bin/aeolus
+```
+
+The last command starts the local daemon if necessary and opens the
+terminal in NORMAL mode. If you see **Console disabled**, you can still
+start a project directly. [Configure a fast model](configuration.md) to
+enable conversation and routing from the main console.
+
+## Start a project conversation
+
+Aeolus calls a conversation tied to a project directory a **subject**.
+The main console has no working directory, so launching Aeolus from a
+checkout does not select that project.
+
+1. Press `N` to open the directory prompt. Press `i`, enter an existing
+   directory such as `~/projects/example`, and press Enter.
+2. Press `i` again and type `Which command runs the tests, and where is it
+   defined?` Press Enter to submit the request.
+3. Press `p` to pin the preview. Press `H` to return to the console and
+   `L` to return to the pinned conversation.
+4. Once the reply arrives, press `i` and ask `Which tests cover startup?`
+   The subject retains its directory and conversation.
+
+Press `Space f` to inspect activity. Press `Space n` to see questions that
+need a reply. Press the keys in sequence.
+
+## Return to your work
+
+Save any unsent text before quitting with Ctrl+C. The daemon keeps accepted
+work running. Launch `./bin/aeolus` again and press `Space e`. On wide screens, press Ctrl+H
+to focus the subject tree. Select a subject
+with `j` or `k`, and press Enter to open its history.
+
+Continue with [terminal navigation](terminal.md), use the
+[command line](cli.md) to submit work directly, or learn how to
+[inspect an interrupted request](maintenance.md#recover-an-interrupted-request).
