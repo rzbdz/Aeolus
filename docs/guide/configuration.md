@@ -130,3 +130,31 @@ your account with mode `0700`.
 Configured model services, the architect CLI, and delegated commands can
 receive task content. Review the [trust boundary](../ARCHITECTURE.md#trust-boundary)
 before working with sensitive projects.
+
+## Automatic quota handoff
+
+The default is off. To let a second architect continue a task when the
+first runs out of quota, sign in to both CLIs and merge this setting into
+`~/.config/aeolus/config.json`. Restart the daemon.
+
+```json
+{
+  "architect": { "adapter": "claude", "autoHandoff": true }
+}
+```
+
+A replacement must be listed in `architect.enabled` when configured.
+With only one enabled adapter, its tasks cannot transfer to another provider.
+Enable this only if both providers may access your projects. The receiving
+CLI runs with the [same account permissions](../ARCHITECTURE.md#trust-boundary)
+and receives the task, confirmed corrections,
+recent results and relevant prior context. It starts a new native session.
+Aeolus records the change in the same subject and keeps the replacement for
+follow-ups. Turning the option off stops future transfers.
+
+Check [quota availability](cli.md#inspect-architect-quota) with `Space u`.
+Aeolus requires a confirmed limit and an available replacement. It uses
+fresh native observations and checks only the idle replacement when its
+availability is unknown. Active architects supply their own events. If the
+replacement still has no confirmed availability, the transfer stops.
+Inspect the subject and workspace before retrying.

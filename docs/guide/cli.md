@@ -34,6 +34,10 @@ SUBJECT_ID='replace-with-subject-id'
 RUN_ID='replace-with-run-id'
 ```
 
+Follow-ups use the same architect unless an
+[automatic quota handoff](configuration.md#automatic-quota-handoff)
+transfers the subject to another provider.
+
 ## Continue or intervene
 
 Choose the command that matches the current state. A receipt confirms

@@ -21,7 +21,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 
 | Need | Current behavior |
 | --- | --- |
-| Change the architect during a task | The subject retains its adapter. There is no live switching or automatic failover. |
+| Change the architect during a task | The subject retains its adapter. Only [opt-in quota handoff](guide/configuration.md#automatic-quota-handoff) can change it after a confirmed limit. |
 | Edit the same checkout in parallel | Aeolus serializes writers with overlapping workspace keys. |
 | Run several delegated tasks for one parent | The parent hands off one task at a time. |
 | Add a new architect | Implement and register an adapter in the source tree. |
