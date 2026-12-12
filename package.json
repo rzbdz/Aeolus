@@ -8,6 +8,7 @@
     "node": ">=24.12"
   },
   "scripts": {
+    "version:set": "node scripts/set-version.ts",
     "test": "node --test --test-concurrency=3 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "probe": "node probes/cli.ts",
