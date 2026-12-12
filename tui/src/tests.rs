@@ -1352,6 +1352,7 @@ fn recovery_requires_a_current_run_and_explicit_confirmation() {
     assert!(a.recovery.is_none());
     review(&mut a);
     a.data["runs"][0]["attempt"] = json!("changed-attempt");
+    assert!(screen(&a, 110).contains("Runchanged"));
     press(&mut a, Char('Y'));
     assert!(a.info.contains("Run changed"));
     review(&mut a);
@@ -1385,4 +1386,67 @@ fn delegation_keeps_one_activity_row_and_exposes_child_recovery_and_review() {
     a.data["runs"][1]["reviewStartedAt"] = json!(123);
     let reviewing = screen(&a, 140);
     assert!(reviewing.contains("Reviewing") && reviewing.contains("Architectreviewstarted"));
+}
+
+#[test]
+fn wrapped_text_objects_and_visual_line_navigation() {
+    use crate::reader::{Action, Reader};
+    let mut reader = Reader::default();
+    for (text, keys, want) in [
+        ("one  two", "0eeyiw", "two"),
+        ("'it\\'s'", "0yi'", "it\\'s"),
+        ("`code`", "0yi`", "code"),
+        ("() (second) (last)", "0yi(", "second"),
+        ("(first\nnext\n)", "gg0yi(", "first\nnext"),
+    ] {
+        let lines: Vec<_> = text.split('\n').map(ratatui::text::Line::from).collect();
+        reader.sync(&lines, &vec![], 4);
+        let action = keys.chars().fold(Action::Pass, |_, c| reader.key(Char(c)));
+        assert!(matches!(action,Action::Copy(ref s) if s==want), "{keys}");
+    }
+    reader.sync(&["".into()], &vec![], 4);
+    for c in "yiwyy".chars() {
+        reader.key(Char(c));
+    }
+    let lines = ["abcdefghijkl".into()];
+    reader.sync(&lines, &vec![], 3);
+    reader.key(Char('V'));
+    assert_eq!(reader.mode(), "VISUAL LINE");
+    reader.key(Char('V'));
+    let mut terminal = Terminal::new(TestBackend::new(3, 1)).unwrap();
+    for c in "Gk0fz".chars() {
+        reader.key(Char(c));
+        terminal
+            .draw(|f| reader.paint(f, f.area(), &lines))
+            .unwrap();
+    }
+}
+
+#[test]
+fn draft_motion_and_empty_panels() {
+    let mut a = app(json!({}));
+    a.paste("one two\nthree\nfour");
+    for c in "khjl$bwkkdddd".chars() {
+        press(&mut a, Char(c));
+    }
+    assert_eq!(a.editor().lines(), &["four"]);
+    for c in " n".chars() {
+        press(&mut a, Char(c));
+    }
+    assert!(screen(&a, 110).contains("Nosubjectsneedinput"));
+    press(&mut a, Esc);
+    a.open("s".into());
+    press(&mut a, Char('L'));
+    assert_eq!(a.current(), "main");
+    a.feed = true;
+    a.focus = Focus::Feed;
+    for k in [Up, Down, Enter, Char(' '), Char('f')] {
+        press(&mut a, k);
+    }
+    assert!(!a.feed);
+    a.focus = Focus::Tree;
+    a.tree_open = true;
+    press(&mut a, Enter);
+    a.data = json!({"subjects":[{"id":"x","title":"First"},{"id":"y","title":"Second"}]});
+    assert!(screen(&a, 140).contains("Second"));
 }

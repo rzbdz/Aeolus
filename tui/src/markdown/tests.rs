@@ -455,3 +455,119 @@ fn table_rule_matches_header_width_and_separator_columns_when_shrunk() {
         }
     }
 }
+
+#[test]
+fn paragraph_breaks_ordered_lists_rules_and_html() {
+    let theme = Theme::default();
+    assert_eq!(text(&logical("long text", 4, &theme)), ["long text"]);
+    assert_eq!(text(&render("", 30, &theme)), [""]);
+    assert_eq!(
+        text(&render(
+            "first\nsecond  \nthird\n\n---\n\n3. one\n4. two",
+            12,
+            &theme
+        )),
+        ["first second", "third", "────────────", "3. one", "4. two"]
+    );
+    assert_eq!(
+        text(&render("<div>Hello</div>", 30, &theme)),
+        ["<div>Hello</div>"]
+    );
+    assert_eq!(
+        text(&logical("    really_long_name()\n    next()", 4, &theme)),
+        ["  really_long_name()", "  next()"]
+    );
+}
+
+#[test]
+fn header_only_and_empty_columns_in_a_quote() {
+    let theme = Theme::default();
+    let grid = render(
+        "> before\n>\n> | 🦀 | |\n> |---|---|\n>\n> after",
+        20,
+        &theme,
+    );
+    assert_eq!(
+        text(&grid),
+        ["▎ before", "▎ ", "▎  🦀 │  ", "▎ ────┼──", "▎ ", "▎ after"]
+    );
+    assert_eq!(
+        text(&render("| Key | Value |\n|---|---|", 7, &theme)),
+        ["• Key", "  Value"]
+    );
+}
+
+#[test]
+fn wrapping_limits_and_double_width_characters() {
+    assert!(wrap_plain_limited("text", 4, 0).is_empty());
+    assert_eq!(wrap_plain_limited("text", 0, 1), [""]);
+    assert_eq!(wrap_plain("a🦀", 2), ["a", "🦀"]);
+    assert_eq!(wrap_plain("🦀abc", 4), ["🦀", "abc"]);
+    assert_eq!(fit_columns(&[], &[], 10, true), None);
+    assert_eq!(fit_line_to_width(Line::from("🦀"), 1).width(), 0);
+}
+
+#[test]
+fn optional_inline_styles_and_references() {
+    let theme = Theme::default();
+    let lines = Renderer::new(40, &theme).render_events(
+        &mut [
+            Event::TaskListMarker(true),
+            Event::TaskListMarker(false),
+            Event::Start(Tag::Superscript),
+            Event::Text("2".into()),
+            Event::End(TagEnd::Superscript),
+            Event::Start(Tag::Subscript),
+            Event::Text("n".into()),
+            Event::End(TagEnd::Subscript),
+            Event::InlineMath("x".into()),
+            Event::FootnoteReference("note".into()),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(text(&lines), ["☑ ☐ 2nx[note]"]);
+    assert!(
+        lines[0].spans[1]
+            .style
+            .add_modifier
+            .contains(Modifier::BOLD)
+    );
+    assert!(lines[0].spans[2].style.add_modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn incomplete_table_and_unmatched_closing_tags_leave_no_stale_state() {
+    let theme = Theme::default();
+    let lines = Renderer::new(40, &theme).render_events(
+        &mut [
+            Event::End(TagEnd::Strong),
+            Event::Text("".into()),
+            Event::End(TagEnd::CodeBlock),
+            Event::End(TagEnd::Table),
+            Event::Start(Tag::TableHead),
+            Event::End(TagEnd::TableHead),
+            Event::Start(Tag::TableRow),
+            Event::Start(Tag::TableCell),
+            Event::End(TagEnd::TableCell),
+            Event::End(TagEnd::TableRow),
+            Event::Start(Tag::Table(vec![])),
+            Event::End(TagEnd::Table),
+            Event::Start(Tag::Table(vec![Alignment::None])),
+            Event::Start(Tag::TableHead),
+            Event::Start(Tag::TableCell),
+            Event::Text("one".into()),
+            Event::HardBreak,
+            Event::Text("two".into()),
+            Event::End(TagEnd::TableCell),
+            Event::End(TagEnd::TableHead),
+            Event::End(TagEnd::Table),
+            Event::Text("after".into()),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(text(&lines), [" one two ", "─────────", "", "after"]);
+    assert_eq!(
+        lines.last().unwrap().spans[0].style,
+        Style::new().fg(theme.fg)
+    );
+}
