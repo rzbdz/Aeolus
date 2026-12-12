@@ -50,6 +50,39 @@ the system and links to the component specifications. See the
 [release scope](docs/PLAN.md) for current limitations and the
 [testing guide](docs/PROBES.md) for local checks.
 
+## TODO
+
+### Build and distribution
+
+- [ ] Build the CLI, daemon, workers, and terminal with a single command.
+- [ ] Support user and system installations with a clean uninstall.
+- [ ] Publish prebuilt Linux packages with a bundled Node.js runtime and signed checksums.
+- [ ] Test release packages on x86_64 and AArch64.
+
+### Sessions and recovery
+
+- [ ] Show which steps completed before a run was interrupted.
+- [ ] Help users resume unfinished work without repeating completed actions.
+- [ ] Restore unsent drafts in the console and project conversations after a restart.
+
+### Architect support
+
+- [ ] Add adapters for more coding agents.
+- [ ] Let users choose an architect when starting a subject.
+- [ ] Keep existing subjects with their original architect when the default changes.
+
+### Parallel delegation
+
+- [ ] Create a separate Git worktree for each delegated task.
+- [ ] Run independent tasks in parallel within the same project.
+- [ ] Preserve unfinished changes when a delegated task fails.
+- [ ] Integrate the results and run checks on the combined changes.
+
+### Modules
+
+- [ ] Let modules declare their capabilities and required permissions.
+- [ ] Allow authorized modules to use the configured reasoning model.
+
 ## License
 
 Aeolus is licensed under the [GNU Affero General Public License v3.0 only](LICENSE).
