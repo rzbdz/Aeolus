@@ -1,0 +1,176 @@
+import type { Store } from "../core/db.ts";
+import type { ModelSettings } from "../core/models.ts";
+import { infer, overhead } from "./pi/index.ts";
+import type { Exchange } from "./types.ts";
+
+// Local estimates include tool declarations and framing. Never bill these.
+export function estimate(text: string) {
+  let ascii = 0,
+    wide = 0;
+  for (const c of text)
+    if (c.codePointAt(0)! < 128) ascii++;
+    else wide++;
+  return Math.ceil(ascii / 3 + wide * 1.25);
+}
+type Summary = {
+  version: number;
+  through: number;
+  eventThrough: number;
+  summary: string;
+};
+type Row = { seq: number; line: string; event: boolean; done: boolean };
+
+export class History {
+  db: Store;
+  compacting?: Promise<void>;
+  constructor(db: Store) {
+    this.db = db;
+    db.db.exec(`CREATE TABLE IF NOT EXISTS main_summary (
+      id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER, through INTEGER, eventThrough INTEGER, summary TEXT
+    ); INSERT OR IGNORE INTO main_summary VALUES(1,0,0,0,'');`);
+  }
+  current() {
+    return this.db.db
+      .prepare("SELECT * FROM main_summary WHERE id=1")
+      .get() as Summary;
+  }
+  snapshot(x: Exchange, previous: Exchange[], start: Summary) {
+    const rows: Row[] = previous
+      .filter((p) => p.seq > start.through && p.seq < x.seq)
+      .map(({ seq, text, answer, status, kind, subject, run }) => ({
+        seq,
+        event: false,
+        done: status === "done",
+        line: JSON.stringify({ seq, text, answer, status, kind, subject, run }),
+      }));
+    // Events have an independent high-water mark: a late result can belong to
+    // a run whose dispatch was already included in an older summary.
+    for (const r of this.db.db
+      .prepare(
+        `SELECT e.rowid seq,r.id run,json_extract(r.body,'$.subject') subject,
+      json_extract(e.body,'$.text') result FROM entries e JOIN runs r ON r.id=json_extract(e.body,'$.run')
+      WHERE e.rowid>? AND json_extract(e.body,'$.subject')='main' ORDER BY e.rowid`,
+      )
+      .all(start.eventThrough)) {
+      rows.push({
+        seq: Number(r.seq),
+        event: true,
+        done: true,
+        line: JSON.stringify(r),
+      });
+    }
+    return rows;
+  }
+  async prepare(
+    model: ModelSettings,
+    x: Exchange,
+    previous: Exchange[],
+    hints: string,
+  ) {
+    const fixed = overhead + estimate(x.text) + estimate(hints);
+    const budget = model.contextWindow - model.maxTokens;
+    if (fixed > budget)
+      throw Error("Input exceeds the fast model context. Split the message.");
+    let state = this.current();
+    const snapshot = this.snapshot(x, previous, state);
+    for (;;) {
+      const rows = snapshot.filter(
+        (r) => r.seq > (r.event ? state.eventThrough : state.through),
+      );
+      const summary = state.summary
+        ? JSON.stringify({ summary: state.summary })
+        : "";
+      const history = [summary, ...rows.map((r) => r.line), hints]
+        .filter(Boolean)
+        .join("\n");
+      const used = overhead + estimate(x.text) + estimate(history);
+      if (used < model.threshold || !rows.length) {
+        if (used > budget)
+          throw Error("Insufficient context. Split the message.");
+        return history;
+      }
+      // Keep recent complete turns. An in-flight predecessor is a hard
+      // barrier even when later branches have already merged.
+      let cut = rows.findIndex((r) => !r.done);
+      if (cut === -1) cut = rows.length;
+      let keep = 0;
+      while (
+        cut > 0 &&
+        used <= budget &&
+        (keep += estimate(rows[cut - 1].line)) <= model.retain
+      )
+        cut--;
+      if (!cut) {
+        if (used > budget)
+          throw Error(
+            "In-flight history exceeds the context limit. Try again later.",
+          );
+        return history;
+      }
+      if (!this.compacting) {
+        this.compacting = this.compress(
+          model,
+          state,
+          rows.slice(0, cut),
+          budget,
+        ).finally(() => {
+          this.compacting = undefined;
+        });
+      }
+      await this.compacting;
+      state = this.current();
+    }
+  }
+  async compress(
+    model: ModelSettings,
+    state: Summary,
+    rows: Row[],
+    budget: number,
+  ) {
+    let { through, eventThrough } = state;
+    const source = [JSON.stringify({ summary: state.summary })];
+    let remaining = budget - estimate(source[0]) - 160;
+    for (const r of rows) {
+      const cost = estimate(r.line) + 1;
+      if (cost > remaining && source.length > 1) break;
+      // Very large rejected messages mustn't poison subsequent exchanges.
+      source.push(
+        cost > remaining
+          ? JSON.stringify({
+              seq: r.seq,
+              omitted: "oversized record, see ledger",
+            })
+          : r.line,
+      );
+      remaining -= cost;
+      if (r.event) eventThrough = r.seq;
+      else through = r.seq;
+    }
+    if (estimate(source.join("\n")) + 160 > budget)
+      throw Error("Summary exceeds the fast model window");
+    const result = await infer(model, source.join("\n"));
+    // A provider can ignore the output cap. Never advance the cursor if the
+    // next compression would not even fit this summary and its framing.
+    if (
+      result.name !== "direct" ||
+      estimate(JSON.stringify({ summary: result.text })) + 160 >= budget
+    )
+      throw Error("Invalid summary");
+    this.db.tx(() => {
+      const update = this.db.db
+        .prepare(
+          `UPDATE main_summary SET version=version+1, through=?,eventThrough=?,summary=?
+        WHERE id=1 AND version=? AND through=? AND eventThrough=?`,
+        )
+        .run(
+          through,
+          eventThrough,
+          result.text,
+          state.version,
+          state.through,
+          state.eventThrough,
+        );
+      if (update.changes) this.db.event("mainstage.compacted", String(through));
+    });
+  }
+}
