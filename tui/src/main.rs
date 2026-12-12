@@ -1,0 +1,81 @@
+use aeolus_tui::{daemon, shell, view};
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use std::{sync::mpsc, time::Duration};
+fn select_pane(direction: shell::PaneDirection) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let Some(pane) = std::env::var_os("TMUX_PANE").filter(|_| std::env::var_os("TMUX").is_some())
+    else {
+        return Ok(());
+    };
+    let flag = match direction {
+        shell::PaneDirection::Left => "-L",
+        shell::PaneDirection::Right => "-R",
+    };
+    let result = Command::new("tmux")
+        .args(["select-pane", "-t"])
+        .arg(pane)
+        .arg(flag)
+        .stdin(Stdio::null())
+        .output()?;
+    if !result.status.success() {
+        return Err(std::io::Error::other(
+            String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn main() -> std::io::Result<()> {
+    let mut terminal = ratatui::init();
+    let result = (|| {
+        ratatui::crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || daemon::listen(tx));
+        let mut app = shell::App::default();
+        app.open("main".into());
+        let mut redraw = true;
+        let mut clock = std::time::Instant::now();
+        loop {
+            if app.draft().details && clock.elapsed() >= Duration::from_secs(1) {
+                redraw = true;
+                clock = std::time::Instant::now();
+            }
+            for v in rx.try_iter() {
+                redraw = true;
+                app.online = !v.is_null();
+                if app.online {
+                    app.data = v;
+                }
+            }
+            if let Some(direction) = app.pane_move.take()
+                && let Err(e) = select_pane(direction)
+            {
+                app.info = format!("tmux pane switch failed · {e}");
+            }
+            if let Some(text) = app.clipboard.take()
+                && let Err(e) = aeolus_tui::clipboard::send(&text)
+            {
+                app.info = format!("Clipboard write failed · {e}");
+            }
+            if redraw {
+                terminal.draw(|f| {
+                    app.narrow = f.area().width < 100;
+                    view::render(f, &app)
+                })?;
+                redraw = false;
+            }
+            if event::poll(Duration::from_millis(120))? {
+                redraw = true;
+                match event::read()? {
+                    Event::Key(k) if k.kind != KeyEventKind::Release && app.key(k) => break,
+                    Event::Paste(s) => app.paste(&s),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    })();
+    let _ = ratatui::crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste);
+    ratatui::restore();
+    result
+}
