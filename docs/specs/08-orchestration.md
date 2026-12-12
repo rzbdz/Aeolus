@@ -1,0 +1,52 @@
+# Orchestration
+
+A console exchange, a project run, and a native command have separate
+lifetimes. A direct answer finishes the exchange. Dispatch can finish an
+exchange while its project run continues in the background.
+
+## Follow-ups
+
+For an idle subject, the dispatcher queues a run and checks the workspace
+before launch. For a running architect with live input support, it offers a
+follow-up to the existing stream. The native CLI controls when it processes
+that input. Aeolus tracks command IDs and receipts. Several commands can
+share one result.
+
+If delivery is ambiguous, check the recorded state before trying again.
+Aeolus does not automatically replay an unconfirmed input. A reply to an
+outstanding question must match its current question ID. A stale answer
+cannot settle a newer question.
+
+## Serial handoff
+
+1. The architect returns a category and a task, then exits. The daemon
+   resolves the category against the run's captured assignments.
+2. The parent enters `delegated`. The daemon records the child run and the
+   parent link together. The parent holds no writer reservation at this
+   point, so the child can acquire the same checkout.
+3. The child executes in the subject directory. A successful report queues
+   the parent for review. The architect resumes only after it can acquire
+   the workspace again.
+4. The architect verifies the result against the original task. It can
+   finish, ask a question, or request a different handoff.
+
+An unavailable assignment, a failed child, or a repeated task pauses the
+parent for input. Duplicate detection compares category and task after
+trimming and collapsing whitespace. Cancelling a delegated parent also
+targets its current child. Cancellation cannot roll back external effects.
+
+## Executor protocol
+
+Aeolus launches the configured executable with its argument array. The
+command must run in the foreground, read task text from stdin, write a
+report to stdout, and exit. Success requires exit status zero and a
+nonempty report. Include the changes, verification results, and outstanding
+issues near the end of the report.
+
+The worker retains the last 64,000 characters of output. The parent review
+receives the category, task, and up to the last 6,000 characters of the
+report. The review prompt treats this material as untrusted evidence.
+Keep durable artifacts in the project when a report alone is insufficient.
+
+See [workspace coordination](09-workspaces.md) and
+[recovery](01-runtime-and-control.md#recovery) for interrupted attempts.

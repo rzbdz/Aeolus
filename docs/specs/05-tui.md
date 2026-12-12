@@ -1,0 +1,59 @@
+# Terminal reference
+
+The Rust client connects to the local daemon. The console and newly opened
+subjects start in NORMAL mode. Both sidebars start closed. A subject opens
+in a preview over the current tab. Pin it to keep it visible in the tab bar.
+
+## Panels and tabs
+
+Press Space to show available actions in the lower-right corner. The menu
+waits for a valid action or Esc. Unrelated keys leave it open.
+
+| Keys | Action |
+| --- | --- |
+| `Space e` | Toggle the subject tree on the left |
+| `Space f` | Toggle activity on the right |
+| `Space n` | Open the inbox |
+| `Space h` | Show help |
+| Enter on a subject | Open a preview |
+| `p` in a preview | Pin the subject |
+| `H` / `L` or Shift+Tab / Tab | Move between the console and pinned subjects |
+| `Space b d` | Close the current pinned tab |
+| Ctrl+H / Ctrl+L | Focus an adjacent visible pane or hand navigation to tmux at the edge |
+
+Narrow terminals have less space for adjacent panels. Ctrl+H and Ctrl+L
+never open a hidden sidebar. Closing a tab leaves the subject and its
+running work intact. Drafts live in the client until it exits.
+
+## Reading and copying
+
+Ctrl+K focuses the transcript. The highlighted line and cursor mark the
+current position. Moving down at the last line keeps focus in the reader.
+The reader operates on rendered text, including wrapped Markdown lines.
+
+| Keys | Action |
+| --- | --- |
+| `h j k l` or arrows | Move the cursor |
+| `w b e` | Move by word |
+| `0` / `$` | Go to the beginning or end of the line |
+| `gg` / `G` | Go to the first or last line |
+| `f` / `F` followed by a character | Find a character forward or backward |
+| `v` / `V`, motion, `y` | Copy a character or line selection |
+| `yy`, `y0`, `y$` | Copy the line or copy to a line boundary |
+| `yiw`, `yi(`, `ya(` | Copy a word, the inside of parentheses, or the enclosing pair |
+
+Copying uses OSC 52 or the tmux buffer. Clipboard forwarding depends on the
+terminal and tmux settings. The client limits a single copy to 1 MiB.
+
+## Writing and controlling work
+
+Ctrl+J moves from the reader to the draft in NORMAL mode. Press it again to
+enter INSERT mode. Use `i` or `a` to start typing, Alt+Enter for a newline,
+Enter to submit, and Esc to return to NORMAL. A terminal must distinguish
+Ctrl+J (line feed) from Enter (carriage return).
+
+Use `N` to choose a directory and compose a new task. Use `R` to request
+session rotation and `X` to request cancellation for the selected task.
+Esc dismisses a preview. Use Ctrl+C to quit the client. See
+[recovery](01-runtime-and-control.md#recovery) if the daemon disconnects
+during submission.

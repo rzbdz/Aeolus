@@ -1,0 +1,61 @@
+# Local API and event delivery
+
+The daemon serves HTTP on a private Unix socket at
+`$AEOLUS_HOME/aeolusd.sock`. The default state directory is
+`~/.local/state/aeolus`. Access to the socket allows a client to submit
+project work. Keep the directory and socket private.
+
+## Read state
+
+| GET path | Response |
+| --- | --- |
+| `/v1/health` | Daemon availability |
+| `/v1/snapshot` | Current state and its event cursor |
+| `/v1/runs/:id` | A single run |
+| `/v1/events/stream` | Server-sent events after a cursor |
+
+A snapshot includes `throughSeq`, exchanges, subjects, inputs, runs,
+transcript entries, the latest 30 events, and the `mainstage` availability
+flag. Snapshot runs omit the assignment policy. Treat all responses as
+private because they can include project text.
+
+## Follow changes
+
+1. Read a snapshot and render it. Save its `throughSeq`.
+2. Connect to the event stream with that value in `Last-Event-ID`. Omitting
+   the header starts at zero. The daemon rejects negative, unsafe, or
+   future sequence numbers with HTTP 400.
+3. Each event has a sequence ID and a JSON record containing `seq`,
+   `topic`, `entity`, and `at`. Use it to refresh affected state. Skip
+   records already reflected in the view.
+4. Reconnect from the last applied cursor. Fetch a fresh snapshot if the
+   cursor is invalid or the client lost its local state.
+
+Events describe changes. The recent list in a snapshot is only a preview.
+Starting the stream from the snapshot cursor recovers changes that occurred
+between the two requests.
+
+## Submit commands
+
+Send a JSON object with a unique `requestId` of 1 to 256 characters.
+The `ms:` prefix is reserved. Replace `:id` with the relevant subject or run
+ID. The table lists additional body fields.
+
+| POST path | Fields |
+| --- | --- |
+| `/v1/mainstage/send` | `text` |
+| `/v1/subjects` | `cwd`, `text`, optional `title` |
+| `/v1/subjects/:id/send` | `text` |
+| `/v1/subjects/:id/rotate` | None |
+| `/v1/runs/:id/answer` | `questionId`, `text` |
+| `/v1/runs/:id/cancel` | None |
+| `/v1/runs/:id/resolve` | `confirmStopped` set to `true` after [manual verification](01-runtime-and-control.md#recovery) |
+
+HTTP 202 returns a command receipt. Follow the run or exchange to learn
+its outcome. If the response is lost, retry the same URL and exact JSON
+body, including whitespace and field order. The daemon stores the receipt
+with a hash of the URL and raw body. A conflicting reuse of a request ID or
+an invalid command returns HTTP 409.
+
+The administrative endpoint `POST /v1/daemon/stop` bypasses command receipts
+and asks the daemon to exit. Detached work can survive the daemon.

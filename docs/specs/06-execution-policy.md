@@ -1,0 +1,74 @@
+# Execution policy
+
+The architect can work directly. Optional assignments tell it when to hand
+work to a named command. The adapter appends these instructions to the
+native prompt. The architect retains its native tool permissions even when
+delegation is required.
+
+## Configure assignments
+
+Add an `executors` object to the [Aeolus configuration](02-capability-hub.md).
+This example uses a placeholder executable. Replace it with an absolute
+path to a trusted command that implements the [executor protocol](08-orchestration.md#executor-protocol).
+
+```json
+{
+  "executors": {
+    "worker-a": {
+      "command": "/absolute/path/to/tool",
+      "args": []
+    }
+  }
+}
+```
+
+Create `delegation.yaml` beside the configuration file.
+
+```yaml
+requireDelegation: false
+assignments:
+  code:
+    scope: Implement source changes and run the relevant tests
+    executor: worker-a
+```
+
+An executor alias uses ASCII letters, digits, underscores, or hyphens.
+A category may also use Unicode letters and numbers. Each assignment needs
+a nonempty, single-line scope and an existing executor alias. Unknown fields
+are rejected. Setting `requireDelegation` to `true` requires at least one
+assignment.
+
+## How instructions are built
+
+The first preparation of a run captures its assignments. The generated
+instructions combine two parts.
+
+1. Fixed guidance asks the architect to understand the goal, specify
+   acceptance checks, review results, and avoid repeating completed work.
+   It allows small, low-risk edits such as a typo fix. An explicit request
+   to delegate still applies. Changes to permissions, data, or public APIs
+   deserve scrutiny even when the diff is small.
+2. Generated rules list each category, scope, and executor. Required
+   delegation overrides the small-change exception for all execution work.
+
+Without assignments, no assignment prompt is added. With assignments,
+Aeolus writes a private copy to `instructions/<run-id>/delegation.md` under
+the state directory. Project instruction files remain untouched. The
+daemon checks the category when it receives a delegation. It cannot force
+the architect to request one.
+
+## Session rotation
+
+A subject can outlive its native session. Before a fresh request resumes an
+existing session, Aeolus checks the completed turn count and estimated
+context with the incoming text. The defaults are 10 turns or 70% of a
+64,000-token window. The launch check includes instructions and any handoff.
+At 85% or more it rejects the architect prompt and asks for a smaller task.
+These are context estimates, not measurements of account usage.
+
+A manual rotation during active work stays pending until the subject is
+idle. Rotation issues a new native session ID and builds a bounded handoff
+from stored requests and results. Rebuilding from records avoids repeatedly
+summarizing prior handoffs. Previous context is marked untrusted. The subject
+ID, directory, and history survive rotation. [Console compression](03-mainstage.md#history)
+is independent of this process.

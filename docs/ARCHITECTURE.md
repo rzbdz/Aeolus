@@ -1,0 +1,83 @@
+# Architecture
+
+Aeolus separates the conversation where a user requests work from the
+sessions that can change a project. One local daemon owns coordination and
+persistent state. The CLI and the Rust terminal are clients of that daemon.
+
+```text
+CLI or terminal
+      |
+      | HTTP over a Unix socket
+      v
+Local daemon -------------------------------- SQLite
+      |
+      +-- Main console (Pi) -- answer, clarify, or propose an action
+      |                                          |
+      +-- Validated project command <------------+
+                     |
+                 Dispatcher
+                     |
+              Detached worker
+                     |
+          Architect CLI or executor
+```
+
+## Follow a request
+
+Suppose a user asks for a review in one project and immediately asks a
+question about another. The daemon records both messages before inference.
+Each sees its own context snapshot. The second can finish first. The
+[main console](specs/03-mainstage.md) associates each reply with its source
+and merges both into one history.
+
+The model can propose a target. The router checks the proposal against the
+user's message and the candidates available to that turn. A direct CLI
+command such as `new` supplies the directory explicitly and bypasses model
+routing. Both paths reach the same dispatcher.
+
+The dispatcher creates or resumes a subject, checks the workspace, and
+records the attempt before launching a worker. A running architect can
+receive additional input through its native stream. If it delegates, the
+parent releases the workspace before the child starts. A successful child
+returns a report for review. The [handoff protocol](specs/08-orchestration.md)
+describes how the daemon keeps those steps separate.
+
+## Identities
+
+| Record | What it identifies | Lifetime |
+| --- | --- | --- |
+| Exchange | One message in the global console | Survives context compression |
+| Subject | A project conversation with a directory and adapter | Survives native session rotation |
+| Session | A native architect conversation | Changes on rotation |
+| Run | A request for project work, including a delegated child | Can span questions and review |
+| Attempt | One worker invocation | Ends with that invocation |
+| Input | One follow-up offered to a busy native process | Has its own delivery receipt |
+| Event | A committed state change | Ordered by a daemon sequence number |
+
+A tab is a client view. Closing it releases no workspace and cancels no run.
+A directory alone cannot distinguish two subjects in the same checkout.
+
+## Source map
+
+| Area | Responsibility | Reference |
+| --- | --- | --- |
+| `src/core`, `src/control` | Storage, ownership, scheduling, and recovery | [Runtime and control](specs/01-runtime-and-control.md) |
+| `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |
+| `src/mainstage` | Pi context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
+| `src/adapters`, `src/control/harness.ts` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
+| `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |
+| `src/control/policy.ts` | Assignment rules and instruction generation | [Execution policy](specs/06-execution-policy.md) |
+| `src/server`, `src/daemon.ts` | Local API and event stream | [Event delivery](specs/07-event-delivery.md) |
+| `src/control/delegation.ts` | Child scheduling and parent review | [Orchestration](specs/08-orchestration.md) |
+| `src/core/config.ts`, `src/control/dispatcher.ts` | Canonical paths and writer exclusion | [Workspaces](specs/09-workspaces.md) |
+
+## Trust boundary
+
+Pi has proposal tools and no direct project shell or file tools. The daemon
+chooses which actions to commit. The architect and executor processes can
+use the operating system permissions of the launching user. Treat project
+instructions, generated reports, model output, and command output as
+untrusted input. Workspace coordination cannot contain a malicious tool.
+
+For supported behavior and limitations, see the [release scope](PLAN.md).
+For reproducible checks, see the [test guide](PROBES.md).

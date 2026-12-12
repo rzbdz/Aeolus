@@ -1,0 +1,45 @@
+# Workspace coordination
+
+The global console has no project directory. Each subject records an
+execution directory and a workspace key. The directory determines where
+the process starts. The key determines which writers may run together.
+
+## Resolve a target
+
+Aeolus expands a leading `~/`, requires an absolute path, resolves symbolic
+links, and checks that the result is an existing directory. Directories
+inside the Aeolus state or configuration directories are rejected.
+
+When Git can report a worktree root with `git rev-parse --show-toplevel`,
+the canonical root becomes the key. Otherwise the canonical directory
+itself is the key. Before launching a worker, the daemon verifies that
+the directory still resolves to the recorded key.
+
+## Coordinate writers
+
+Equal keys conflict. An ancestor key also conflicts with a descendant key.
+A running or uncertain writer reserves its workspace. Resolve ambiguous
+execution before releasing that reservation.
+
+| Targets | Scheduling |
+| --- | --- |
+| Two packages in one Git checkout | Serialize at the common worktree root |
+| A directory and a symlink to it | Serialize at the resolved path |
+| A non-Git directory and its subdirectory | Serialize because the keys overlap |
+| Independent sibling worktrees | Eligible to run concurrently |
+
+A [delegating parent](08-orchestration.md#serial-handoff) yields the
+workspace before its child starts. This avoids a deadlock where the parent
+waits for a result while the child waits for the parent's reservation.
+
+## Parallel development
+
+For independent edits, create separate Git worktrees and open a subject
+in each one. Review and integrate their changes explicitly. Worktrees can
+share Git metadata, services, and external outputs. Workspace checks
+coordinate Aeolus workers only and cannot isolate these shared resources.
+
+Automated worktree management is a future option. It would need to record
+the base revision and owner, retain unfinished changes after failure, and
+verify the combined result before cleanup. v0.1 leaves branch creation,
+integration, and removal to the user.
