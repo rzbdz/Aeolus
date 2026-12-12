@@ -1,3 +1,4 @@
+import { MainStage } from "./mainstage/queue.ts";
 import { collaboration } from "./control/delegation.ts";
 import { mkdirSync, chmodSync, unlinkSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ const cfg = config(),
   db = new Store(),
   d = new Dispatcher(db, cfg);
 d.collaboration = collaboration;
+d.stage = new MainStage(db, cfg, (path, b) => d.action(path, b, true));
 if (lstatSync(socket, { throwIfNoEntry: false })?.isSocket())
   unlinkSync(socket);
 const server = api(d);

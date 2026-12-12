@@ -391,3 +391,54 @@ test("summary barrier, dependent branch, late events, replay, interrupted and le
   assert(!history.includes("private-directory"));
   assert.equal(f.actions.length, 1);
 });
+
+test("daemon: global ledger, replay, project clarification, follow-up and replies through actual socket", async (t) => {
+  const loop = await fixture(t, async (text, key) =>
+    create(key, "inspect startup"),
+  );
+  const { api, until, restart, close, cwd, dir } = await setup({
+    models: {
+      fast: { model: "fast", baseUrl: loop.stage.cfg.models!.fast.baseUrl },
+    },
+  });
+  t.after(close);
+  const send = (text: string, requestId = id()) =>
+    api("mainstage/send", { text, requestId });
+  const wait = async (text: string) => {
+    const { exchangeId } = await send(text);
+    const v = await until((s) =>
+      s.exchanges.some(
+        (x: Exchange) => x.id === exchangeId && x.status === "done",
+      ),
+    );
+    return v.exchanges.find((x: Exchange) => x.id === exchangeId) as Exchange;
+  };
+  await assert.rejects(
+    api("mainstage/send", { text: "inspect current project", cwd }),
+  );
+  const original = { text: "inspect current project", requestId: "once" };
+  const a = await api("mainstage/send", original);
+  await until((s) => s.exchanges[0]?.clarify === "project");
+  assert.equal((await api()).runs.length, 0);
+  await restart();
+  assert.deepEqual(await api("mainstage/send", original), a);
+  const b = await wait(cwd);
+  const v = await until((s) => s.runs[0]?.status === "completed");
+  assert.equal(calls(cwd)[0].input, original.text + "\n" + cwd);
+  assert.equal(
+    v.entries.filter((e: any) => e.subject === "main" && e.run === b.run)
+      .length,
+    1,
+  );
+  await restart();
+  assert.equal((await wait("continue reading logs")).subject, b.subject);
+  await until((s) => s.runs[1]?.status === "completed");
+  assert.equal(calls(cwd)[1].input, "continue reading logs");
+  const q = await api("subjects", { text: "ask", cwd });
+  await until((s) => s.runs[2]?.status === "waiting");
+  assert.equal((await wait("yes")).run, q.runId);
+  await until((s) => s.runs[2]?.status === "completed");
+  assert.equal((await api()).runs.length, 3);
+  assert.equal(loop.requests.length, 1);
+  assert(!JSON.stringify(loop.requests).includes(dir));
+});
