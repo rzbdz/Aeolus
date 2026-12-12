@@ -92,6 +92,7 @@ struct Renderer<'a> {
     code: Option<(String, String)>,
     table: Option<Table>,
     blank_after_table: bool,
+    logical: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -108,6 +109,7 @@ impl<'a> Renderer<'a> {
             code: None,
             table: None,
             blank_after_table: false,
+            logical: false,
         }
     }
 
@@ -182,10 +184,12 @@ impl<'a> Renderer<'a> {
             UnicodeWidthStr::width(quote.as_str()) + UnicodeWidthStr::width(self.prefix.as_str());
         let body_width = self.width.saturating_sub(decoration_width).max(1);
         let continuation = " ".repeat(UnicodeWidthStr::width(self.prefix.as_str()));
-        for (index, fragments) in wrap_fragments(&self.current, body_width)
-            .into_iter()
-            .enumerate()
-        {
+        let rows = if self.logical {
+            vec![std::mem::take(&mut self.current)]
+        } else {
+            wrap_fragments(&self.current, body_width)
+        };
+        for (index, fragments) in rows.into_iter().enumerate() {
             let mut spans = Vec::new();
             for _ in 0..self.quote_depth {
                 spans.push(Span::styled("▎ ", Style::new().fg(self.theme.muted)));
@@ -234,6 +238,11 @@ impl<'a> Renderer<'a> {
                 text: format!("  {}", source.replace('\t', "    ")),
                 style: Style::new().fg(self.theme.fg).bg(self.theme.surface),
             };
+            if self.logical {
+                self.lines
+                    .push(Line::from(Span::styled(fragment.text, fragment.style)));
+                continue;
+            }
             for row in wrap_fragments(&[fragment], self.width.max(1)) {
                 let mut spans = row
                     .into_iter()
@@ -644,4 +653,11 @@ pub fn render(markdown: &str, width: usize, theme: &Theme) -> Vec<Line<'static>>
         return vec![Line::default()];
     }
     Renderer::new(width, theme).parse(markdown)
+}
+
+/// Let the main reader wrap paragraphs and code without inserting copyable newlines.
+pub(crate) fn logical(markdown: &str, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let mut renderer = Renderer::new(width.max(1), theme);
+    renderer.logical = true;
+    renderer.parse(markdown)
 }

@@ -27,7 +27,7 @@ pub enum ShortcutMenu {
 #[derive(Default)]
 pub struct Draft {
     pub id: String,
-    pub scroll: u16,
+    pub(crate) reader: std::cell::RefCell<crate::reader::Reader>,
     pub details: bool,
     pub text: TextArea<'static>,
     // Pin the recipient while typing, even when another client answers a question.
@@ -36,6 +36,7 @@ pub struct Draft {
 }
 #[derive(Default)]
 pub struct App {
+    pub clipboard: Option<String>,
     pub data: Value,
     pub online: bool,
     pub tabs: Vec<Draft>,
@@ -138,6 +139,7 @@ impl App {
         ids
     }
     fn focus(&mut self, focus: Focus) {
+        self.draft_mut().reader.get_mut().cancel();
         self.focus = focus;
         self.insert_mode = false;
         self.pending_delete = false;
@@ -325,7 +327,7 @@ impl App {
             _ => "Accepted",
         }
         .into();
-        self.draft_mut().scroll = 0;
+        self.draft_mut().reader = Default::default();
         Ok(())
     }
     fn edit(&mut self, action: impl FnOnce(&mut TextArea<'static>)) {
@@ -490,6 +492,29 @@ impl App {
             }
             return false;
         }
+        if self.focus == Focus::Read {
+            use crate::reader::Action;
+            match self.draft_mut().reader.get_mut().key(k.code) {
+                Action::Pass => {}
+                Action::Handled => {
+                    self.info.clear();
+                    return false;
+                }
+                Action::Missing => {
+                    self.info = "Nothing to copy".into();
+                    return false;
+                }
+                Action::Copy(text) => {
+                    if text.len() > 1024 * 1024 {
+                        self.info = "Selection exceeds 1 MiB".into();
+                    } else {
+                        self.info = "Sent to clipboard".into();
+                        self.clipboard = Some(text);
+                    }
+                    return false;
+                }
+            }
+        }
         if self.focus == Focus::Input && self.draft_motion(k.code) {
             return false;
         }
@@ -544,11 +569,6 @@ impl App {
                     self.open(id.clone())
                 }
             }
-            Char('k') | Up => self.draft_mut().scroll = self.draft().scroll.saturating_add(3),
-            Char('j') | Down if self.focus == Focus::Read && self.draft().scroll == 0 => {
-                self.focus(Focus::Input)
-            }
-            Char('j') | Down => self.draft_mut().scroll = self.draft().scroll.saturating_sub(3),
             Enter if self.current() == "main" => {
                 if let Some(id) = items(&self.data["exchanges"])
                     .iter()

@@ -6,10 +6,12 @@ version = 4
 name = "aeolus-tui"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "pulldown-cmark",
  "ratatui",
  "ratatui-textarea",
  "serde_json",
+ "unicode-segmentation",
  "unicode-width",
  "uuid",
 ]

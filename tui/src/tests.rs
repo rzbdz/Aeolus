@@ -1,0 +1,1281 @@
+use crate::{
+    shell::{App, Focus},
+    view,
+};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{
+        KeyCode::{self, *},
+        KeyEvent, KeyModifiers,
+    },
+};
+use serde_json::{Value, json};
+
+fn app(data: Value) -> App {
+    let mut app = App {
+        data,
+        online: true,
+        ..Default::default()
+    };
+    app.open("main".into());
+    app
+}
+fn screen(app: &App, width: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(width, 40)).unwrap();
+    t.draw(|f| {
+        view::render(f, app);
+    })
+    .unwrap();
+    t.backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect::<String>()
+        .replace(' ', "")
+}
+fn ctrl(a: &mut App, c: char) {
+    assert!(!a.key(KeyEvent::new(Char(c), KeyModifiers::CONTROL)));
+}
+fn press(a: &mut App, k: KeyCode) {
+    assert!(!a.key(KeyEvent::new(k, KeyModifiers::NONE)));
+}
+#[test]
+fn main_preserves_input_order_and_event_position() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Project","cwd":"/hidden","adapter":"private"}],
+        "exchanges":[{"id":"a","text":"promptA","status":"running"},{"id":"b","text":"promptB","status":"done","subject":"s"}],
+        "entries":[
+            {"subject":"main","run":"a","role":"You","text":"promptA"},
+            {"subject":"main","run":"r","role":"Project","text":"result"},
+            {"subject":"main","run":"b","role":"You","text":"promptB"},
+            {"subject":"main","run":"b","role":"Console","text":"answerB"}
+        ]
+    }));
+    let s = screen(&a, 120);
+    assert!(!s.contains("/hidden") && !s.contains("private"));
+    assert!(s.contains("Running") && s.contains("answerB"));
+    assert_eq!(s.matches("promptA").count(), 1);
+    a.paste(" continue\n follow-up ");
+    let (path, body) = a.request().unwrap();
+    assert_eq!(path, "mainstage/send");
+    assert_eq!(
+        body,
+        json!({"requestId":body["requestId"],"text":" continue\n follow-up "})
+    );
+    assert_eq!(a.request().unwrap().1, body);
+    a.data["exchanges"][0]["status"] = json!("done");
+    a.data["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"subject":"main","run":"a","role":"Console","text":"answerA"}));
+    let s = screen(&a, 100);
+    let mut rest = s.as_str();
+    for term in ["promptA", "answerA", "result", "promptB", "answerB"] {
+        assert_eq!(s.matches(term).count(), 1);
+        rest = rest.split_once(term).unwrap().1;
+    }
+    ctrl(&mut a, 'k');
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    assert!(screen(&a, 90).contains("/hidden"));
+}
+#[test]
+fn explicit_directory_and_followup() {
+    let mut a = app(json!({"mainstage":false}));
+    assert!(screen(&a, 35).contains("Consoledisabled"));
+    press(&mut a, Esc);
+    press(&mut a, Char('N'));
+    a.paste("relative");
+    press(&mut a, Enter);
+    assert!(a.editing_dir);
+    assert!(a.info.contains("absolute path"));
+    a.directory = Default::default();
+    a.paste("~/Project A");
+    press(&mut a, Enter);
+    assert!(!a.editing_dir);
+    a.paste("task");
+    let (path, b) = a.request().unwrap();
+    assert_eq!(path, "subjects");
+    assert_eq!(
+        b["cwd"],
+        format!("{}/Project A", std::env::home_dir().unwrap().display())
+    );
+    assert_eq!(b["text"], "task");
+    a.open("s".into());
+    ctrl(&mut a, 'j');
+    a.paste("follow-up");
+    let (path, b) = a.request().unwrap();
+    assert_eq!(path, "subjects/s/send");
+    assert_eq!(b, json!({"requestId":b["requestId"],"text":"follow-up"}));
+}
+#[test]
+fn narrow_tree_and_disconnected_drafts() {
+    let mut a = app(json!({"subjects":[{"id":"s","title":"English"}]}));
+    a.narrow = true;
+    a.paste("sample draft");
+    press(&mut a, Esc);
+    press(&mut a, Char(' '));
+    press(&mut a, Char('e'));
+    assert!(a.focus == Focus::Tree);
+    assert!(screen(&a, 35).contains("English"));
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    ctrl(&mut a, 'j');
+    a.paste("draft");
+    ctrl(&mut a, 'k');
+    press(&mut a, Char('p'));
+    press(&mut a, Tab);
+    press(&mut a, Char('i'));
+    a.online = false;
+    press(&mut a, Enter);
+    for width in [35, 90, 120] {
+        let s = screen(&a, width);
+        assert!(s.contains("Aeolus") && s.contains("sampledraft") && s.contains("Offline"));
+        if width >= 100 {
+            assert!(s.contains("Subjects"));
+        }
+    }
+    a.key(KeyEvent::new(Char('h'), KeyModifiers::CONTROL));
+    assert_eq!(a.focus, Focus::Input);
+    assert_eq!(a.pane_move.take(), Some(crate::shell::PaneDirection::Left));
+    a.key(KeyEvent::new(Char('k'), KeyModifiers::CONTROL));
+    assert!(a.focus == Focus::Read);
+}
+#[test]
+fn jump_to_question_and_guard_stale_draft() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Question"},{"id":"f","title":"Failed"}],
+        "runs":[{"id":"r","subject":"s","status":"waiting","questionId":"q1"},{"id":"e","subject":"f","status":"failed"}]
+    }));
+    press(&mut a, Esc);
+    press(&mut a, Char(' '));
+    press(&mut a, Char('n'));
+    let s = screen(&a, 50);
+    assert!(s.contains("Question") && s.contains("Failed"));
+    press(&mut a, Char('j'));
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    ctrl(&mut a, 'j');
+    a.paste("answer");
+    let (path, b) = a.request().unwrap();
+    assert_eq!(path, "runs/r/answer");
+    assert_eq!(b["questionId"], "q1");
+    a.data["runs"][0]["questionId"] = json!("q2");
+    assert!(a.request().is_err());
+    press(&mut a, Enter);
+    assert!(a.info.contains("Pending question changed"));
+    assert_eq!(a.editor().lines(), ["answer"]);
+}
+#[test]
+fn native_receipts_and_delegation() {
+    let mut a = app(json!({
+        "runs":[{"id":"r","subject":"s","status":"delegated"},{"id":"child","subject":"s","parent":"r","status":"completed","usage":{"tokens":234}}],
+        "entries":[{"subject":"s","role":"You","text":"second","inputId":"i"}],
+        "inputs":[{"subject":"s","id":"i","run":"r","text":"second","reason":"Channel closed"}]
+    }));
+    a.open("s".into());
+    for (state, label) in [
+        ("sending", "Sending"),
+        ("queued", "CLIqueued"),
+        ("started", "Running"),
+        ("completed", "Processed"),
+        ("rejected", "Not delivered·Channel closed"),
+        ("unknown", "Needs review"),
+    ] {
+        a.data["inputs"][0]["status"] = json!(state);
+        let s = screen(&a, 90);
+        assert!(
+            s.contains(&label.replace(' ', ""))
+                && s.contains("Delegating")
+                && !s.contains("Completed"),
+            "{s}"
+        );
+        assert_eq!(s.matches("second").count(), 1);
+    }
+    press(&mut a, Enter);
+    let s = screen(&a, 90);
+    assert!(s.contains("Timeunknown") && s.contains("Usageunknown") && s.contains("234"));
+}
+
+#[test]
+fn one_receipt_for_each_rejected_input() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Task"}],
+        "exchanges":[{"id":"x","text":"followup","status":"done","inputId":"i","subject":"s"}],
+        "entries":[
+            {"subject":"main","run":"x","role":"You","text":"followup"},
+            {"subject":"main","run":"x","role":"Console","text":"Waiting for receipt"},
+            {"subject":"s","run":"r","role":"You","text":"followup","inputId":"i"},
+            {"subject":"s","run":"r","role":"Not delivered","text":"Channel closed","inputId":"i"},
+            {"subject":"main","run":"r","role":"Task","text":"Channel closed","inputId":"i"}
+        ],
+        "inputs":[{"id":"i","subject":"s","run":"r","text":"followup","status":"rejected","reason":"Channel closed"}]
+    }));
+    for id in ["main", "s"] {
+        a.open(id.into());
+        let s = screen(&a, 90);
+        assert!(!s.contains("Waitingforreceipt"));
+        for token in ["followup", "Not delivered", "Channel closed"] {
+            assert_eq!(s.matches(&token.replace(' ', "")).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn preserve_intermediate_replies_with_native_input_ids() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Task"}],
+        "exchanges":[{"id":"x","text":"promptB","status":"done","inputId":"b","subject":"s"}],
+        "inputs":[
+            {"subject":"s","run":"r","id":"b","text":"promptB","status":"completed"},
+            {"subject":"s","run":"r","id":"c","text":"promptC","status":"completed"}
+        ],
+        "entries":[
+            {"subject":"s","run":"r","role":"You","text":"promptA"},
+            {"subject":"s","run":"r","role":"You","text":"promptB","inputId":"b"},
+            {"subject":"s","run":"r","role":"You","text":"promptC","inputId":"c"},
+            {"subject":"s","run":"r","role":"Architect","text":"replyA","inputId":"original"},
+            {"subject":"s","run":"r","role":"Architect","text":"replyB","inputId":"b"},
+            {"subject":"s","run":"r","role":"Architect","text":"replyC"},
+            {"subject":"main","run":"x","role":"You","text":"promptB"},
+            {"subject":"main","run":"x","role":"Console","text":"Waiting for receipt"},
+            {"subject":"main","run":"r","role":"Task","text":"replyB","inputId":"b"}
+        ]
+    }));
+    a.open("s".into());
+    let subject = screen(&a, 90);
+    for term in [
+        "promptA", "promptB", "promptC", "replyA", "replyB", "replyC",
+    ] {
+        assert_eq!(subject.matches(term).count(), 1, "{term}");
+    }
+    a.open("main".into());
+    let main = screen(&a, 90);
+    assert_eq!(main.matches("replyB").count(), 1);
+    assert!(main.contains("Processed") && !main.contains("Waitingforreceipt"));
+}
+
+#[test]
+fn main_stage_reports_native_delivery_even_for_direct_subject_input() {
+    let mut a = app(json!({
+        "exchanges":[{"id":"x","text":"followup","status":"done","inputId":"i","subject":"s"}],
+        "entries":[
+            {"subject":"main","run":"x","role":"You","text":"followup"},
+            {"subject":"main","run":"x","role":"Console","text":"Waiting for receipt"},
+            {"subject":"main","run":"r","role":"Task","text":"Native session rejected the input","inputId":"j"}
+        ],
+        "inputs":[
+            {"id":"i","subject":"s","run":"r","text":"followup","status":"sending"},
+            {"id":"j","subject":"s","run":"r","text":"direct","status":"rejected","reason":"Native session rejected the input"}
+        ]
+    }));
+    let main = screen(&a, 90);
+    assert!(main.contains("Sending") && !main.contains("Sent"));
+    assert_eq!(
+        main.matches("Notdelivered·Nativesessionrejectedtheinput")
+            .count(),
+        1
+    );
+    a.data["inputs"][0]["status"] = json!("unknown");
+    a.data["inputs"][0]["reason"] = json!("Disconnected");
+    a.data["entries"].as_array_mut().unwrap().push(
+        json!({"subject":"main","run":"r","role":"Task","text":"Disconnected","inputId":"i"}),
+    );
+    let main = screen(&a, 90);
+    assert_eq!(main.matches("Disconnected").count(), 1);
+    assert!(main.contains("Needsreview·Disconnected"));
+}
+
+#[test]
+fn navigation_overlays_and_directory_validation() {
+    let mut a = App::default();
+    press(&mut a, Enter);
+    a.online = true;
+    a.data = json!({"mainstage":false,"subjects":[{"id":"one","title":"Alpha"},{"id":"two","title":"Beta"}]});
+    press(&mut a, Char('i'));
+    a.paste("a");
+    let first = a.request().unwrap();
+    press(&mut a, Enter);
+    assert!(a.info.contains("Console disabled"));
+    press(&mut a, Backspace);
+    a.paste("b");
+    assert_ne!(a.request().unwrap(), first);
+    a.paste("c");
+    assert_eq!(a.request().unwrap().1["text"], "bc");
+    press(&mut a, Esc);
+    for (key, label) in [('f', "No activity"), ('h', "quit")] {
+        press(&mut a, Char(' '));
+        assert!(screen(&a, 120).contains("Activity"));
+        press(&mut a, Char(key));
+        assert!(screen(&a, 120).contains(&label.replace(' ', "")));
+        press(&mut a, Esc);
+        a.data["events"] = json!([{"seq":1,"topic":"accepted"}]);
+    }
+    keys(&mut a, " e");
+    ctrl(&mut a, 'k');
+    press(&mut a, Enter);
+    press(&mut a, Up);
+    press(&mut a, Char('y'));
+    press(&mut a, Char('y'));
+    assert!(a.clipboard.take().unwrap().starts_with("Console disabled"));
+    press(&mut a, Down);
+    assert_eq!(a.focus, Focus::Read);
+    press(&mut a, Down);
+    assert_eq!(a.focus, Focus::Read);
+    for key in [Esc, Char('q')] {
+        a.key(KeyEvent::new(Char('h'), KeyModifiers::CONTROL));
+        press(&mut a, Down);
+        assert_eq!(a.selected, 1);
+        press(&mut a, Up);
+        assert_eq!(a.selected, 0);
+        press(&mut a, key);
+        assert!(a.focus == Focus::Read);
+    }
+    press(&mut a, Char('N'));
+    a.paste("/tmp\n/other");
+    press(&mut a, Enter);
+    assert!(a.info.contains("single-line"));
+    a.directory = Default::default();
+    a.paste("/tmp");
+    press(&mut a, Enter);
+    assert_eq!(a.request().unwrap().1["cwd"], "/tmp");
+    press(&mut a, Esc);
+    press(&mut a, BackTab);
+    assert_eq!(a.current(), "main");
+    a.key(KeyEvent::new(Char('j'), KeyModifiers::CONTROL));
+    assert!(a.focus == Focus::Input);
+    press(&mut a, Esc);
+    assert!(a.key(KeyEvent::new(Char('q'), KeyModifiers::NONE)));
+}
+
+#[test]
+fn terminal_reports_failures_unconfirmed_inputs_and_active_cancellation() {
+    let mut a = app(json!({
+      "subjects":[{"id":"one","title":"Alpha"},{"id":"other","title":"Beta"}],
+      "exchanges":[
+        {"kind":"failed","status":"done"},{"kind":"interrupted","status":"done"},
+        {"status":"uncertain"},{"status":"waiting"}],
+      "runs":[
+        {"id":"1","subject":"one","status":"failed"},
+        {"id":"2","subject":"one","status":"cancelled"},
+        {"id":"3","subject":"one","status":"uncertain"},
+        {"id":"q","subject":"one","status":"queued"},
+        {"id":"4","subject":"one","status":"running","cancel":true,"progress":"checking"},
+        {"id":"5","subject":"other","status":"waiting","questionId":"q"}],
+      "inputs":[{"id":"missing","subject":"one","text":"receipt","status":"unknown"}],
+      "entries":[{"subject":"one","role":"Error","text":"problem"}]
+    }));
+    let main = screen(&a, 120);
+    for label in ["Failed", "Interrupted", "Needs review", "Waiting for reply"] {
+        assert!(main.contains(&label.replace(' ', "")));
+    }
+    press(&mut a, Esc);
+    for key in [Char(' '), Char('n'), Down, Up, Esc] {
+        press(&mut a, key);
+    }
+    a.open("other".into());
+    assert!(screen(&a, 120).contains("Answer"));
+    a.draft_mut().details = true;
+    assert!(screen(&a, 120).contains("Waiting"));
+    a.open("one".into());
+    press(&mut a, Enter);
+    let body = screen(&a, 120);
+    for label in [
+        "Failed",
+        "Cancelled",
+        "Needs review",
+        "Cancelling",
+        "Queued",
+        "checking",
+        "receipt",
+        "problem",
+    ] {
+        assert!(body.contains(&label.replace(' ', "")), "{label}");
+    }
+}
+
+#[test]
+fn session_commands_report_transport_and_delivery_errors() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixListener,
+        process::Command,
+    };
+    // Only the child test process sees the socket override. No real daemon
+    // is contacted and concurrent tests never share mutable environment.
+    if std::env::var_os("AEOLUS_ISOLATED_TEST").is_none() {
+        let path = std::env::temp_dir().join(format!("aeolus-{}.sock", uuid::Uuid::new_v4()));
+        let socket = UnixListener::bind(&path).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut requests = vec![];
+            for response in [
+                r#"{"delivery":"sending"}"#,
+                r#"{"delivery":"rejected"}"#,
+                r#"{"ok":true}"#,
+                r#"{"error":"cannot cancel"}"#,
+                "malformed",
+                "{}",
+                "invalid utf8",
+                "no header",
+                r#"{"subjectId":"recovered"}"#,
+                "disconnect",
+                "{}",
+                r#"{"throughSeq":1}"#,
+                "id: invalid\n",
+                r#"{"throughSeq":2}"#,
+                "invalid utf8",
+                r#"{"throughSeq":3}"#,
+                "id: 4\n",
+                r#"{"error":"gone"}"#,
+                r#"{"throughSeq":4}"#,
+                "id: 5\n",
+                "{}",
+                r#"{"throughSeq":5}"#,
+                "id: 5\nid: 6\n",
+                r#"{"throughSeq":6}"#,
+            ] {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+                let mut stream = loop {
+                    if let Ok((stream, _)) = socket.accept() {
+                        break stream;
+                    }
+                    assert!(std::time::Instant::now() < deadline, "missing request");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                };
+                if response == "disconnect" {
+                    // Drop the socket while the request exceeds its send buffer.
+                    drop(stream);
+                    continue;
+                }
+                let mut bytes = vec![];
+                loop {
+                    let mut part = [0u8; 2048];
+                    let count = stream.read(&mut part).unwrap();
+                    assert!(count > 0);
+                    bytes.extend_from_slice(&part[..count]);
+                    if let Some((header, body)) =
+                        std::str::from_utf8(&bytes).unwrap().split_once("\r\n\r\n")
+                        && (header.starts_with("GET ")
+                            || serde_json::from_str::<Value>(body).is_ok())
+                    {
+                        requests.push(header.split_whitespace().nth(1).unwrap().to_owned());
+                        break;
+                    }
+                }
+                if response == "invalid utf8" {
+                    stream.write_all(&[0xff]).unwrap();
+                    continue;
+                }
+                if response == "no header" {
+                    stream.write_all(b"not HTTP").unwrap();
+                    continue;
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                    response.len(),
+                    response
+                )
+                .unwrap();
+            }
+            requests
+        });
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::session_commands_report_transport_and_delivery_errors",
+            ])
+            .env("AEOLUS_SOCKET", &path)
+            .env("AEOLUS_ISOLATED_TEST", "1")
+            .output()
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(
+            worker.join().unwrap(),
+            [
+                "/v1/subjects/s/send",
+                "/v1/subjects/s/send",
+                "/v1/subjects/s/rotate",
+                "/v1/runs/r/cancel",
+                "/v1/subjects/s/rotate",
+                "/v1/subjects",
+                "/v1/subjects",
+                "/v1/subjects",
+                "/v1/subjects",
+                "/v1/snapshot",
+                "/v1/snapshot",
+                "/v1/events/stream",
+                "/v1/snapshot",
+                "/v1/events/stream",
+                "/v1/snapshot",
+                "/v1/events/stream",
+                "/v1/snapshot",
+                "/v1/snapshot",
+                "/v1/events/stream",
+                "/v1/snapshot",
+                "/v1/snapshot",
+                "/v1/events/stream",
+                "/v1/snapshot",
+            ]
+        );
+        return;
+    }
+    let mut a = app(json!({"runs":[{"id":"r","subject":"s","status":"running"}]}));
+    a.open("s".into());
+    press(&mut a, Char('i'));
+    for label in ["", "Not delivered"] {
+        a.paste("hello");
+        press(&mut a, Enter);
+        assert_eq!(a.info, label);
+        assert!(!a.inserting());
+    }
+    press(&mut a, Char('R'));
+    assert_eq!(a.info, "Accepted");
+    press(&mut a, Char('X'));
+    assert_eq!(a.info, "cannot cancel");
+    press(&mut a, Char('R'));
+    assert!(a.info.contains("expected"));
+    a.data["runs"] = json!([]);
+    press(&mut a, Char('X'));
+
+    a.open(String::new());
+    a.paste("/tmp");
+    press(&mut a, Enter);
+    a.paste("create exactly once");
+    let original = a.request().unwrap();
+    for error in ["Missing subject ID", "UTF-8", "No response"] {
+        press(&mut a, Enter);
+        assert!(a.info.contains(error), "{}", a.info);
+        assert_eq!(a.request().unwrap(), original);
+    }
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "recovered");
+    assert!(!a.inserting());
+    let result = crate::daemon::call("subjects", Some(json!({"text":"x".repeat(4*1024*1024)})));
+    assert!(result.is_err());
+
+    // Broken streams and unusable snapshots must force a reconnect before
+    // showing newer data. A replayed event must not trigger another fetch.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = std::thread::spawn(move || crate::daemon::listen(tx));
+    for seq in [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 6] {
+        let snapshot = rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
+        if seq == 0 {
+            assert!(snapshot.is_null());
+        } else {
+            assert_eq!(snapshot["throughSeq"], seq);
+        }
+    }
+    drop(rx);
+    listener.join().unwrap();
+}
+
+#[test]
+fn incomplete_receipts_and_inactive_controls_preserve_the_editor() {
+    let mut a = app(
+        json!({"inputs":[{"subject":"s"},{"subject":"s","id":"b","status":"rejected","reason":"Not delivered,CLI closed","text":"retry"}]}),
+    );
+    ctrl(&mut a, 'j');
+    a.paste("draft");
+    let original = a.request().unwrap();
+    press(&mut a, Esc);
+    ctrl(&mut a, 'k');
+    a.paste("ignored");
+    a.key(KeyEvent::new(Char('z'), KeyModifiers::CONTROL));
+    a.key(KeyEvent::new(Char('h'), KeyModifiers::CONTROL));
+    press(&mut a, Enter);
+    assert_eq!(a.request().unwrap(), original);
+    assert!(screen(&a, 100).contains("draft"));
+    a.open("s".into());
+    assert_eq!(screen(&a, 120).matches("Notdelivered").count(), 1);
+    a.open(String::new());
+    assert!(a.request().is_err());
+    press(&mut a, Esc);
+    press(&mut a, Tab);
+    press(&mut a, BackTab);
+    assert_eq!(a.current(), "main");
+    press(&mut a, Char('N'));
+    assert!(a.editing_dir);
+}
+
+#[test]
+fn input_modes_are_independent_of_focus_and_never_send_during_navigation() {
+    let mut a = app(json!({}));
+    press(&mut a, Char('i'));
+    a.paste("abc AB\nsecond");
+    press(&mut a, Esc);
+    assert_eq!(a.focus, Focus::Input);
+    assert!(!a.inserting());
+    press(&mut a, Char('0'));
+    press(&mut a, Char('x'));
+    assert_eq!(a.editor().lines(), ["abc AB", "econd"]);
+    for key in ['d', 'd'] {
+        press(&mut a, Char(key))
+    }
+    assert_eq!(a.editor().lines(), ["abc AB"]);
+    ctrl(&mut a, 'k');
+    assert_eq!(a.focus, Focus::Read);
+    ctrl(&mut a, 'j');
+    assert_eq!(a.focus, Focus::Input);
+    assert!(!a.inserting());
+    ctrl(&mut a, 'j');
+    assert!(a.inserting());
+    a.key(KeyEvent::new(Enter, KeyModifiers::ALT));
+    assert_eq!(a.editor().lines().len(), 2);
+    press(&mut a, Esc);
+    press(&mut a, Char('a'));
+    assert!(a.inserting());
+    press(&mut a, Char(' '));
+    assert!(a.shortcuts.is_none());
+}
+
+#[test]
+fn preview_keeps_the_parent_and_draft_until_pinned() {
+    let mut a = app(json!({"subjects":[{"id":"s","title":"logs"}],
+      "entries":[{"subject":"s","role":"You","text":"PositionA\nPositionB"}]}));
+    a.paste("Console draft");
+    keys(&mut a, " e");
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    assert_eq!(a.tabs.len(), 1);
+    assert_eq!(a.current(), "s");
+    assert!(screen(&a, 120).contains("ppin"));
+    ctrl(&mut a, 'h');
+    assert_eq!(a.focus, Focus::Read);
+    press(&mut a, Up);
+    press(&mut a, Char('i'));
+    a.paste("Preview draft");
+    let pending = a.request().unwrap();
+    press(&mut a, Esc);
+    press(&mut a, Esc);
+    assert_eq!(a.focus, Focus::Tree);
+    assert_eq!(a.editor().lines(), ["Console draft"]);
+    press(&mut a, Enter);
+    assert_eq!(a.request().unwrap(), pending);
+    press(&mut a, Char('p'));
+    assert!(a.preview.is_none());
+    assert_eq!(a.tabs.len(), 2);
+    screen(&a, 120);
+    keys(&mut a, "yy");
+    assert_eq!(a.clipboard.take().as_deref(), Some("PositionA"));
+    press(&mut a, Char('H'));
+    assert_eq!(a.current(), "main");
+    press(&mut a, Char('L'));
+    assert_eq!(a.request().unwrap(), pending);
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    assert_eq!(a.tabs.len(), 2);
+    assert!(a.preview.is_none());
+}
+
+#[test]
+fn activity_is_a_scoped_column_and_follows_the_selected_request_across_updates() {
+    let mut a = app(json!({
+       "subjects":[{"id":"a","title":"Integration"},{"id":"b","title":"fix"}],
+       "runs":[
+           {"id":"a1","subject":"a","text":"Integration","status":"waiting","question":"Publish?","started":20},
+           {"id":"child","subject":"a","parent":"a1","text":"internal","status":"completed","result":"Internal step"},
+           {"id":"b1","subject":"b","text":"fix","status":"completed","result":"**Checks passed**","ended":10}],
+       "events":[{"topic":"input.started"},{"topic":"run.progress"}]
+    }));
+    ctrl(&mut a, 'k');
+    press(&mut a, Char(' '));
+    let mut t = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    t.draw(|f| {
+        view::render(f, &a);
+    })
+    .unwrap();
+    let at = |x, y| t.backend().buffer()[(x, y)].symbol();
+    assert_eq!(at(132, 0), "C");
+    assert!((110..140).any(|x| at(x, 23) == "S"));
+    assert!(!(0..140).any(|x| at(x, 29) == "S"));
+    press(&mut a, Char('f'));
+    assert!(a.overlay.is_empty());
+    let all = screen(&a, 140);
+    for label in ["Activity·All", "Publish?", "Checks passed"] {
+        assert!(all.contains(&label.replace(' ', "")), "{label}");
+    }
+    for label in ["Internal step", "input.started", "run.progress", "**"] {
+        assert!(!all.contains(&label.replace(' ', "")));
+    }
+    ctrl(&mut a, 'l');
+    assert_eq!(a.focus, Focus::Feed);
+    press(&mut a, Down);
+    a.data["runs"][1]["ended"] = json!(32);
+    a.data["runs"][2]["ended"] = json!(30);
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "b");
+    press(&mut a, Esc);
+    assert_eq!(a.focus, Focus::Feed);
+    press(&mut a, Enter);
+    press(&mut a, Char('p'));
+    let local = screen(&a, 140);
+    assert!(local.contains("Activity·fix") && !local.contains("Publish?"));
+    ctrl(&mut a, 'l');
+    ctrl(&mut a, 'h');
+    assert_eq!(a.focus, Focus::Read);
+    press(&mut a, Char(' '));
+    press(&mut a, Char('f'));
+    assert!(!a.feed);
+}
+
+#[test]
+fn markdown_is_styled_in_replies_and_user_input_is_literal() {
+    let a = app(
+        json!({"exchanges":[{"id":"x","text":"**verbatim**","status":"done"}],
+ "entries":[{"subject":"main","role":"Console","run":"x","text":"# Heading\n\n**bold** and `inline`\n\n|Column|\n|---|\n|content|"}]}),
+    );
+    for width in [35, 80, 132] {
+        let page = screen(&a, width);
+        for word in ["**verbatim**", "Heading", "bold", "inline", "content"] {
+            assert!(page.contains(&word.replace(' ', "")), "{word}");
+        }
+        assert!(
+            !page.contains("#Heading") && !page.contains("**bold**") && !page.contains("`inline`")
+        );
+    }
+}
+
+#[test]
+fn bottom_keeps_reader_focus_until_ctrl_j() {
+    for (subject, pinned) in [(false, false), (true, false), (true, true)] {
+        let mut a = app(json!({"subjects":[{"id":"s","title":"logs"}],
+            "exchanges":[{"id":"m","status":"done","text":"first\nlast"}],
+            "entries":[{"subject":"s","role":"You","text":"first\nlast"}]}));
+        if subject {
+            a.open("s".into());
+            if pinned {
+                press(&mut a, Char('p'));
+            }
+            press(&mut a, Char('i'));
+        }
+        a.paste("unsent");
+        ctrl(&mut a, 'k');
+        assert_eq!(a.focus, Focus::Read);
+        screen(&a, 120);
+        press(&mut a, Char('l'));
+        for key in [Char('j'), Down, Down, Char('j')] {
+            press(&mut a, key);
+            assert_eq!(a.focus, Focus::Read);
+        }
+        keys(&mut a, "vy");
+        assert_eq!(a.clipboard.take().as_deref(), Some("a"));
+        press(&mut a, Char('k'));
+        press(&mut a, Char('j'));
+        assert_eq!(a.focus, Focus::Read);
+        keys(&mut a, "yy");
+        assert_eq!(a.clipboard.take().as_deref(), Some("last"));
+        press(&mut a, Char('k'));
+        ctrl(&mut a, 'j');
+        assert_eq!(a.focus, Focus::Input);
+        assert!(!a.inserting());
+        ctrl(&mut a, 'k');
+        screen(&a, 120);
+        keys(&mut a, "yy");
+        assert_eq!(a.clipboard.take().as_deref(), Some("first"));
+        assert_eq!(a.editor().lines(), ["unsent"]);
+        assert_eq!(a.preview.is_some(), subject && !pinned);
+        assert_eq!(a.tab, usize::from(pinned));
+    }
+}
+
+#[test]
+fn empty_reader_keeps_focus_before_and_after_first_draw() {
+    let mut a = app(json!({}));
+    ctrl(&mut a, 'k');
+    for draw in [false, true] {
+        if draw {
+            screen(&a, 80);
+        }
+        for key in [Down, Char('j')] {
+            press(&mut a, key);
+            assert_eq!(a.focus, Focus::Read);
+        }
+    }
+    ctrl(&mut a, 'j');
+    assert_eq!(a.focus, Focus::Input);
+    assert!(!a.inserting());
+}
+
+#[test]
+fn space_menu_tracks_bottom_right_above_status_on_resize_and_preview() {
+    let mut a = app(json!({"subjects":[{"id":"s","title":"logs"}]}));
+    a.paste("one\ntwo\nthree");
+    ctrl(&mut a, 'k');
+    for (w, h, preview) in [(140, 40, false), (80, 24, false), (24, 12, true)] {
+        if preview {
+            a.open("s".into());
+        }
+        press(&mut a, Char(' '));
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| {
+            view::render(f, &a);
+        })
+        .unwrap();
+        let buf = t.backend().buffer();
+        let top = h - 1 - if preview { 4 } else { 6 };
+        assert_eq!(buf[(w.saturating_sub(30), top)].symbol(), "╭");
+        assert_eq!(buf[(w - 1, h - 2)].symbol(), "╯");
+        assert_eq!(buf[(1, h - 1)].symbol(), "N");
+        press(&mut a, Esc);
+        assert!(a.shortcuts.is_none());
+        assert_eq!(a.preview.is_some(), preview);
+    }
+}
+
+#[test]
+fn short_transcript_cannot_accumulate_invisible_scroll() {
+    let mut a = app(json!({}));
+    ctrl(&mut a, 'k');
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for _ in 0..4 {
+        press(&mut a, Char('k'));
+        t.draw(|f| view::render(f, &a)).unwrap();
+        assert_eq!(a.focus, Focus::Read);
+    }
+    press(&mut a, Char('j'));
+    assert_eq!(a.focus, Focus::Read);
+}
+
+#[test]
+fn space_menu_waits_for_an_available_shortcut_or_escape() {
+    let mut a = app(json!({}));
+    keys(&mut a, " ? iq ");
+    ctrl(&mut a, 'h');
+    ctrl(&mut a, 'j');
+    press(&mut a, Enter);
+    a.paste("ignore");
+    assert!(a.shortcuts.is_some() && !a.inserting());
+    assert!(a.pane_move.is_none());
+    assert_eq!(a.editor().lines(), [""]);
+    assert!(screen(&a, 80).contains("Activitypanel"));
+    press(&mut a, Esc);
+    assert!(a.shortcuts.is_none() && !a.feed);
+    assert_eq!(a.focus, Focus::Input);
+    keys(&mut a, " ?f");
+    assert!(a.shortcuts.is_none() && a.feed);
+    a.open("s".into());
+    keys(&mut a, " ef");
+    assert!(a.shortcuts.is_some() && a.feed && !a.tree_open);
+    assert!(!screen(&a, 120).contains("Activitypanel"));
+    press(&mut a, Esc);
+    assert!(a.preview.is_some() && a.shortcuts.is_none());
+    for (key, label) in [('n', "Inbox"), ('h', "Help")] {
+        press(&mut a, Char(' '));
+        press(&mut a, Char(key));
+        assert!(a.shortcuts.is_none());
+        assert_eq!(a.overlay, label);
+        press(&mut a, Esc);
+    }
+}
+
+#[test]
+fn tree_starts_closed_and_only_opens_on_request() {
+    for width in [80, 120] {
+        let mut a = app(json!({"subjects":[{"id":"s","title":"Hidden project"}]}));
+        a.narrow = width < 100;
+        assert!(!screen(&a, width).contains("Hiddenproject"));
+        ctrl(&mut a, 'h');
+        assert_eq!(a.pane_move.take(), Some(crate::shell::PaneDirection::Left));
+        assert!(!screen(&a, width).contains("Hiddenproject"));
+        keys(&mut a, " e");
+        assert!(a.tree_open && a.shortcuts.is_none());
+        assert!(screen(&a, width).contains("Hiddenproject"));
+        keys(&mut a, " e");
+        assert!(!a.tree_open && a.shortcuts.is_none());
+        assert!(!screen(&a, width).contains("Hiddenproject"));
+    }
+}
+
+fn reading(text: &str) -> App {
+    let mut a = app(json!({"exchanges":[{"id":"x","status":"done","text":text}]}));
+    a.paste("unsent");
+    ctrl(&mut a, 'k');
+    screen(&a, 80);
+    a
+}
+fn keys(a: &mut App, seq: &str) {
+    for c in seq.chars() {
+        press(a, Char(c));
+    }
+}
+#[test]
+fn main_reader_highlights_message_grapheme_cursor_and_visual_selection() {
+    let mut a = reading("🦀e\u{301}B (foo)");
+    let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
+    t.draw(|f| view::render(f, &a)).unwrap();
+    let b = t.backend().buffer();
+    assert_eq!(b[(2, 3)].symbol(), "🦀");
+    assert_eq!(b[(2, 3)].bg, crate::theme::CURSOR);
+    assert_eq!(b[(12, 2)].bg, crate::theme::SELECT);
+    keys(&mut a, "vl");
+    t.draw(|f| view::render(f, &a)).unwrap();
+    let b = t.backend().buffer();
+    assert_eq!(b[(2, 3)].bg, crate::theme::ACCENT);
+    assert_eq!(b[(4, 3)].bg, crate::theme::CURSOR);
+    assert!(screen(&a, 80).contains("VISUAL"));
+    keys(&mut a, "y");
+    assert_eq!(a.clipboard.take().unwrap(), "🦀e\u{301}");
+    assert_eq!(a.editor().lines(), ["unsent"]);
+    assert_eq!(a.focus, Focus::Read);
+}
+
+#[test]
+fn main_yanks_text_objects_without_crossing_message_boundaries() {
+    let mut a = reading("call(outer(AB) tail) [array] {obj} \"str\"");
+    for (seq, want) in [
+        ("yiw", "call"),
+        ("0yi(", "outer(AB) tail"),
+        ("0f(f(yi)", "AB"),
+        ("ya(", "(AB)"),
+        ("0yi[", "array"),
+        ("0yi{", "obj"),
+        ("0yi\"", "str"),
+        ("0vey", "call"),
+        ("0vi(y", "outer(AB) tail"),
+    ] {
+        keys(&mut a, seq);
+        assert_eq!(a.clipboard.take().as_deref(), Some(want), "{seq}");
+        assert_eq!(a.focus, Focus::Read);
+    }
+    keys(&mut a, "yi<");
+    assert!(a.clipboard.is_none());
+    keys(&mut a, "vll");
+    press(&mut a, Esc);
+    assert!(screen(&a, 80).contains("NORMAL"));
+    keys(&mut a, "yi");
+    ctrl(&mut a, 'j');
+    ctrl(&mut a, 'k');
+    keys(&mut a, "(");
+    assert!(a.clipboard.is_none());
+    a.data = json!({"exchanges":[{"id":"a","text":"(one","status":"done"},{"id":"b","text":"two)","status":"done"}]});
+    screen(&a, 80);
+    keys(&mut a, "yi(");
+    assert!(a.clipboard.is_none());
+}
+
+#[test]
+fn main_visual_survives_a_late_reply_and_markdown_reflow() {
+    let mut a = app(
+        json!({"exchanges":[{"id":"a","text":"first","status":"running"},{"id":"b","text":"second","status":"done"}],
+        "entries":[{"subject":"main","run":"b","role":"Console","text":"**answer** (beta)"}]}),
+    );
+    ctrl(&mut a, 'k');
+    screen(&a, 80);
+    keys(&mut a, "ve");
+    a.data["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"subject":"main","run":"a","role":"Console","text":"late"}));
+    screen(&a, 12);
+    keys(&mut a, "y");
+    assert_eq!(a.clipboard.take().unwrap(), "answer");
+    keys(&mut a, "yy");
+    assert_eq!(a.clipboard.take().unwrap(), "answer (beta)");
+    keys(&mut a, "yi(");
+    assert_eq!(a.clipboard.take().unwrap(), "beta");
+}
+
+#[test]
+fn main_reader_handles_wrapped_multiline_yanks_and_bottom_boundary() {
+    let mut a = reading("first (one\nAB) last");
+    keys(&mut a, "yi(");
+    assert_eq!(a.clipboard.take().unwrap(), "one\nAB");
+    keys(&mut a, "Vky");
+    assert_eq!(a.clipboard.take().unwrap(), "first (one\nAB) last");
+    keys(&mut a, "ggyy");
+    assert_eq!(a.clipboard.take().unwrap(), "You");
+    keys(&mut a, "Gvjy");
+    assert_eq!(a.clipboard.take().unwrap(), "A");
+    keys(&mut a, "j");
+    assert_eq!(a.focus, Focus::Read);
+    let text =
+        "A long line for checking how the viewport handles text that spans several display rows.";
+    let mut a = reading(text);
+    screen(&a, 16);
+    keys(&mut a, "0jyy");
+    assert_eq!(a.clipboard.take().unwrap(), text);
+    keys(&mut a, "Gj");
+    assert_eq!(a.focus, Focus::Read);
+}
+
+#[test]
+fn main_copy_motions_and_cancellation_leave_the_draft_untouched() {
+    let mut a = reading("foo bar baz");
+    for (seq, want) in [
+        ("0wy0", "foo "),
+        ("y$", "bar baz"),
+        ("$vhhy", "baz"),
+        ("$bbviwy", "bar"),
+        ("0fbyaW", "bar "),
+        ("$Fbyiw", "baz"),
+    ] {
+        keys(&mut a, seq);
+        assert_eq!(a.clipboard.take().as_deref(), Some(want), "{seq}");
+    }
+    for seq in ["yi", "y", "v", "V", "f", "g"] {
+        keys(&mut a, seq);
+        press(&mut a, Esc);
+        assert!(a.draft().reader.borrow().pending().is_empty());
+        assert_eq!(a.draft().reader.borrow().mode(), "NORMAL");
+    }
+    for seq in ["yi(", "yi[", "yi?", "yi\"", "yz"] {
+        keys(&mut a, seq);
+        assert!(a.clipboard.is_none());
+        assert!(a.info.contains("Nothing"));
+    }
+    ctrl(&mut a, 'j');
+    keys(&mut a, "vyy");
+    assert!(a.clipboard.is_none());
+    assert_eq!(a.editor().lines(), ["unsent"]);
+}
+
+#[test]
+fn main_copy_scrolls_cursor_into_view_and_tracks_only_the_current_message() {
+    let mut a = reading("line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8");
+    let mut t = Terminal::new(TestBackend::new(42, 10)).unwrap();
+    for (seq, want) in [("ggj", "line1"), ("G", "line8"), ("k", "line7")] {
+        keys(&mut a, seq);
+        t.draw(|f| view::render(f, &a)).unwrap();
+        let b = t.backend().buffer();
+        assert_eq!(
+            b.content
+                .iter()
+                .filter(|cell| cell.bg == crate::theme::CURSOR)
+                .count(),
+            1
+        );
+        keys(&mut a, "yy");
+        assert_eq!(a.clipboard.take().as_deref(), Some(want));
+    }
+}
+
+#[test]
+fn startup_creation_and_enter_open_in_normal_mode() {
+    let mut a = app(json!({"subjects":[{"id":"s","title":"Project"}]}));
+    assert_eq!(a.focus, Focus::Input);
+    assert!(!a.inserting());
+    assert!(screen(&a, 120).contains("NORMAL"));
+    press(&mut a, Char('N'));
+    assert!(a.editing_dir && !a.inserting());
+    keys(&mut a, "i/tmp");
+    press(&mut a, Enter);
+    assert!(!a.editing_dir && !a.inserting());
+    press(&mut a, Esc);
+    keys(&mut a, " e");
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    assert!(a.preview.is_some() && !a.inserting());
+    press(&mut a, Char('p'));
+    keys(&mut a, "H");
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    assert!(a.preview.is_none() && !a.inserting());
+}
+
+#[test]
+fn horizontal_navigation_never_opens_hidden_panels() {
+    use crate::shell::PaneDirection::{Left, Right};
+    for (hide, narrow) in [(true, false), (false, true), (true, true)] {
+        let mut a = app(json!({}));
+        a.tree_open = !hide;
+        a.narrow = narrow;
+        keys(&mut a, "idraft");
+        for (key, direction) in [('h', Left), ('l', Right)] {
+            ctrl(&mut a, key);
+            assert_eq!(a.pane_move.take(), Some(direction));
+            assert_eq!(a.tree_open, !hide);
+            assert!(!a.feed && a.inserting());
+            assert_eq!(a.editor().lines(), ["draft"]);
+        }
+    }
+}
+
+#[test]
+fn visible_panels_take_focus_before_handing_off_to_tmux() {
+    use crate::shell::PaneDirection::{Left, Right};
+    let mut a = app(json!({}));
+    keys(&mut a, " e f");
+    for (key, focus, handoff) in [
+        ('h', Focus::Tree, None),
+        ('h', Focus::Tree, Some(Left)),
+        ('l', Focus::Read, None),
+        ('l', Focus::Feed, None),
+        ('l', Focus::Feed, Some(Right)),
+        ('h', Focus::Read, None),
+    ] {
+        ctrl(&mut a, key);
+        assert_eq!(a.focus, focus);
+        assert_eq!(a.pane_move.take(), handoff);
+        assert!(a.feed && a.tree_open);
+    }
+    keys(&mut a, " e f");
+    assert!(!a.tree_open && !a.feed);
+    ctrl(&mut a, 'h');
+    assert_eq!(a.pane_move.take(), Some(Left));
+    ctrl(&mut a, 'l');
+    assert_eq!(a.pane_move.take(), Some(Right));
+    keys(&mut a, " e f");
+    a.open("s".into());
+    for (key, direction) in [('h', Left), ('l', Right)] {
+        ctrl(&mut a, key);
+        assert_eq!(a.pane_move.take(), Some(direction));
+        assert_eq!(a.focus, Focus::Read);
+        assert_eq!(a.current(), "s");
+    }
+}
+
+#[test]
+fn closing_pinned_tabs_follows_the_neighbor_and_restores_parked_state() {
+    let mut a = app(json!({"subjects":[{"id":"a"},{"id":"b"},{"id":"c"}],
+        "runs":[{"id":"r","subject":"b","status":"running"}],
+        "entries":[{"subject":"b","role":"You","text":"before\nafter"}]}));
+    let original = a.data.clone();
+    for id in ["a", "b", "c"] {
+        a.open(id.into());
+        press(&mut a, Char('p'));
+    }
+    keys(&mut a, "H");
+    assert_eq!(a.current(), "b");
+    screen(&a, 120);
+    keys(&mut a, "kiunsent");
+    let request = a.request().unwrap();
+    press(&mut a, Esc);
+    a.feed_target = Some("r".into());
+    keys(&mut a, " bd");
+    assert_eq!(a.current(), "c");
+    assert_eq!(a.focus, Focus::Read);
+    assert!(a.feed_target.is_none() && a.shortcuts.is_none());
+    assert_eq!(a.tabs.len(), 3);
+    keys(&mut a, " bd");
+    assert_eq!(a.current(), "a");
+    keys(&mut a, " bd");
+    assert_eq!(a.current(), "main");
+    assert_eq!(a.tabs.len(), 1);
+    assert_eq!(a.data, original);
+    a.open("b".into());
+    assert!(a.preview.is_some());
+    screen(&a, 120);
+    keys(&mut a, "yy");
+    assert_eq!(a.clipboard.take().as_deref(), Some("before"));
+    assert_eq!(a.request().unwrap(), request);
+    press(&mut a, Char('p'));
+    assert_eq!(a.tabs.len(), 2);
+    assert!(!a.parked.contains_key("b"));
+}
+
+#[test]
+fn tab_shortcuts_require_a_pinned_tab_and_respect_escape_and_insert() {
+    let mut a = app(json!({}));
+    a.open("a".into());
+    keys(&mut a, "pH bd");
+    assert_eq!(a.current(), "main");
+    assert_eq!(a.tabs.len(), 2);
+    assert!(a.shortcuts.is_some());
+    assert!(!screen(&a, 120).contains("bTabs"));
+    press(&mut a, Esc);
+    keys(&mut a, "L");
+    a.open("b".into());
+    keys(&mut a, " bd");
+    assert_eq!(a.current(), "b");
+    assert_eq!(a.tabs.len(), 2);
+    press(&mut a, Esc);
+    assert!(a.preview.is_some());
+    press(&mut a, Esc);
+    keys(&mut a, "i bd");
+    assert_eq!(a.editor().lines(), [" bd"]);
+    press(&mut a, Esc);
+    keys(&mut a, " ");
+    assert!(screen(&a, 120).contains("bTabs"));
+    keys(&mut a, "b?ef");
+    ctrl(&mut a, 'h');
+    assert!(screen(&a, 80).contains("Closecurrenttab"));
+    assert!(a.pane_move.is_none() && !a.feed && !a.tree_open);
+    press(&mut a, Esc);
+    assert!(a.shortcuts.is_none());
+    assert_eq!(a.current(), "a");
+    assert_eq!(a.editor().lines(), [" bd"]);
+    keys(&mut a, " b?d");
+    assert_eq!(a.current(), "main");
+    assert!(a.shortcuts.is_none());
+}
+
+#[test]
+fn enter_displays_one_muted_cursor_in_preview_and_pinned_readers() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"logs","cwd":"/tmp"}],
+        "runs":[{"id":"r","subject":"s","status":"completed"}],
+        "entries":[{"subject":"s","role":"You","text":"Question"},
+                   {"subject":"s","role":"Architect","text":"**AB** (answer)"}]
+    }));
+    let verify = |a: &App, expected: &str| {
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| view::render(f, a)).unwrap();
+        let cells = &t.backend().buffer().content;
+        let cursors: Vec<_> = cells
+            .iter()
+            .filter(|c| c.bg == crate::theme::CURSOR)
+            .map(|c| c.symbol())
+            .collect();
+        assert_eq!(cursors, [expected]);
+        assert!(!cells.iter().any(|c| c.bg == crate::theme::OK));
+    };
+    keys(&mut a, " e");
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    verify(&a, "A");
+    keys(&mut a, "lv");
+    verify(&a, "B");
+    assert!(screen(&a, 120).contains("VISUAL"));
+    press(&mut a, Esc);
+    keys(&mut a, "p");
+    verify(&a, "B");
+    keys(&mut a, "H");
+    ctrl(&mut a, 'h');
+    press(&mut a, Enter);
+    assert!(a.preview.is_none());
+    verify(&a, "B");
+    keys(&mut a, "yi(");
+    assert_eq!(a.clipboard.take().as_deref(), Some("answer"));
+    press(&mut a, Enter);
+    verify(&a, "B");
+    assert!(a.draft().details);
+}
+
+#[test]
+fn empty_preview_has_a_cursor_and_new_entries_replace_the_placeholder() {
+    let mut a = app(json!({"subjects":[{"id":"s","title":"Empty session"}]}));
+    a.open("s".into());
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| view::render(f, &a)).unwrap();
+    assert!(
+        t.backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|c| c.symbol() == "P" && c.bg == crate::theme::CURSOR)
+    );
+    a.data["entries"] = json!([{"subject":"s","role":"You","text":"First line\n\nThird line"}]);
+    t.draw(|f| view::render(f, &a)).unwrap();
+    keys(&mut a, "k");
+    t.draw(|f| view::render(f, &a)).unwrap();
+    assert!(
+        t.backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|c| c.symbol() == " " && c.bg == crate::theme::CURSOR)
+    );
+    keys(&mut a, "kyy");
+    assert_eq!(a.clipboard.take().as_deref(), Some("First line"));
+}
