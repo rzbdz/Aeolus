@@ -194,10 +194,14 @@ fn receipt(input: &Value) -> String {
     }
 }
 pub fn state(r: &Value) -> &str {
+    if r["status"] == "uncertain" {
+        return "Needs review";
+    }
     if r["cancel"] == true && r["ended"].is_null() {
         return "Cancelling";
     }
     match r["status"].as_str() {
+        Some("queued") if !items(&r["blockedBy"]).is_empty() => "Waiting for workspace",
         Some("queued") => "Queued",
         Some("running") => "Running",
         Some("delegated") => "Delegating",
@@ -208,12 +212,18 @@ pub fn state(r: &Value) -> &str {
         _ => "Needs review",
     }
 }
-fn elapsed(r: &Value) -> String {
-    let now = SystemTime::now()
+fn now_ms() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64;
+        .as_millis() as u64
+}
+fn elapsed(r: &Value) -> String {
+    let now = now_ms();
     let end = r["ended"].as_u64().or_else(|| {
+        if r["status"] == "uncertain" {
+            return r["activityAt"].as_u64();
+        }
         matches!(
             r["status"].as_str(),
             Some("running" | "waiting" | "delegated" | "queued")
@@ -297,6 +307,35 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
                 )
                 .fg(MUTED),
             ));
+            for blocker in items(&r["blockedBy"]) {
+                if let Some(owner) = items(&app.data["runs"])
+                    .iter()
+                    .find(|other| other["id"] == *blocker)
+                {
+                    let subject = owner["subject"].as_str().unwrap_or_default();
+                    let cwd = items(&app.data["subjects"])
+                        .iter()
+                        .find(|s| s["id"] == subject)
+                        .and_then(|s| s["cwd"].as_str())
+                        .unwrap_or_default();
+                    lines.push(Line::from(
+                        format!(
+                            " Blocked by {} · {} · {}",
+                            app.title(subject),
+                            state(owner),
+                            cwd
+                        )
+                        .fg(WARN),
+                    ));
+                }
+            }
+            if let Some(at) = r["activityAt"].as_u64()
+                && r["ended"].is_null()
+            {
+                lines.push(Line::from(
+                    format!(" Last activity {}s ago", now_ms().saturating_sub(at) / 1000).fg(MUTED),
+                ));
+            }
             if let Some(p) = r["progress"].as_str() {
                 lines.push(Line::from(format!(" {p}").fg(FG)));
             }

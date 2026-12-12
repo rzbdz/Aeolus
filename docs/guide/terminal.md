@@ -57,3 +57,11 @@ quitting the client discards unsent drafts.
 
 See the [terminal reference](../specs/05-tui.md) for more motions and
 clipboard behavior, or the [CLI guide](cli.md) for scripted operations.
+
+## Diagnose a delay
+
+Open a subject, focus the reader with Ctrl+K and press Enter to expand
+run details. A workspace wait lists the blocking subjects and directories.
+Check their status before starting another task in the same checkout.
+The activity timer measures observed progress. A quiet tool may still be
+working.

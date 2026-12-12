@@ -1299,3 +1299,20 @@ fn version_yields_to_tabs_and_help_shows_the_compiled_revision() {
     )));
     assert!(help.contains(concat!("License", env!("CARGO_PKG_LICENSE"))));
 }
+
+#[test]
+fn queued_subject_names_the_workspace_holder_in_details() {
+    let mut a = app(json!({
+      "subjects":[{"id":"a","cwd":"/sample","title":"Index"},{"id":"b","title":"Review"}],
+      "runs":[{"id":"owner","subject":"a","status":"uncertain","cancel":true,"activityAt":123,"progress":"Read"},
+              {"id":"next","subject":"b","status":"queued","blockedBy":["owner"]}]
+    }));
+    a.open("b".into());
+    assert!(screen(&a, 120).contains("Waitingforworkspace"));
+    press(&mut a, Enter);
+    assert!(screen(&a, 120).contains("BlockedbyIndex·Needsreview·/sample"));
+    a.open("a".into());
+    press(&mut a, Enter);
+    let text = screen(&a, 120);
+    assert!(text.contains("Lastactivity") && text.contains("Read"));
+}
