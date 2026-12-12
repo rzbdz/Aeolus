@@ -1,7 +1,9 @@
+import { versionInfo } from "../core/version.ts";
 import { createServer } from "node:http";
 import type { Dispatcher } from "../control/dispatcher.ts";
 import { createHash } from "node:crypto";
 export function api(d: Dispatcher) {
+  const health = { ok: true, ...versionInfo() };
   const db = d.db;
   return createServer(async (req, res) => {
     const url = req.url ?? "";
@@ -23,7 +25,7 @@ export function api(d: Dispatcher) {
           });
         if (/^\/v1\/runs\/[\w-]+$/.test(url))
           return json(db.run(url.split("/")[3]));
-        if (url === "/v1/health") return json({ ok: true });
+        if (url === "/v1/health") return json(health);
         if (url === "/v1/events/stream") {
           let seq = Number(req.headers["last-event-id"] ?? 0);
           if (!Number.isSafeInteger(seq) || seq < 0 || seq > db.seq())

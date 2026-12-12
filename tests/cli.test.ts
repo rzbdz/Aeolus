@@ -82,7 +82,10 @@ test("CLI boots the private daemon and shuts it down on request", async (t) => {
   await assert.rejects(cli("daemon", "unknown"), /usage/);
   await cli("daemon", "start");
   await cli("daemon", "start");
-  assert.equal(JSON.parse((await cli("daemon", "status")).stdout).ok, true);
+  assert.deepEqual(JSON.parse((await cli("daemon", "status")).stdout), {
+    ok: true,
+    ...versionInfo(),
+  });
   assert.equal(JSON.parse((await cli("status")).stdout).mainstage, false);
   await assert.rejects(cli("answer", "absent", "no"), /unknown runs/);
   assert.equal(JSON.parse((await cli("daemon", "stop")).stdout).stopping, true);
