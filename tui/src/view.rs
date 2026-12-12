@@ -195,6 +195,9 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 if app.can_close_tab() {
                     lines.push(" b   Tabs".into());
                 }
+                if app.uncertain().is_some() {
+                    lines.push(" r   Review interrupted run".into());
+                }
                 lines.extend([" n   Inbox".into(), " h   Help".into()]);
                 "Space"
             }
@@ -211,7 +214,30 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
             Rect::new(middle.right() - width, bottom - height, width, height),
         )
     } else {
-        if app.overlay == "Inbox" {
+        if let Some((id, issue)) = &app.recovery {
+            lines.extend([
+                "Confirm only after all related processes have stopped."
+                    .fg(WARN)
+                    .into(),
+                "Y marks this run failed and releases the workspace. Esc cancels.".into(),
+                "Queued work may start immediately. No input will be replayed.".into(),
+                "".into(),
+                format!("Run {id}").into(),
+                format!("Cause: {}", issue.as_str().unwrap_or("unknown")).into(),
+            ]);
+            if let Some(r) = app
+                .uncertain()
+                .filter(|r| r["id"] == *id && r["issue"] == *issue)
+            {
+                lines.push(r["result"].as_str().unwrap_or_default().into());
+            } else {
+                lines.push(
+                    "Run changed. Close this dialog and check again."
+                        .fg(WARN)
+                        .into(),
+                );
+            }
+        } else if app.overlay == "Inbox" {
             selected = app.selected;
             for (i, s) in ids.iter().take_while(|s| app.group(s) == 0).enumerate() {
                 let l = Line::from(app.title(s));

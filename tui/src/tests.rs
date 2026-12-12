@@ -417,6 +417,7 @@ fn session_commands_report_transport_and_delivery_errors() {
                 r#"{"ok":true}"#,
                 r#"{"error":"cannot cancel"}"#,
                 "malformed",
+                r#"{"runId":"r"}"#,
                 "{}",
                 "invalid utf8",
                 "no header",
@@ -461,6 +462,11 @@ fn session_commands_report_transport_and_delivery_errors() {
                         && (header.starts_with("GET ")
                             || serde_json::from_str::<Value>(body).is_ok())
                     {
+                        if header.contains("/runs/r/resolve") {
+                            let payload: Value = serde_json::from_str(body).unwrap();
+                            assert_eq!(payload["confirmStopped"], true);
+                            assert_eq!(payload["expectedIssue"], "worker_lost");
+                        }
                         requests.push(header.split_whitespace().nth(1).unwrap().to_owned());
                         break;
                     }
@@ -506,6 +512,7 @@ fn session_commands_report_transport_and_delivery_errors() {
                 "/v1/subjects/s/rotate",
                 "/v1/runs/r/cancel",
                 "/v1/subjects/s/rotate",
+                "/v1/runs/r/resolve",
                 "/v1/subjects",
                 "/v1/subjects",
                 "/v1/subjects",
@@ -543,6 +550,12 @@ fn session_commands_report_transport_and_delivery_errors() {
     assert_eq!(a.info, "cannot cancel");
     press(&mut a, Char('R'));
     assert!(a.info.contains("expected"));
+    a.data["runs"][0]["status"] = json!("uncertain");
+    a.data["runs"][0]["issue"] = json!("worker_lost");
+    for key in [' ', 'r', 'Y'] {
+        press(&mut a, Char(key));
+    }
+    assert!(a.info.contains("Marked stopped"));
     a.data["runs"] = json!([]);
     press(&mut a, Char('X'));
 
@@ -1315,4 +1328,35 @@ fn queued_subject_names_the_workspace_holder_in_details() {
     press(&mut a, Enter);
     let text = screen(&a, 120);
     assert!(text.contains("Lastactivity") && text.contains("Read"));
+}
+
+#[test]
+fn recovery_requires_a_current_run_and_explicit_confirmation() {
+    let mut a = app(
+        json!({"runs":[{"id":"old","subject":"s","status":"uncertain","issue":"worker_lost"}]}),
+    );
+    a.open("s".into());
+    press(&mut a, Char('i'));
+    a.paste("do not lose this");
+    press(&mut a, Enter);
+    assert!(a.info.contains("Draft kept"));
+    press(&mut a, Esc);
+    let review = |a: &mut App| {
+        press(a, Char(' '));
+        assert!(screen(a, 110).contains("Reviewinterruptedrun"));
+        press(a, Char('r'));
+        assert!(screen(a, 110).contains("releasestheworkspace"));
+    };
+    review(&mut a);
+    press(&mut a, Esc);
+    assert!(a.recovery.is_none());
+    review(&mut a);
+    a.data["runs"][0]["id"] = json!("new");
+    press(&mut a, Char('Y'));
+    assert!(a.info.contains("Run changed"));
+    review(&mut a);
+    a.online = false;
+    press(&mut a, Char('Y'));
+    assert!(a.info.contains("Offline"));
+    assert_eq!(a.draft().text.lines(), ["do not lose this"]);
 }

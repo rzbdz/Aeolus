@@ -349,5 +349,8 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
             format!(" ▸ {} · {} · Enter to expand", state(r), elapsed(r)).fg(WARN),
         ));
     }
+    if app.active(id).is_some_and(|r| r["status"] == "uncertain") {
+        lines.push(Line::from(" Needs review · Space r to inspect".fg(WARN)));
+    }
     (lines, starts)
 }
