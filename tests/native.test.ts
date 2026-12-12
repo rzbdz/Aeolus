@@ -516,3 +516,24 @@ test("a broken peer cannot take down the worker append socket", async (t) => {
     await worker;
   }
 });
+
+test("stream executor progress before a long line ends and retain just the tail", async (t) => {
+  const base = temp(t);
+  const worker = runWorker(base, {
+    ...spec(),
+    executor: {
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+    process.stdout.write("x".repeat(250000));
+    setTimeout(()=>process.stdout.write("end"),500);`,
+      ],
+    },
+  });
+  await until(() => existsSync(base + ".progress"));
+  assert(!existsSync(base + ".done"));
+  assert.equal(read(base + ".progress").text, "Receiving executor output");
+  await worker;
+  assert.equal(read(base + ".done").result, "x".repeat(63997) + "end");
+});
