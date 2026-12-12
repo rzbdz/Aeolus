@@ -182,6 +182,9 @@ export const codex: ArchitectAdapter = {
                   result: "",
                   error: p.turn.error?.message || "Missing Codex response",
                   unconfirmed: ok,
+                  exhausted:
+                    p.turn.status === "failed" &&
+                    p.turn.error?.codexErrorInfo === "usageLimitExceeded",
                 };
           return finish({
             ...outcome,

@@ -29,6 +29,12 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
  fs.appendFileSync("calls",JSON.stringify({input,session_id,secret:!!process.env.AEOLUS_TEST_SECRET,args:process.argv.slice(2)})+"\n")
  state("started")
  log({type:"assistant",message:{content:[{type:"tool_use",name:"read"}],usage:{input_tokens:20}}})
+ if(input==="limited"||input==="network"||input.includes("double-limit")||input==="denied"){
+ if(input!=="network")log({type:"rate_limit_event",rate_limit_info:{status:"rejected",errorCode:"credits_required"}})
+ log({type:"result",is_error:true,uuid,result:"usage limit reached",user_message_uuids:[uuid]})
+ state("completed")
+ return
+ }
  let result="ok "+input
  if(input==="ask")result=JSON.stringify({question:"which?"})
  if(input==="develop"||input==="repeat"||input==="missing"||input==="bad")result=JSON.stringify({delegate:{category:input==="missing"?"unknown":"code",task:input}})

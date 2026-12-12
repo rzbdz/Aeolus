@@ -10,7 +10,12 @@ export const home = resolve(
 export const socket = join(home, "aeolusd.sock");
 export type Executor = { command: string; args: string[] };
 export type Config = {
-  architect: { adapter: string; model?: string; enabled?: string[] };
+  architect: {
+    adapter: string;
+    model?: string;
+    enabled?: string[];
+    autoHandoff?: boolean;
+  };
   timeoutMs?: number;
   rotateAfterTurns?: number;
   contextWindow?: number;
@@ -59,8 +64,10 @@ export function config(file = configFile()): Config {
       (!Array.isArray(architect.enabled) ||
         !architect.enabled.includes(architect.adapter) ||
         new Set(architect.enabled).size !== architect.enabled.length)) ||
+    (architect.autoHandoff !== undefined &&
+      typeof architect.autoHandoff !== "boolean") ||
     Object.keys(architect).some(
-      (k) => !["adapter", "model", "enabled"].includes(k),
+      (k) => !["adapter", "model", "enabled", "autoHandoff"].includes(k),
     )
   )
     throw Error("Invalid architect configuration");

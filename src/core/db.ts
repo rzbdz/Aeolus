@@ -53,6 +53,14 @@ export type NativeInput = {
   reason?: string;
 };
 export type Run = {
+  handoffPending?: boolean;
+  handoff?: {
+    from: string;
+    to: string;
+    session: string;
+    attempt?: string;
+    at: number;
+  };
   parent?: string;
   child?: string;
   review?: string;

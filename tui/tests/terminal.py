@@ -85,7 +85,7 @@ def output_disconnect(home):
                 os.close(fd)
 
 
-def smoke(home, tmux=False, codex=False):
+def smoke(home, tmux=False, codex=False, handoff=False):
     state = home / "state"
     project = home / "project A"
     project.mkdir()
@@ -95,7 +95,15 @@ def smoke(home, tmux=False, codex=False):
     models = json.loads(router.stdout.readline())
     config = home / ".config/aeolus/config.json"
     config.parent.mkdir(parents=True, mode=0o700)
-    config.write_text(json.dumps({"models":models,"architect":{"adapter":"codex" if codex else "claude"}}))
+    config.write_text(json.dumps({"models":models,"architect":{"adapter":"codex" if codex else "claude","autoHandoff":handoff}}))
+    if handoff:
+        stub.write_text(f"#!{sys.executable}\n" + STUB.replace(
+            'print(json.dumps(dict(type="result", result="**fixture-result**",',
+            'print(json.dumps(dict(type="rate_limit_event", rate_limit_info=dict(status="rejected", errorCode="credits_required"))))\n'
+            'print(json.dumps(dict(type="result", is_error=True, result="quota exhausted",'))
+        target = home / "codex"
+        target.write_text(f"#!{NODE}\n" + CODEX)
+        target.chmod(0o700)
     stub.chmod(0o700)
     env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
                AEOLUS_HOME=str(state), AEOLUS_SOCKET=str(state / "aeolusd.sock"))
@@ -209,7 +217,11 @@ dest.write_bytes(sys.stdin.buffer.read())
         expect("fixture-result")
         snap = json.loads(subprocess.check_output(
             [NODE, ROOT / "bin/aeolus", "status"], env=env))
-        assert snap["subjects"][0]["adapter"] == ("codex" if codex else "claude")
+        assert snap["subjects"][0]["adapter"] == ("codex" if codex or handoff else "claude")
+        if handoff:
+            assert snap["runs"][0]["handoff"]["from"] == "claude"
+            assert snap["runs"][0]["handoff"]["to"] == "codex"
+            assert "handoff" not in snap["runs"][1]
         assert [s["cwd"] for s in snap["subjects"]] == [str(project)]
         assert [r["text"] for r in snap["runs"]] == ['Review "~/project A"', "offline-draft"]
         send("\x0b")  # Ctrl+K, reader
@@ -263,3 +275,5 @@ if __name__ == "__main__":
         smoke(Path(temp), tmux=True)
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-codex-", dir="/tmp") as temp:
         smoke(Path(temp), codex=True)
+    with tempfile.TemporaryDirectory(prefix="aeolus-pty-handoff-", dir="/tmp") as temp:
+        smoke(Path(temp), handoff=True)

@@ -1,0 +1,109 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { setup, calls } from "./fixture.ts";
+
+async function start(
+  t: TestContext,
+  autoHandoff = true,
+  allowed: boolean | null = true,
+) {
+  const fixture = await setup({
+    architect: { adapter: "claude", model: "original", autoHandoff },
+  });
+  t.after(fixture.close);
+  const { dir, follow, until } = fixture;
+  const stub = readFileSync("tests/fixtures/codex.cjs", "utf8").replace(
+    "ordinaryUsageAllowed: true",
+    "ordinaryUsageAllowed: " + allowed,
+  );
+  writeFileSync(dir + "/codex", "#!/usr/bin/env node\n" + stub, {
+    mode: 0o700,
+  });
+  const create = follow;
+  const done = (id: string, status = "completed") =>
+    until((s) => s.runs.some((r: any) => r.id === id && r.status === status));
+  return { ...fixture, create, done };
+}
+test("confirmed exhaustion keeps the subject and run, then resumes the new architect", async (t) => {
+  const { api, create, done, cwd, restart } = await start(t);
+  const original = await create("prior instruction");
+  await done(original.runId);
+  const path = "subjects/" + original.subjectId + "/send";
+  const body = { requestId: "one", text: "limited" };
+  const run = await api(path, body);
+  const snapshot = await done(run.runId);
+  assert.equal(snapshot.subjects.length, 1);
+  assert.equal(snapshot.subjects[0].adapter, "codex");
+  assert.equal(snapshot.subjects[0].model, null);
+  assert.equal(snapshot.runs.length, 2);
+  assert.equal(snapshot.runs[1].handoff.from, "claude");
+  assert.notEqual(snapshot.runs[1].attempt, snapshot.runs[1].handoff.attempt);
+  assert.equal(
+    snapshot.entries.filter((e: any) => e.role === "Architect handoff").length,
+    1,
+  );
+  const prompt = readFileSync(cwd + "/codex-inputs", "utf8");
+  assert.match(prompt, /prior instruction/);
+  assert.match(prompt, /limited/);
+  assert.equal(calls(cwd).length, 2);
+  await restart();
+  assert.deepEqual(await api(path, body), run);
+  await done((await api(path, { text: "continue" })).runId);
+  assert.match(readFileSync(cwd + "/codex-calls", "utf8"), /thread\/resume/);
+});
+test("answers survive the handoff and cached exhaustion skips the blocked adapter", async (t) => {
+  const { create, done, api, cwd } = await start(t);
+  const original = await create("ask");
+  const waiting = await done(original.runId, "waiting");
+  await api("runs/" + original.runId + "/answer", {
+    text: "denied",
+    questionId: waiting.runs[0].questionId,
+  });
+  await done(original.runId);
+  const prompt = readFileSync(cwd + "/codex-inputs", "utf8");
+  assert.match(prompt, /which\?/);
+  assert.match(prompt, /denied/);
+  const next = await create("fresh");
+  const snap = await done(next.runId);
+  assert.equal(snap.subjects[1].adapter, "codex");
+  assert.equal(calls(cwd).length, 2);
+});
+test("a Codex usage cap probes idle Claude even without prior events, unlike transient throttling", async (t) => {
+  const { create, done, cwd } = await start(t);
+
+  const transient = await create("transient", "codex");
+  const failed = await done(transient.runId, "failed");
+  assert.equal(failed.runs.at(-1).handoff, undefined);
+  const limited = await create("codex-limit", "codex");
+  const result = await done(limited.runId);
+  assert.equal(result.subjects.at(-1).adapter, "claude");
+  assert(calls(cwd).at(-1).args.includes("original"));
+  assert.match(calls(cwd).at(-1).input, /codex-limit/);
+});
+test("never ping-pong between exhausted providers", async (t) => {
+  const { create, done, cwd } = await start(t);
+  const request = await create("double-limit");
+  const snap = await done(request.runId, "failed");
+  assert.equal(snap.runs[0].handoff.to, "codex");
+  assert.equal(calls(cwd).length, 1);
+  assert.equal(
+    readFileSync(cwd + "/codex-calls", "utf8")
+      .trim()
+      .split("\n").length,
+    1,
+  );
+});
+for (const [label, enabled, input, availability] of [
+  ["disabled", false, "limited", true],
+  ["ordinary error text", true, "network", true],
+  ["no verified target", true, "limited", null],
+  ["both exhausted", true, "limited", false],
+] as const)
+  test("no cross-provider attempt for " + label, async (t) => {
+    const { create, done, cwd } = await start(t, enabled, availability);
+    const request = await create(input);
+    const snapshot = await done(request.runId, "failed");
+    assert.equal(snapshot.subjects[0].adapter, "claude");
+    assert(!existsSync(cwd + "/codex-calls"));
+  });

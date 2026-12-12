@@ -38,6 +38,7 @@ test("validate configuration and private directories including symlinks", () => 
     { architect: { adapter: "claude", enabled: "claude" } },
     { architect: { adapter: "claude", enabled: ["codex"] } },
     { architect: { adapter: "claude", enabled: ["claude", "claude"] } },
+    { architect: { adapter: "claude", autoHandoff: 1 } },
     { architect: { adapter: "a", model: 1 } },
     { executors: null },
     { executors: { bad: { command: "relative", args: [] } } },

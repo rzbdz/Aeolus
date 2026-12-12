@@ -593,3 +593,88 @@ test("unconfirmed first turn exposes its actual native handle without enabling r
     close();
   }
 });
+
+const { Handoffs, checkpoint } = await import("../src/control/handoff.ts");
+test("handoff waits for the probe, respects cancellation and fails closed on lookup errors", async (t) => {
+  const { db, s, r, d, close } = fixture();
+  t.after(close);
+  const h = new Handoffs();
+  r.status = "queued";
+  r.handoffPending = true;
+  const prepare = () => h.prepare(db, d.cfg, d.quotas, s, r);
+  assert.throws(prepare, /disabled/);
+  d.cfg.architect.autoHandoff = true;
+  t.mock.method(d.quotas, "refresh", async () => {
+    throw Error("disconnected");
+  });
+  assert.equal(prepare(), false);
+  assert.equal(prepare(), false);
+  h.prune([{ ...r, status: "cancelled" }]);
+  await flush();
+  assert.equal(prepare(), false);
+  h.prune([r]);
+  await flush();
+  assert.throws(prepare, /unknown/);
+  assert.equal(db.subject(s.id).adapter, "claude");
+});
+
+test("a handoff carries confirmed corrections and review evidence, and rolls back an oversized checkpoint", (t) => {
+  const { db, s, r, d, close } = fixture();
+  t.after(close);
+  s.adapter = "codex";
+  db.put("subjects", s);
+  r.notify = true;
+  r.handoffPending = true;
+  r.status = "queued";
+  r.review = "verify result";
+  r.history = ["prior delegation"];
+  db.put("runs", r);
+  for (const status of ["completed", "rejected"]) {
+    const input = { id: id(), status, run: r.id };
+    db.put("inputs", input);
+    db.entry(s.id, "You", status, r.id, input.id);
+  }
+  db.entry(s.id, "Execution result", "evidence", r.id);
+  const data = JSON.parse(checkpoint(db, r, s));
+  assert.deepEqual(data.requests, ["completed"]);
+  assert.deepEqual(data.reports, ["evidence"]);
+  assert.equal(data.review, r.review);
+  assert.deepEqual(data.delegations, r.history);
+  d.cfg.architect.autoHandoff = true;
+  d.quotas.record("claude", {
+    state: "available",
+    checkedAt: Date.now(),
+    windows: [],
+  });
+  const h = new Handoffs();
+  const prepare = () =>
+    h.prepare(db, d.cfg, d.quotas, db.subject(s.id), db.run(r.id));
+  d.cfg.contextWindow = 5;
+  assert.throws(prepare, /context limit/);
+  assert.equal(db.subject(s.id).session, s.session);
+  assert.equal(db.run(r.id).handoff, undefined);
+  d.cfg.contextWindow = 64000;
+  assert(prepare());
+  assert.equal(db.subject(s.id).adapter, "claude");
+  assert.equal(db.run(r.id).handoff?.session, s.session);
+});
+
+test("quota failures preserve partial replies but never transfer cancelled or uncertain work", (t) => {
+  const { db, d, r, s, close } = fixture();
+  t.after(close);
+  d.cfg.architect.autoHandoff = true;
+  const out = {
+    error: "quota",
+    exhausted: true,
+    result: "",
+    nativeSession: id(),
+    replies: [{ commandIds: [r.attempt], text: "partial" }],
+  };
+  writeFileSync(base(r) + ".done", JSON.stringify(out));
+  d.observe(r);
+  assert.equal(db.subject(s.id).session, out.nativeSession);
+  assert.deepEqual(JSON.parse(checkpoint(db, r, s)).reports, ["partial"]);
+  assert.equal(db.run(r.id).handoffPending, true);
+  d.end(r, "cancelled", "Cancelled");
+  assert.equal(db.run(r.id).handoffPending, undefined);
+});
