@@ -1,17 +1,12 @@
+import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, setup } from "./fixture.ts";
 
 test("native input keeps one run across restart and defers rotation until idle", async (t) => {
-  const { api, until, restart, close, cwd } = await setup();
+  const { follow, api, until, restart, close, cwd } = await setup();
   t.after(close);
-  const request = { requestId: "one", cwd, text: "slow" };
-  const a = await api("subjects", request);
-  assert.deepEqual(await api("subjects", request), a);
-  await assert.rejects(
-    api("subjects", { ...request, text: "duplicate" }),
-    /conflict/,
-  );
+  const a = await follow("slow");
   const path = "subjects/" + a.subjectId;
   const before = await until((s) => s.runs[0].progress === "read");
   const b = await api(path + "/send", { text: "another" });
@@ -48,9 +43,9 @@ test("native input keeps one run across restart and defers rotation until idle",
   assert.match(seed, /"requests":\["slow","another","next"\]/);
 });
 test("answers consume a single question, cancellation and manual rotation", async (t) => {
-  const { api, until, close, cwd } = await setup();
+  const { follow, api, until, close, cwd } = await setup();
   t.after(close);
-  const a = await api("subjects", { cwd, text: "ask" });
+  const a = await follow("ask");
   const v = await until((s) => s.runs[0].status === "waiting");
   const path = "subjects/" + a.subjectId,
     answer = "runs/" + a.runId + "/answer";
@@ -79,9 +74,9 @@ test("answers consume a single question, cancellation and manual rotation", asyn
   await api(path + "/rotate", {});
   assert(!(await api()).subjects[0].seed.includes("reject-answer"));
   assert.notEqual((await api()).subjects[0].session, v.subjects[0].session);
-  const c = await api("subjects", { cwd, text: "block" });
+  const c = await follow("block");
   await until((s) => s.runs[1].progress);
-  const d = await api("subjects", { cwd, text: "queued behind workspace" });
+  const d = await follow("queued behind workspace");
   const blocked = await api();
   assert.deepEqual(blocked.runs[2].blockedBy, [c.runId]);
   assert(blocked.runs[1].activityAt >= blocked.runs[1].started);
@@ -91,21 +86,19 @@ test("answers consume a single question, cancellation and manual rotation", asyn
     s.runs.slice(1).every((r: any) => r.status === "cancelled"),
   );
 });
-test("reject missing targets, private directories and obsolete selectors", async (t) => {
-  const { api, close, dir, cwd } = await setup();
+test("only the console can initiate project work", async (t) => {
+  const { api, close, cwd } = await setup();
   t.after(close);
+  await assert.rejects(api("subjects", { cwd, text: "work" }), /not found/);
   for (const body of [
-    {},
-    { cwd: "." },
-    { cwd: dir + "/state" },
-    { cwd: dir + "/config" },
-    { cwd, architectId: "unknown" },
-    { cwd, mode: "whatever" },
-    { cwd, model: "abc" },
-    { cwd, requestId: "ms:aaa" },
-    { cwd, text: " " },
+    { cwd },
+    { architectId: "codex" },
+    { adapter: "claude" },
+    { model: "abc" },
+    { mode: "whatever" },
+    { requestId: "ms:aaa" },
   ])
-    await assert.rejects(api("subjects", { text: "no", ...body }));
+    await assert.rejects(api("mainstage/send", { text: "no", ...body }));
   await assert.rejects(api("mainstage/send", { text: "hey" }));
   await assert.rejects(api("subjects/absent/send", { text: "nothing" }));
   await assert.rejects(api("runs/bad"));
@@ -116,7 +109,7 @@ test("reject missing targets, private directories and obsolete selectors", async
 
 test("SSE replays by cursor and reports native receipt states after a real send", async (t) => {
   const { request } = await import("node:http");
-  const { api, until, dir, close, cwd } = await setup();
+  const { follow, api, until, dir, close, cwd } = await setup();
   t.after(close);
   const stream = (cursor?: number) =>
     new Promise<string>((resolve, reject) => {
@@ -143,21 +136,25 @@ test("SSE replays by cursor and reports native receipt states after a real send"
       q.end();
     });
   assert.match(await stream(-1), /invalid cursor/);
-  const first = await api("subjects", { cwd, text: "slow" });
+  const first = await follow("slow");
   await until((s) => s.runs[0].progress === "read");
-  assert.match(await stream(), /subject.created/);
+  assert.match(await stream(), /run.queued/);
   const message = { requestId: "append-once", text: "second" };
   const path = "subjects/" + first.subjectId + "/send";
   const r = await api(path, message);
   assert.deepEqual(await api(path, message), r);
+  await assert.rejects(
+    api(path, { ...message, text: "duplicate" }),
+    /conflict/,
+  );
   await until((s) => s.runs[0].status === "completed");
   assert.equal(calls(cwd).length, 2);
   assert.equal((await api("runs/" + first.runId)).result, "ok slow");
-  await assert.rejects(api("subjects", { text: "x".repeat(129000), cwd }));
+  await assert.rejects(api("mainstage/send", { text: "x".repeat(129000) }));
 });
 
 test("preflight failures keep the original pending question and never launch an oversized reply", async (t) => {
-  const { api, until, cwd, close } = await setup({
+  const { follow, api, until, cwd, close } = await setup({
     contextWindow: 400,
     models: {
       fast: {
@@ -169,10 +166,10 @@ test("preflight failures keep the original pending question and never launch an 
   });
   t.after(close);
   await assert.rejects(
-    api("subjects", { cwd, text: "a".repeat(129000) }),
+    api("mainstage/send", { text: "a".repeat(129000) }),
     /too large/,
   );
-  const a = await api("subjects", { cwd, text: "ask" });
+  const a = await follow("ask");
   const q = (await until((s) => s.runs[0].status === "waiting")).runs[0]
     .questionId;
   await api("runs/" + a.runId + "/answer", {
@@ -210,7 +207,7 @@ test("unknown commands and missing request targets fail before dispatch", async 
 });
 
 test("Codex steers the active turn across daemon restart without launching a second writer", async (t) => {
-  const { dir, cwd, api, until, close, restart } = await setup({
+  const { follow, dir, cwd, api, until, close, restart } = await setup({
     architect: { adapter: "codex" },
   });
   t.after(close);
@@ -220,7 +217,7 @@ test("Codex steers the active turn across daemon restart without launching a sec
     "#!/usr/bin/env node\n" + readFileSync("tests/fixtures/codex.cjs", "utf8"),
     { mode: 0o700 },
   );
-  const run = await api("subjects", { cwd, text: "slow" });
+  const run = await follow("slow");
   await until((s) => s.runs[0].progress === "commandExecution");
   await restart();
   const more = await api("subjects/" + run.subjectId + "/send", {
@@ -238,4 +235,70 @@ test("Codex steers the active turn across daemon restart without launching a sec
       .split("\n").length,
     1,
   );
+});
+
+test("console creation binds the configured architect and model across restarts", async (t) => {
+  const { router } = await import("./router-fixture.ts");
+  const service = await router();
+  t.after(service.close);
+  const { dir, cwd, api, until, restart, close } = await setup({
+    models: service.models,
+    architect: { adapter: "claude", model: "original-model" },
+  });
+  t.after(close);
+  const { readFileSync } = await import("node:fs");
+  writeFileSync(
+    dir + "/codex",
+    "#!/usr/bin/env node\n" + readFileSync("tests/fixtures/codex.cjs", "utf8"),
+    { mode: 0o700 },
+  );
+  const create = async (n: number) => {
+    const { exchangeId } = await api("mainstage/send", {
+      text: "New task " + n + " in " + cwd,
+    });
+    const snapshot = await until((s) => s.runs[n]?.status === "completed");
+    const subject = snapshot.subjects[n];
+    assert.equal(
+      snapshot.exchanges.find((x: any) => x.id === exchangeId).subject,
+      subject.id,
+    );
+    return subject;
+  };
+  const first = await create(0);
+  assert.equal(first.adapter, "claude");
+  assert.equal(first.model, "original-model");
+  writeFileSync(
+    dir + "/config/config.json",
+    JSON.stringify({
+      models: service.models,
+      architect: { adapter: "codex", model: "next-model" },
+    }),
+  );
+  await restart();
+  const second = await create(1);
+  assert.equal(second.adapter, "codex");
+  assert.equal(second.model, "next-model");
+  await assert.rejects(
+    api("subjects/" + first.id + "/send", {
+      text: "switch",
+      architectId: "codex",
+    }),
+    /overridden/,
+  );
+  for (const subject of [first, second]) {
+    const { runId } = await api("subjects/" + subject.id + "/send", {
+      text: "continue",
+    });
+    await until((s) =>
+      s.runs.some((r: any) => r.id === runId && r.status === "completed"),
+    );
+  }
+  const commands = readFileSync(cwd + "/codex-calls", "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(commands[0].model, "next-model");
+  assert.equal(commands[1].method, "thread/resume");
+  assert.equal(commands[1].threadId, commands[0].threadId);
+  assert(calls(cwd).every((call: any) => call.args.includes("original-model")));
 });

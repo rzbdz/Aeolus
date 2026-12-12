@@ -407,7 +407,7 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
   const loop = await fixture(t, async (text, key) =>
     create(key, "inspect startup"),
   );
-  const { api, until, restart, close, cwd, dir } = await setup({
+  const { follow, api, until, restart, close, cwd, dir } = await setup({
     models: {
       fast: { model: "fast", baseUrl: loop.stage.cfg.models!.fast.baseUrl },
     },
@@ -445,7 +445,7 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
   assert.equal((await wait("continue reading logs")).subject, b.subject);
   await until((s) => s.runs[1]?.status === "completed");
   assert.equal(calls(cwd)[1].input, "continue reading logs");
-  const q = await api("subjects", { text: "ask", cwd });
+  const q = await follow("ask");
   await until((s) => s.runs[2]?.status === "waiting");
   assert.equal((await wait("yes")).run, q.runId);
   await until((s) => s.runs[2]?.status === "completed");

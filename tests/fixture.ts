@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -110,6 +111,35 @@ export async function setup(config?: object) {
   return {
     dir,
     cwd: dir + "/project",
+    // Seed an existing subject for follow-up tests without a model call.
+    // End-to-end creation is exercised through mainstage/send.
+    async follow(
+      text: string,
+      adapter = (config as any)?.architect?.adapter ?? "claude",
+    ) {
+      const id = crypto.randomUUID();
+      const db = new DatabaseSync(dir + "/state/state.sqlite");
+      try {
+        db.exec("PRAGMA busy_timeout=3000");
+        const cwd = dir + "/project";
+        db.prepare("INSERT INTO subjects VALUES(?,?)").run(
+          id,
+          JSON.stringify({
+            id,
+            title: text,
+            cwd,
+            key: cwd,
+            adapter,
+            session: crypto.randomUUID(),
+            turns: 0,
+            resume: false,
+          }),
+        );
+      } finally {
+        db.close();
+      }
+      return api("subjects/" + id + "/send", { text });
+    },
     api,
     until,
     restart,

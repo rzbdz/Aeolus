@@ -83,6 +83,7 @@ export class Dispatcher {
     const [kind, key, action] = path.split("/").slice(2);
     const text = typeof b.text === "string" && b.text.trim() ? b.text : "";
     if (
+      "adapter" in b ||
       "architectId" in b ||
       "model" in b ||
       "mode" in b ||
@@ -106,6 +107,7 @@ export class Dispatcher {
       if (!text) throw Error("Enter a message");
       let s: Subject;
       if (!key) {
+        const adapter = this.cfg.architect.adapter;
         s = {
           id: id(),
           title: (
@@ -113,7 +115,8 @@ export class Dispatcher {
             text
           ).slice(0, 80),
           ...workspace(String(b.cwd ?? "")),
-          adapter: this.cfg.architect.adapter,
+          adapter,
+          model: this.cfg.architect.model ?? null,
           session: id(),
           resume: false,
           turns: 0,
@@ -263,7 +266,7 @@ export class Dispatcher {
   }
   start(r: Run, s: Subject) {
     if (
-      s.adapter !== this.cfg.architect.adapter ||
+      !adapters.some((a) => a.id === s.adapter) ||
       workspace(s.cwd).key !== s.key
     )
       throw Error("Configuration or workspace changed");
@@ -290,7 +293,10 @@ export class Dispatcher {
       commandId: a.id,
       previousUsage: s.nativeUsage,
       adapter: s.adapter,
-      model: this.cfg.architect.model,
+      model:
+        s.model === undefined && s.adapter === this.cfg.architect.adapter
+          ? this.cfg.architect.model
+          : (s.model ?? undefined),
       executor,
       session: s.session,
       resume: s.resume,

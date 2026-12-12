@@ -40,14 +40,11 @@ test("CLI sends explicit targets and preserves the original message", async (t) 
       cwd: dir,
       env: { HOME: dir, AEOLUS_HOME: dir },
     });
-  await assert.rejects(cli("new", "unspecified"), /new DIR TEXT/);
-  await assert.rejects(cli("new", ".", "relative"), /new DIR TEXT/);
+  await assert.rejects(cli("new", "/project", "work"), /usage/);
   await assert.rejects(cli("ask"), /ask TEXT/);
   await assert.rejects(cli("send", "s"), /send ID TEXT/);
   await assert.rejects(cli("resolve", "r"), /confirmed-stopped/);
   await cli("ask", " follow-up\nverbatim ");
-  await cli("new", "~/project A", "fix", "A");
-  await cli("new", "/project B", "inspect B");
   await cli("send", "s", "continue");
   await assert.rejects(cli("answer", "idle", "confirm"), /no pending question/);
   await cli("answer", "r", "yes");
@@ -56,8 +53,6 @@ test("CLI sends explicit targets and preserves the original message", async (t) 
   await cli("resolve", "r", "--confirmed-stopped");
   assert.deepEqual(requests, [
     ["/v1/mainstage/send", { text: " follow-up\nverbatim " }],
-    ["/v1/subjects", { cwd: join(dir, "project A"), text: "fix A" }],
-    ["/v1/subjects", { cwd: "/project B", text: "inspect B" }],
     ["/v1/subjects/s/send", { text: "continue" }],
     ["/v1/runs/r/answer", { text: "yes", questionId: "q" }],
     ["/v1/runs/r/cancel", {}],

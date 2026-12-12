@@ -1,3 +1,4 @@
+import { adapters } from "../control/harness.ts";
 import { versionInfo } from "../core/version.ts";
 import { createServer } from "node:http";
 import type { Dispatcher } from "../control/dispatcher.ts";
@@ -21,6 +22,7 @@ export function api(d: Dispatcher) {
         if (url === "/v1/snapshot")
           return json({
             ...db.snapshot(),
+            architects: adapters.map((a) => a.id),
             mainstage: !!d.stage && !!d.cfg.models,
           });
         if (/^\/v1\/runs\/[\w-]+$/.test(url))
@@ -56,7 +58,7 @@ export function api(d: Dispatcher) {
       }
       if (
         req.method !== "POST" ||
-        !/^\/v1\/(mainstage\/send|subjects(\/[\w-]+\/(send|rotate))?|runs\/[\w-]+\/(answer|cancel|resolve))$/.test(
+        !/^\/v1\/(mainstage\/send|subjects\/[\w-]+\/(send|rotate)|runs\/[\w-]+\/(answer|cancel|resolve))$/.test(
           url,
         )
       )

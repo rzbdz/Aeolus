@@ -68,7 +68,7 @@ export class MainStage {
     if (typeof text !== "string" || !text.trim())
       throw Error("Enter a message");
     if (!this.cfg.models?.fast)
-      throw Error("Configure models.fast or create a subject directly");
+      throw Error("Configure models.fast to route new work");
     const seq = Number(
       this.db.db
         .prepare("SELECT coalesce(max(rowid),0)+1 seq FROM exchanges")

@@ -35,14 +35,14 @@ test("validate aliases, schemas and fixed + generated instructions", () => {
   assert(!x.instructions.includes(process.execPath));
 });
 test("serial handoffs share a snapshot, survive restart and re-read rules on new requests", async (t) => {
-  const { dir, cwd, api, close, until, restart } = await setup({
+  const { follow, dir, cwd, api, close, until, restart } = await setup({
     executors,
     rotateAfterTurns: 1,
   });
   t.after(close);
   const file = dir + "/config/delegation.yaml";
   writeFileSync(file, yaml);
-  const a = await api("subjects", { text: "develop", cwd });
+  const a = await follow("develop");
   await until((s) => s.runs[1]?.status === "running");
   writeFileSync(file, "{}");
   const pending = await api("subjects/" + a.subjectId + "/send", {
@@ -74,11 +74,11 @@ test("serial handoffs share a snapshot, survive restart and re-read rules on new
   assert(!calls(cwd)[3].input.includes("while away"));
 });
 test("repeat, missing target and executor failure wait for a decision", async (t) => {
-  const { api, until, dir, cwd, close } = await setup({ executors });
+  const { follow, api, until, dir, cwd, close } = await setup({ executors });
   t.after(close);
   writeFileSync(dir + "/config/delegation.yaml", yaml);
   for (const text of ["missing", "repeat", "bad"]) {
-    const a = await api("subjects", { cwd, text });
+    const a = await follow(text);
     await until(
       (s) => s.runs.find((r: any) => r.id === a.runId).status === "waiting",
     );
@@ -87,10 +87,10 @@ test("repeat, missing target and executor failure wait for a decision", async (t
   assert.equal(readFileSync(cwd + "/jobs", "utf8"), "a:repeat\na:bad\n");
 });
 test("cancel parent stops the running child without review", async (t) => {
-  const { api, until, dir, cwd, close } = await setup({ executors });
+  const { follow, api, until, dir, cwd, close } = await setup({ executors });
   t.after(close);
   writeFileSync(dir + "/config/delegation.yaml", yaml);
-  const a = await api("subjects", { cwd, text: "develop" });
+  const a = await follow("develop");
   await until((s) => s.runs[1]?.status === "running");
   await api("runs/" + a.runId + "/cancel", {});
   await until((s) => s.runs.every((r: any) => r.status === "cancelled"));
