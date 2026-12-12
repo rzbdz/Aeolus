@@ -296,6 +296,12 @@ export class Dispatcher {
       r.attempt = a.id;
       r.session = s.session;
       r.progress = undefined;
+      if (r.review && r.child) {
+        const child = this.db.run(r.child);
+        child.reviewStartedAt = a.started;
+        this.db.put("runs", child);
+        this.db.event("delegation.review_started", child.id);
+      }
       this.db.put("attempts", a);
       this.db.put("runs", r);
       this.db.event("run.started", r.id);

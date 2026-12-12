@@ -52,6 +52,11 @@ test("serial handoffs share a snapshot, survive restart and re-read rules on new
   await restart();
   const done = await until((s) => s.runs[0].status === "completed");
   assert.equal(done.runs.length, 3);
+  for (const child of done.runs.slice(1)) {
+    assert.equal(child.parent, a.runId);
+    assert(child.reviewStartedAt >= child.ended);
+    assert(child.reviewStartedAt <= done.runs[0].ended);
+  }
   assert.equal(done.runs[0].usage.output_tokens, 15);
   assert.equal(readFileSync(cwd + "/jobs", "utf8"), "a:develop\nb:verify\n");
   const data = calls(cwd);
@@ -90,6 +95,7 @@ test("cancel parent stops the running child without review", async (t) => {
   await api("runs/" + a.runId + "/cancel", {});
   await until((s) => s.runs.every((r: any) => r.status === "cancelled"));
   assert.equal(calls(cwd).length, 1);
+  assert.equal((await api()).runs[1].reviewStartedAt, undefined);
 });
 
 test("a stale child receipt cannot change a newer handoff", async () => {

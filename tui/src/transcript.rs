@@ -202,6 +202,8 @@ pub fn state(r: &Value) -> &str {
     }
     match r["status"].as_str() {
         Some("queued") if !items(&r["blockedBy"]).is_empty() => "Waiting for workspace",
+        Some("queued") if r["review"].is_string() => "Review queued",
+        Some("running") if r["review"].is_string() => "Reviewing",
         Some("queued") => "Queued",
         Some("running") => "Running",
         Some("delegated") => "Delegating",
@@ -218,7 +220,7 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
-fn elapsed(r: &Value) -> String {
+pub fn elapsed(r: &Value) -> String {
     let now = now_ms();
     let end = r["ended"].as_u64().or_else(|| {
         if r["status"] == "uncertain" {
@@ -289,10 +291,15 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
     if details {
         for (index, r) in runs.enumerate() {
             starts.push((lines.len(), Message::Run(index)));
-            let role = if r["parent"].is_null() {
-                "Architect"
+            let role = if let Some(parent) = r["parent"].as_str() {
+                format!(
+                    "  ↳ Executor {} · {} · parent {:.8}",
+                    r["executor"].as_str().unwrap_or("?"),
+                    r["category"].as_str().unwrap_or("?"),
+                    parent
+                )
             } else {
-                "Executor"
+                format!("Architect {:.8}", r["id"].as_str().unwrap_or_default())
             };
             let usage = if r["usage"].is_null() {
                 "unknown".into()
@@ -307,6 +314,17 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
                 )
                 .fg(MUTED),
             ));
+            if r["reviewStartedAt"].is_number() {
+                lines.push(Line::from("   Architect review started".fg(MUTED)));
+            }
+            if r["parent"].is_string()
+                && matches!(r["status"].as_str(), Some("failed" | "uncertain"))
+                && let Some(reason) = r["result"].as_str()
+            {
+                lines.push(Line::from(
+                    format!("   {}", reason.lines().next().unwrap_or_default()).fg(DANGER),
+                ));
+            }
             for blocker in items(&r["blockedBy"]) {
                 if let Some(owner) = items(&app.data["runs"])
                     .iter()

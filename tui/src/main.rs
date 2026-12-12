@@ -37,7 +37,7 @@ fn main() -> std::io::Result<()> {
         let mut clock = std::time::Instant::now();
         loop {
             if clock.elapsed() >= Duration::from_secs(1)
-                && (app.draft().details || app.active(app.current()).is_some())
+                && (app.feed || app.draft().details || app.active(app.current()).is_some())
             {
                 redraw = true;
                 clock = std::time::Instant::now();

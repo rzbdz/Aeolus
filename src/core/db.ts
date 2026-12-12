@@ -52,6 +52,7 @@ export type Run = {
   parent?: string;
   child?: string;
   review?: string;
+  reviewStartedAt?: number;
   questionId?: string;
   category?: string;
   executor?: string;
