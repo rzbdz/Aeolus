@@ -1,4 +1,5 @@
 mod activity;
+mod quota;
 use crate::{
     shell::{App, Draft, Focus, ShortcutMenu, items},
     theme::*,
@@ -192,7 +193,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 if app.uncertain().is_some() {
                     lines.push(" r   Review interrupted run".into());
                 }
-                lines.extend([" n   Inbox".into(), " h   Help".into()]);
+                lines.extend([" n   Inbox".into(), " u   Usage".into(), " h   Help".into()]);
                 "Space"
             }
             ShortcutMenu::Tabs => {
@@ -231,6 +232,8 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                         .into(),
                 );
             }
+        } else if app.overlay == "Architect quota" {
+            return quota::draw(f, app);
         } else if app.overlay == "Inbox" {
             selected = app.selected;
             for (i, s) in ids.iter().take_while(|s| app.group(s) == 0).enumerate() {
@@ -261,7 +264,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 "Enter preview   p pin   H/L switch tabs   Esc close preview".into(),
                 "Reader   v/V select   y copy   yy line   yi( inside parentheses".into(),
                 "R rotate   X cancel   q quit".into(),
-                "Space b d close pinned tab".into(),
+                "Space b d close pinned tab   Space u usage".into(),
                 "Space e Subjects   Space f Activity   Space n Inbox".into(),
             ]);
         }

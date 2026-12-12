@@ -4,6 +4,7 @@ use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers as M
 use ratatui_textarea::{CursorMove, TextArea};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Default, Copy, Clone)]
 pub enum Focus {
@@ -60,6 +61,11 @@ pub struct App {
     pub overlay: String,
     pub(crate) recovery: Option<(String, Value, Value)>,
     pub info: String,
+    pub(crate) quota: Option<Value>,
+    pub(crate) quota_error: Option<String>,
+    pub(crate) quota_checked: Option<Instant>,
+    pub(crate) quota_pending: bool,
+    pub quota_manual: bool,
 
     pub narrow: bool,
 }
@@ -391,6 +397,40 @@ impl App {
         self.edit(|t| t.move_cursor(motion));
         true
     }
+    // Opening Usage only exposes the snapshot. Poll independently of key events.
+    pub fn poll_quota(&mut self, now: Instant) -> bool {
+        if !self.online || self.quota_pending {
+            return false;
+        }
+        let seconds = if self.quota_error.is_some() {
+            5
+        } else if self.overlay == "Architect quota" {
+            15
+        } else {
+            60
+        };
+        if self
+            .quota_checked
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(seconds))
+        {
+            return false;
+        }
+        self.quota_pending = true;
+        true
+    }
+
+    pub fn receive_quota(&mut self, result: Result<Value, String>, now: Instant) {
+        self.quota_pending = false;
+        self.quota_checked = Some(now);
+        match result {
+            Ok(data) => {
+                self.quota = Some(data);
+                self.quota_error = None;
+            }
+            Err(e) => self.quota_error = Some(e),
+        }
+    }
+
     pub fn key(&mut self, k: KeyEvent) -> bool {
         if self.tabs.is_empty() {
             self.open("main".into())
@@ -409,6 +449,11 @@ impl App {
             return false;
         }
         if !self.overlay.is_empty() {
+            if self.overlay == "Architect quota" && k.code == Char('r') {
+                self.quota_manual = !self.quota_pending;
+                self.quota_checked = None;
+                return false;
+            }
             if self.overlay == "Inbox" {
                 let ids = self.tree();
                 let n = ids.iter().take_while(|id| self.group(id) == 0).count();
@@ -466,6 +511,9 @@ impl App {
                         r["attempt"].clone(),
                     ));
                     self.overlay = "Review interrupted run".into();
+                }
+                (ShortcutMenu::Root, Char('u')) => {
+                    self.overlay = "Architect quota".into();
                 }
                 (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),
                 (ShortcutMenu::Root, Char('n')) => {

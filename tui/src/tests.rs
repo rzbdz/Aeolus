@@ -858,7 +858,7 @@ fn space_menu_tracks_bottom_right_above_status_on_resize_and_preview() {
         })
         .unwrap();
         let buf = t.backend().buffer();
-        let top = h - 1 - if preview { 4 } else { 6 };
+        let top = h - 1 - if preview { 5 } else { 7 };
         assert_eq!(buf[(w.saturating_sub(30), top)].symbol(), "╭");
         assert_eq!(buf[(w - 1, h - 2)].symbol(), "╯");
         assert_eq!(buf[(1, h - 1)].symbol(), "N");
@@ -885,7 +885,7 @@ fn short_transcript_cannot_accumulate_invisible_scroll() {
 #[test]
 fn space_menu_waits_for_an_available_shortcut_or_escape() {
     let mut a = app(json!({}));
-    keys(&mut a, " ? iq ");
+    keys(&mut a, " ? iz ");
     ctrl(&mut a, 'h');
     ctrl(&mut a, 'j');
     press(&mut a, Enter);
@@ -1602,4 +1602,164 @@ fn interrupt_quits_from_insert_without_submitting() {
     a.paste("unsent");
     assert!(a.key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(a.editor().lines(), &["unsent"]);
+}
+
+#[test]
+fn quota_overlay_handles_loading_offline_and_native_windows() {
+    let mut a = app(json!({}));
+    press(&mut a, Char(' '));
+    assert!(screen(&a, 125).contains("uUsage"));
+    press(&mut a, Char('u'));
+    assert!(screen(&a, 125).contains("Checkingquota"));
+    a.receive_quota(Err("not found".into()), std::time::Instant::now());
+    assert!(screen(&a, 125).contains("Restartthedaemon"));
+    press(&mut a, Char('r'));
+    assert!(a.quota.is_none());
+    a.receive_quota(Err("Disconnected".into()), std::time::Instant::now());
+    assert!(screen(&a, 125).contains("Disconnected"));
+    let now = crate::transcript::now_ms();
+    a.receive_quota(
+        Ok(json!({
+            "claude":{"state":"unknown","checkedAt":now,"windows":[]},
+            "codex":{"state":"available","checkedAt":now,"windows":[
+                {"minutes":300,"usedPercent":48,"resetsAt":now/1000+7200},
+                {"minutes":10080,"usedPercent":54,"resetsAt":now/1000+200000}
+            ]}
+        })),
+        std::time::Instant::now(),
+    );
+    for width in [35, 55, 125] {
+        let v = screen(&a, width);
+        for x in [
+            "Claudenocurrentdata",
+            "Codexavailable",
+            "52%left",
+            "46%left",
+            "2h0m",
+            "2d7h",
+        ] {
+            assert!(v.contains(x), "{x} at {width}");
+        }
+    }
+    a.quota = Some(
+        json!({"claude":{"state":"exhausted","checkedAt":now,"windows":[{"minutes":60,"usedPercent":99.5,"resetsAt":now/1000+300},{}]},"codex":{"state":"unknown","checkedAt":now}}),
+    );
+    let v = screen(&a, 125);
+    for x in [
+        "Claudeexhausted",
+        "0.5%left",
+        "resetsin5m",
+        "Codexnocurrentdata",
+    ] {
+        assert!(v.contains(x), "{x}");
+    }
+    for (at, reset) in [(1, now / 1000 + 60), (now, 1)] {
+        a.quota = Some(
+            json!({"codex":{"state":"available","checkedAt":at,"windows":[{"resetsAt":reset,"usedPercent":10}]}}),
+        );
+        let v = screen(&a, 125);
+        if at == 1 {
+            assert!(v.contains("cached") && v.contains("90%left"));
+        } else {
+            assert!(v.contains("reset·refresh") && !v.contains("90%left"));
+        }
+    }
+    press(&mut a, Esc);
+    assert!(a.overlay.is_empty());
+    press(&mut a, Char(' '));
+    press(&mut a, Char('q'));
+    assert!(a.overlay.is_empty());
+    assert!(a.shortcuts.is_some());
+}
+
+#[test]
+fn usage_prefetches_and_reopens_without_throwing_away_the_snapshot() {
+    use std::time::{Duration, Instant};
+    let mut a = app(json!({}));
+    let now = Instant::now();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    let snapshot = json!({"codex":{"state":"available","checkedAt":crate::transcript::now_ms(),"windows":[{"usedPercent":16}]}});
+    a.online = false;
+    assert!(!a.poll_quota(now));
+    press(&mut a, Char(' '));
+    press(&mut a, Char('u'));
+    assert!(screen(&a, 80).contains("Daemonoffline"));
+    press(&mut a, Esc);
+    a.online = true;
+    assert!(a.poll_quota(now));
+    assert!(!a.poll_quota(now));
+    a.receive_quota(Ok(snapshot.clone()), now);
+    assert!(!a.poll_quota(at(59)));
+    assert!(a.poll_quota(at(60)));
+    a.receive_quota(Ok(snapshot.clone()), at(60));
+    for _ in 0..2 {
+        press(&mut a, Char(' '));
+        press(&mut a, Char('u'));
+        assert!(screen(&a, 80).contains("84%left"));
+        assert!(!a.poll_quota(at(74)));
+        press(&mut a, Esc);
+    }
+    press(&mut a, Char(' '));
+    press(&mut a, Char('u'));
+    assert!(a.poll_quota(at(75)));
+    assert!(screen(&a, 80).contains("84%left"));
+    a.receive_quota(Err("timeout".into()), at(75));
+    let v = screen(&a, 80);
+    assert!(v.contains("Refreshfailed") && v.contains("84%left"));
+    assert!(!a.poll_quota(at(79)));
+    assert!(a.poll_quota(at(80)));
+    a.receive_quota(Ok(snapshot.clone()), at(80));
+    press(&mut a, Char('r'));
+    assert!(a.poll_quota(at(81)));
+    press(&mut a, Char('r'));
+    assert!(!a.poll_quota(at(81)));
+    assert!(screen(&a, 80).contains("84%left"));
+    a.receive_quota(Ok(snapshot), at(81));
+    assert!(!a.poll_quota(at(82)));
+    a.online = false;
+    assert!(screen(&a, 80).contains("Offline·lastsnapshot"));
+}
+
+#[test]
+fn usage_frames_follow_the_daemon_list_and_keep_shortcuts_on_their_own_row() {
+    let mut a = app(json!({"architects":["other","codex"]}));
+    a.overlay = "Architect quota".into();
+    let now = crate::transcript::now_ms();
+    a.quota = Some(
+        json!({"codex":{"state":"available","checkedAt":now,"windows":[{"minutes":300,"usedPercent":21,"resetsAt":now/1000+600}]},"other":{"state":"available","checkedAt":now-22000}}),
+    );
+    let v = screen(&a, 100);
+    assert!(
+        v.find("OtheravailableUpdated22sago").unwrap()
+            < v.find("CodexavailableUpdatedjustnow").unwrap()
+    );
+    assert!(!v.contains("Claude"));
+    assert_eq!(
+        v.split_once("╭Usage")
+            .unwrap()
+            .1
+            .split_once("rrefreshEscclose")
+            .unwrap()
+            .0
+            .matches('╭')
+            .count(),
+        2
+    );
+    let reset = v.find("resetsin10m").unwrap();
+    let footer = v.find("rrefreshEscclose").unwrap();
+    assert!(v[reset..footer].contains('╯'));
+    a.quota = Some(json!({"codex":{"state":"available","checkedAt":now}}));
+    let v = screen(&a, 100);
+    assert_eq!(
+        v.split_once("╭Usage")
+            .unwrap()
+            .1
+            .split_once("rrefreshEscclose")
+            .unwrap()
+            .0
+            .matches('╭')
+            .count(),
+        1
+    );
+    assert!(!v.contains("Other"));
 }
