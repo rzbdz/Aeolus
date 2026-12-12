@@ -1,0 +1,97 @@
+# Configuration
+
+Choose how to start work. Direct project requests use the architect CLI.
+The main console also needs a model to answer questions, summarize history,
+and route requests to subjects.
+
+| Workflow | Required setup |
+| --- | --- |
+| Start a subject with `N` or `aeolus new` | Authenticated `claude` executable on `PATH` |
+| Send a message from the console or use `aeolus ask` | A `models.fast` entry and any credentials required by its endpoint |
+| Delegate an assignment to a command | An executor alias and [delegation rules](delegation.md) |
+
+## Configure the main console
+
+Create `~/.config/aeolus/config.json`. To keep settings elsewhere, set
+`AEOLUS_CONFIG` to the full path of the JSON file before starting the daemon.
+Use a dedicated directory outside your project checkouts.
+
+Replace the endpoint, model ID, and token limits with values supported by
+your provider. The endpoint must support OpenAI Chat Completions and
+`max_tokens`. Use HTTPS for remote endpoints. HTTP is allowed on loopback.
+
+```json
+{
+  "architect": { "adapter": "claude" },
+  "models": {
+    "fast": {
+      "baseUrl": "https://example.org/v1",
+      "model": "fast-model-id",
+      "apiKeyEnv": "AEOLUS_MODEL_KEY",
+      "contextWindow": 131072,
+      "maxTokens": 8192,
+      "compression": {
+        "headroomTokens": 16384,
+        "thresholdRatio": 0.8,
+        "retainRatio": 0.16
+      }
+    }
+  }
+}
+```
+
+Aeolus constructs the Pi model from this file. The console always uses
+`fast`. The optional `reasoning` role is reserved for future use. It does
+not provide automatic fallback.
+
+The nested `contextWindow` controls the console model. Set the top-level
+`contextWindow` and `rotateAfterTurns` separately to adjust when the
+architect starts a new native session. See the [field reference](../specs/02-capability-hub.md)
+for defaults and [session rotation](../specs/06-execution-policy.md#session-rotation)
+for the handoff rules.
+
+## Supply a credential
+
+The value of `apiKeyEnv` names an environment variable. Provide its value
+in the environment that starts the daemon, or create `credentials.env`
+beside `config.json` with a line like the following.
+
+```dotenv
+AEOLUS_MODEL_KEY=replace-with-your-key
+```
+
+Use a regular file owned by your account with mode `0600`. Keep credentials
+out of version control. A nonempty environment value takes precedence over
+the file. Omit `apiKeyEnv` for endpoints that require no credential.
+
+## Apply and verify
+
+Let active work finish. If a daemon is running, stop it with
+`./bin/aeolus daemon stop`. Start it from the environment that contains
+your settings, then submit a small question.
+
+```sh
+./bin/aeolus daemon start
+./bin/aeolus ask "What is a Git worktree?"
+./bin/aeolus status
+```
+
+The first response to `ask` is a receipt. Match its `exchangeId` against
+the entries in `exchanges` and check again until the reply arrives.
+This step sends a request to the configured model service. To check daemon
+availability without invoking a model, run `./bin/aeolus daemon status`.
+
+If startup fails, run `./bin/aeolus daemon` in the foreground to see the
+error. If the console reports a missing credential, check the variable
+name, file ownership, and permissions.
+
+## Storage and privacy
+
+The daemon stores prompts, history, progress, and results in plaintext in
+`~/.local/state/aeolus`. Override this location with `AEOLUS_HOME` and use
+the same value for the clients and daemon. Keep this directory private to
+your account with mode `0700`.
+
+Configured model services, the architect CLI, and delegated commands can
+receive task content. Review the [trust boundary](../ARCHITECTURE.md#trust-boundary)
+before working with sensitive projects.

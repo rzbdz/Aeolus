@@ -1,6 +1,6 @@
 # Testing Aeolus
 
-Run these checks from the root of a source checkout containing `package.json` and `tui/`.
+Run these checks from the root of a [source checkout](guide/getting-started.md#build-from-source).
 Use a disposable environment for integration tests. Tests create temporary
 state, spawn processes, and exercise cancellation.
 

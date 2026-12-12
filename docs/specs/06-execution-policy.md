@@ -7,30 +7,8 @@ delegation is required.
 
 ## Configure assignments
 
-Add an `executors` object to the [Aeolus configuration](02-capability-hub.md).
-This example uses a placeholder executable. Replace it with an absolute
-path to a trusted command that implements the [executor protocol](08-orchestration.md#executor-protocol).
-
-```json
-{
-  "executors": {
-    "worker-a": {
-      "command": "/absolute/path/to/tool",
-      "args": []
-    }
-  }
-}
-```
-
-Create `delegation.yaml` beside the configuration file.
-
-```yaml
-requireDelegation: false
-assignments:
-  code:
-    scope: Implement source changes and run the relevant tests
-    executor: worker-a
-```
+See the [delegation guide](../guide/delegation.md) for a complete example
+of an executor alias and the corresponding YAML assignment.
 
 An executor alias uses ASCII letters, digits, underscores, or hyphens.
 A category may also use Unicode letters and numbers. Each assignment needs

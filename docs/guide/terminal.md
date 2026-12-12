@@ -1,0 +1,59 @@
+# Using the terminal
+
+Run `./bin/aeolus` from the source checkout. The console and new subjects
+open in NORMAL mode with both sidebars closed. Press Space to display
+the shortcut menu in the lower-right corner. It stays open until you
+choose an available action or press Esc. Press `Space h` for help.
+
+## Start and follow work
+
+Press `N` to [open a project directly](getting-started.md#start-a-project-conversation).
+If you have [configured the console](configuration.md), you can also type
+a request from the console. Include the project path in the request.
+
+```text
+Review "~/projects/example app" and explain how it loads settings.
+```
+
+You can send a second request while the first is running. The console keeps
+each reply with its request. For a follow-up, open the relevant subject to
+avoid ambiguity when several tasks share a directory.
+
+## Find a conversation
+
+| Keys | Use |
+| --- | --- |
+| `Space e` | Toggle the subject tree. On wide screens, use Ctrl+H to focus it. |
+| `Space f` | Toggle activity. Use Ctrl+L to focus the right panel. |
+| `Space n` | Find subjects waiting for input. |
+| `j` / `k`, then Enter | Select an item and open its preview. |
+| `p` / Esc | Pin a preview as a tab or dismiss it. |
+| `H` / `L` | Move between pinned tabs and the main console. |
+| `Space b d` | Close the current pinned tab. Its work continues. |
+
+Return to NORMAL mode before using shortcuts. Pin or dismiss the preview
+before opening a sidebar. Ctrl+H and Ctrl+L move between visible panes.
+At an outer edge, Aeolus can pass navigation to the adjacent tmux pane.
+
+## Read and reply
+
+Press Ctrl+K to focus the transcript. Move with `h j k l` or the arrow keys.
+Moving past the last line keeps focus in the reader. Press `v`, move to the
+end of the selection, and press `y` to copy. Use `yy` to copy a line or
+`yi(` to copy the contents of a pair of parentheses.
+
+Press Ctrl+J to focus the draft in NORMAL mode. Press `i`, `a`, or Ctrl+J
+again to start typing. Alt+Enter inserts a newline. Enter submits the
+message. Esc leaves INSERT mode. If Ctrl+J sends the message unexpectedly,
+check that the terminal sends line feed for Ctrl+J and carriage return
+for Enter.
+
+## Manage a subject
+
+Open the subject before pressing `R` to rotate its native session or `X`
+to request cancellation. A rotation requested during active work waits for
+the subject to become idle. Closing a tab leaves its draft in memory, but
+quitting the client discards unsent drafts.
+
+See the [terminal reference](../specs/05-tui.md) for more motions and
+clipboard behavior, or the [CLI guide](cli.md) for scripted operations.

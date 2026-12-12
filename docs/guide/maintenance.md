@@ -1,0 +1,60 @@
+# Updates and recovery
+
+## Inspect installed versions
+
+The command line, terminal, and daemon can represent different revisions
+after you update a checkout.
+
+| Check | What it reports |
+| --- | --- |
+| `./bin/aeolus --version` or `-V` | Current source checkout, without starting the daemon |
+| `Space h` in the terminal | Revision embedded when the terminal was built |
+| `./bin/aeolus daemon status` | Revision recorded when the daemon started |
+
+A development build might report `aeolus 0.1.0-dev (abc1234-dirty)`.
+The suffix indicates staged or unstaged changes to tracked files in the
+Aeolus checkout. Untracked files and changes in other projects do not
+affect it. Clean stable releases display just the program name and version
+on the command line. A source archive without Git metadata also omits the
+revision. The daemon reports unknown Git fields as `null`.
+
+## Update a source checkout
+
+1. Check `./bin/aeolus status`, let work finish, and save any drafts.
+2. Close the terminal and run `./bin/aeolus daemon stop`. Back up the
+   complete [state and configuration directories](configuration.md#storage-and-privacy).
+   Older binaries may be unable to open an upgraded database.
+3. Update the source, then run the following commands. The launcher reuses
+   an existing debug binary, so rebuild it explicitly.
+
+```sh
+pnpm install --frozen-lockfile
+cargo build --locked --manifest-path tui/Cargo.toml
+./bin/aeolus daemon start
+./bin/aeolus daemon status
+./bin/aeolus
+```
+
+## Recover an interrupted request
+
+If the terminal disconnects, reconnect using the same `AEOLUS_HOME`.
+If the daemon stopped, restart it and inspect `./bin/aeolus status`.
+Compare the run and input records with the native session and actual
+project changes. A missing reply does not establish that a command failed.
+
+An `uncertain` run can keep its workspace reserved. Confirm that execution
+has stopped before releasing the reservation. Follow the
+[manual recovery procedure](../specs/01-runtime-and-control.md#recovery)
+and request only the remaining work.
+
+## Set the project version
+
+For maintainers preparing a release, run `pnpm version:set 0.1.0` from
+the repository root. To start a subsequent development cycle, use a
+prerelease version such as `pnpm version:set 0.2.0-dev`. Use an exact
+semantic version without a leading `v`.
+
+The command updates `package.json`, `tui/Cargo.toml`, and the Aeolus entry
+in `tui/Cargo.lock`. Review the diff and run the [test suite](../PROBES.md).
+Commits and tags remain separate steps. Rebuild from the clean release
+commit to embed the intended revision without a `-dirty` suffix.
