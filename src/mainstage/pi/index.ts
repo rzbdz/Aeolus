@@ -99,7 +99,11 @@ export async function infer(
   const proposals: Proposal[] = [];
   const agent = new Agent({
     streamFn: (_, ctx, opts) =>
-      streamSimple(model, ctx, { ...opts, maxTokens: cfg.maxTokens }),
+      streamSimple(model, ctx, {
+        ...opts,
+        maxRetries: 0,
+        maxTokens: cfg.maxTokens,
+      }),
     getApiKey: () => key ?? "local",
     initialState: {
       model,

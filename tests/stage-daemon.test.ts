@@ -46,6 +46,11 @@ async function fixture(
     for await (const s of req) raw += s;
     const b = JSON.parse(raw);
     requests.push(b);
+    if (b.model === "unavailable") {
+      res.writeHead(503);
+      res.end("Service unavailable");
+      return;
+    }
     const exchangeId = /exchangeId=([\w-]+)/.exec(b.messages[0].content)?.[1];
     const result = exchangeId
       ? await reply(b.messages.at(-1).content[0].text, exchangeId)
@@ -988,4 +993,33 @@ test("literal directory names, quoted paths, references and multiple targets sta
   t.after(() => rmSync(dotted, { recursive: true, force: true }));
   const literal = await f.ask("new task inspect " + dotted);
   assert.equal(f.db.subject(literal.subject!).cwd, dotted);
+});
+
+test("a transient provider error never replays an exchange", async (t) => {
+  const f = await fixture(t, async () => "unexpected", {
+    model: "unavailable",
+  });
+  assert.equal((await f.ask("Please review this requirement")).kind, "failed");
+  f.stage.tick();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.actions.length, 0);
+});
+
+test("concurrent turns share one compaction and inject the summary once", async (t) => {
+  const f = await fixture(t, async () => "ok", {
+    contextWindow: 8000,
+    maxTokens: 500,
+    compression: { thresholdRatio: 0.35, retainRatio: 0.08 },
+  });
+  await f.ask("x".repeat(6600));
+  const turns = Array.from({ length: 8 }, (_, n) => f.send("independent " + n));
+  f.stage.tick();
+  await Promise.all(turns.map(f.done));
+  assert.equal(f.requests.filter((r) => !r.tools?.length).length, 1);
+  assert.equal(f.requests.length, 10);
+  for (const req of f.requests.slice(2)) {
+    const body = JSON.stringify(req.messages);
+    assert.equal(body.split("shared-summary").length, 2);
+    assert(!body.includes("x".repeat(6600)));
+  }
 });

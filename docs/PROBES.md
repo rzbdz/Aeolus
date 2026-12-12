@@ -66,3 +66,13 @@ checks that instruction injection leaves project rule files intact.
 | An architect delegates work in its own project | The parent yields the workspace. The child finishes before review starts. |
 | The client exits during a run | Reopening shows the recorded result or outstanding question. |
 | A session rotates | The subject retains its directory, and the next request includes a bounded handoff. |
+
+## Reliability checks
+
+Run `node --test tests/stage-daemon.test.ts tests/faults.test.ts` for
+overlapping turns, a shared summary, delayed worker results, and repeated
+rotation. The loopback tests count requests and inspect model inputs.
+A failed provider request must not replay a turn. Session handoffs retain
+user constraints and the most recent outcome before fitting earlier
+evidence into the remaining space. These checks measure request behavior,
+not real provider billing.

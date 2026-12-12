@@ -294,3 +294,30 @@ test("manual resolution refuses live identities and ignores reused PIDs", async 
     close();
   }
 });
+
+test("rotation bounds intermediate replies and excludes background titles from user instructions", () => {
+  const { db, s, r, close } = fixture();
+  try {
+    db.put("runs", {
+      ...r,
+      status: "completed",
+      ended: Date.now(),
+      result: "final",
+    });
+    db.entry(s.id, "You", "keep this", r.id);
+    db.entry("main", "You", "background notice", r.id);
+    for (let i = 0; i < 100; i++)
+      db.entry(s.id, "Architect", "x".repeat(550), r.id, "command-" + i);
+    rotate(db, s);
+    const seed = JSON.parse(s.seed!);
+    assert.deepEqual(seed.requests, ["keep this"]);
+    assert(seed.earlierReplies.length < 100);
+    assert.deepEqual(seed.earlierReplies.at(-1).commandIds, ["command-99"]);
+    assert.equal(seed.records.at(-1).completedWork, "final");
+    const first = s.seed;
+    rotate(db, s);
+    assert.equal(s.seed, first);
+  } finally {
+    close();
+  }
+});
