@@ -8,7 +8,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 
 - One global conversation with overlapping turns, explicit project targets,
   and follow-ups tied to existing subjects.
-- Private drafts for the console, each subject, and the new subject form.
+- Private drafts for the console and each subject.
 - A local daemon, durable history, detached workers, and a terminal client
   that can disconnect while work continues.
 - Native Claude Code and Codex adapters with session resume and
@@ -29,7 +29,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 
 ## Possible extensions
 
-Future work may improve recovery diagnostics, adapter selection, and parallel
+Future work may improve recovery diagnostics and parallel
 development in separate Git worktrees. Parallel handoff would need explicit
 ownership, a recorded base revision, and an integration step that checks the
 combined changes. See [workspace design](specs/09-workspaces.md).

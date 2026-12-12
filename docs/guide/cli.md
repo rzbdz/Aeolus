@@ -12,30 +12,22 @@ The second command reports the running daemon's health and startup version.
 Use `./bin/aeolus status` for a snapshot of conversations and tasks. The
 snapshot can include private prompts, directory names, and results.
 
-## Start a subject
+## Send a project request
 
-Choose a trusted, existing directory. Both Claude Code and Codex CLI can
+Use `ask` to send a project request through the [console](configuration.md#configure-the-main-console).
+Include a trusted, existing directory. Both Claude Code and Codex CLI can
 [run commands and edit files](../ARCHITECTURE.md#trust-boundary) with
 your account's permissions without asking first.
 
 ```sh
-./bin/aeolus new "$HOME/projects/example" "Explain how the test suite starts"
+./bin/aeolus ask "In ~/projects/example, explain how the test suite starts"
 ./bin/aeolus status
 ```
 
-The first command returns a JSON receipt. An example with shortened IDs
-is shown below.
-
-```json
-{
-  "subjectId": "a1b2c3",
-  "runId": "d4e5f6"
-}
-```
-
-A **subject** identifies a conversation. A **run** identifies a task in
-that conversation. Set the shell variables below to the full IDs from
-your own receipt. In a snapshot, look for `subjects[].id` and `runs[].id`.
+The receipt contains an `exchangeId`. Find the corresponding record in
+`exchanges` after routing completes. For a dispatched request, `subject`
+identifies the conversation and `run` identifies the task. If the console
+asks for clarification, reply with `ask`. Use the full IDs for follow-ups.
 
 ```sh
 SUBJECT_ID='replace-with-subject-id'

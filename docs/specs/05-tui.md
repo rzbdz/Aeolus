@@ -56,8 +56,10 @@ enter INSERT mode. Use `i` or `a` to start typing, Alt+Enter for a newline,
 Enter to submit, and Esc to return to NORMAL. A terminal must distinguish
 Ctrl+J (line feed) from Enter (carriage return).
 
-Use `N` to choose a directory and compose a new task. Use `R` to request
-session rotation and `X` to request cancellation for the selected task.
+Send a request with a project path from the console to start work. After
+dispatch, press Enter in the console reader to open the latest linked
+subject. Use `R` to request session rotation and `X` to request cancellation
+for the selected task.
 Esc dismisses a preview. Use Ctrl+C to quit the client. See
 [recovery](01-runtime-and-control.md#recovery) if the daemon disconnects
 during submission.

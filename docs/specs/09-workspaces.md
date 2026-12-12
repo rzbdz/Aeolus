@@ -34,8 +34,9 @@ waits for a result while the child waits for the parent's reservation.
 
 ## Parallel development
 
-For independent edits, create separate Git worktrees and open a subject
-in each one. Review and integrate their changes explicitly. Worktrees can
+For independent edits, create separate Git worktrees and send each request
+through the console with its worktree path. Review and integrate changes
+explicitly. Worktrees can
 share Git metadata, services, and external outputs. Workspace checks
 coordinate Aeolus workers only and cannot isolate these shared resources.
 

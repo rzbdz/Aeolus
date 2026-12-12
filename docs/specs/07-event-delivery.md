@@ -20,7 +20,7 @@ when Git metadata is unavailable.
 
 A snapshot includes `throughSeq`, exchanges, subjects, inputs, runs,
 transcript entries, the latest 30 events, and the `mainstage` availability
-flag. Snapshot runs omit the assignment policy. Treat all responses as
+flag. The `architects` array lists enabled adapter IDs. Snapshot runs omit the assignment policy. Treat all responses as
 private because they can include project text.
 
 ## Follow changes
@@ -48,12 +48,14 @@ ID. The table lists additional body fields.
 | POST path | Fields |
 | --- | --- |
 | `/v1/mainstage/send` | `text` |
-| `/v1/subjects` | `cwd`, `text`, optional `title` |
 | `/v1/subjects/:id/send` | `text` |
 | `/v1/subjects/:id/rotate` | None |
 | `/v1/runs/:id/answer` | `questionId`, `text` |
 | `/v1/runs/:id/cancel` | None |
 | `/v1/runs/:id/resolve` | `confirmStopped` set to `true` after [manual verification](01-runtime-and-control.md#recovery) |
+
+Only the console router can create subjects. Clients send a request with a
+project path to `/v1/mainstage/send`.
 
 HTTP 202 returns a command receipt. Follow the run or exchange to learn
 its outcome. If the response is lost, retry the same URL and exact JSON
