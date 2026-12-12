@@ -34,3 +34,76 @@ test("validate aliases, schemas and fixed + generated instructions", () => {
   assert.match(x.instructions, /very small changes yourself/);
   assert(!x.instructions.includes(process.execPath));
 });
+test("serial handoffs share a snapshot, survive restart and re-read rules on new requests", async (t) => {
+  const { dir, cwd, api, close, until, restart } = await setup({
+    executors,
+    rotateAfterTurns: 1,
+  });
+  t.after(close);
+  const file = dir + "/config/delegation.yaml";
+  writeFileSync(file, yaml);
+  const a = await api("subjects", { text: "develop", cwd });
+  await until((s) => s.runs[1]?.status === "running");
+  writeFileSync(file, "{}");
+  const pending = await api("subjects/" + a.subjectId + "/send", {
+    text: "while away",
+  });
+  assert.equal(pending.delivery, "rejected");
+  await restart();
+  const done = await until((s) => s.runs[0].status === "completed");
+  assert.equal(done.runs.length, 3);
+  assert.equal(done.runs[0].usage.output_tokens, 15);
+  assert.equal(readFileSync(cwd + "/jobs", "utf8"), "a:develop\nb:verify\n");
+  const data = calls(cwd);
+  assert.equal(data.length, 3);
+  const rules = readFileSync(
+    dir + "/state/instructions/" + a.runId + "/delegation.md",
+    "utf8",
+  );
+  assert(data.every((c) => c.args.join(" ").includes(rules)));
+  assert.equal(new Set(data.map((c) => c.session_id)).size, 1);
+  await api("subjects/" + a.subjectId + "/send", { text: "next" });
+  await until((s) => s.runs[3].status === "completed");
+  assert(!calls(cwd)[3].args.join(" ").includes(rules));
+  assert.notEqual(calls(cwd)[3].session_id, data[0].session_id);
+  assert(!calls(cwd)[3].input.includes("while away"));
+});
+test("repeat, missing target and executor failure wait for a decision", async (t) => {
+  const { api, until, dir, cwd, close } = await setup({ executors });
+  t.after(close);
+  writeFileSync(dir + "/config/delegation.yaml", yaml);
+  for (const text of ["missing", "repeat", "bad"]) {
+    const a = await api("subjects", { cwd, text });
+    await until(
+      (s) => s.runs.find((r: any) => r.id === a.runId).status === "waiting",
+    );
+    await api("runs/" + a.runId + "/cancel", {});
+  }
+  assert.equal(readFileSync(cwd + "/jobs", "utf8"), "a:repeat\na:bad\n");
+});
+test("cancel parent stops the running child without review", async (t) => {
+  const { api, until, dir, cwd, close } = await setup({ executors });
+  t.after(close);
+  writeFileSync(dir + "/config/delegation.yaml", yaml);
+  const a = await api("subjects", { cwd, text: "develop" });
+  await until((s) => s.runs[1]?.status === "running");
+  await api("runs/" + a.runId + "/cancel", {});
+  await until((s) => s.runs.every((r: any) => r.status === "cancelled"));
+  assert.equal(calls(cwd).length, 1);
+});
+
+test("a stale child receipt cannot change a newer handoff", async () => {
+  const { collaboration } = await import("../src/control/delegation.ts");
+  const parent = { id: "root", status: "delegated", child: "next" };
+  const db = {
+    run: () => parent,
+  } as unknown as import("../src/core/db.ts").Store;
+  collaboration.collect(db, {
+    id: "old",
+    parent: "root",
+    subject: "s",
+    status: "completed",
+    text: "old",
+  });
+  assert.deepEqual(parent, { id: "root", status: "delegated", child: "next" });
+});

@@ -1,3 +1,4 @@
+import { collaboration } from "./control/delegation.ts";
 import { mkdirSync, chmodSync, unlinkSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { config, home, socket } from "./core/config.ts";
@@ -15,6 +16,7 @@ if (
 const cfg = config(),
   db = new Store(),
   d = new Dispatcher(db, cfg);
+d.collaboration = collaboration;
 if (lstatSync(socket, { throwIfNoEntry: false })?.isSocket())
   unlinkSync(socket);
 const server = api(d);
