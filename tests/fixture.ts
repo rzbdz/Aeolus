@@ -43,6 +43,7 @@ export async function setup(config?: object) {
   writeFileSync(dir + "/claude", fixture, { mode: 0o700 });
   const env = {
     ...process.env,
+    HOME: dir,
     AEOLUS_TEST_SECRET: "private",
     AEOLUS_CONFIG: dir + "/config/config.json",
     AEOLUS_HOME: dir + "/state",
