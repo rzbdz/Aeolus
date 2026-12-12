@@ -62,6 +62,7 @@ export type Run = {
     required: boolean;
   };
   history?: string[];
+  consecutiveHandoffs?: number;
   notify?: boolean;
   checked?: boolean;
   issue?:

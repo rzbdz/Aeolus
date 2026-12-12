@@ -89,7 +89,7 @@ export function rotate(db: Store, s: Subject) {
     id: r.id,
     status: r.status,
     completedWork: r.result?.slice(-550),
-    delegations: r.history?.map((t) => t.slice(0, 160)),
+    delegations: r.history?.slice(-3).map((t) => t.slice(0, 160)),
   }));
   const checkpoint = {
     goal: s.title,

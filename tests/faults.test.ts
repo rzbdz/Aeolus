@@ -370,3 +370,41 @@ os.waitpid(member,0)
     close();
   }
 });
+
+test("pause an unbroken chain before another handoff and keep large histories rotatable", async () => {
+  const { db, s, d, r, close } = fixture();
+  const { collaboration } = await import("../src/control/delegation.ts");
+  try {
+    d.cfg.executors = { worker: { command: "/bin/false", args: [] } };
+    r.policy = {
+      required: false,
+      targets: { code: "worker" },
+      instructions: "",
+    };
+    r.history = Array.from({ length: 50 }, (_, i) => i + "x".repeat(300));
+    r.consecutiveHandoffs = 10;
+    collaboration.delegate(
+      db,
+      r,
+      { category: "code", task: "one more" },
+      d.cfg,
+    );
+    assert.equal(r.status, "waiting");
+    assert.equal(r.child, undefined);
+    d.action("/v1/runs/" + r.id + "/answer", {
+      text: "finish",
+      questionId: r.questionId,
+    });
+    assert.equal(db.run(r.id).consecutiveHandoffs, 0);
+    db.put("runs", {
+      ...r,
+      ended: Date.now(),
+      status: "completed",
+      result: "final",
+    });
+    rotate(db, s);
+    assert.equal(JSON.parse(s.seed!).records.at(-1).delegations.length, 3);
+  } finally {
+    close();
+  }
+});

@@ -34,6 +34,15 @@ export const collaboration = {
       finish(db, parent, "waiting", parent.question);
       return;
     }
+    // Changing task descriptions can evade exact duplicate detection.
+    if ((parent.consecutiveHandoffs ?? 0) >= 10) {
+      parent.questionId = id();
+      parent.question =
+        "Ten consecutive handoffs. Review the results and specify what remains, or cancel.";
+      finish(db, parent, "waiting", parent.question);
+      return;
+    }
+    parent.consecutiveHandoffs = (parent.consecutiveHandoffs ?? 0) + 1;
     const child: Run = {
       id: id(),
       subject: parent.subject,

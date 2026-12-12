@@ -159,6 +159,7 @@ export class Dispatcher {
     ) {
       r.status = "queued";
       r.answer = text;
+      r.consecutiveHandoffs = 0;
       // Keep the question recoverable until the native CLI accepts the reply.
       r.notify ||= notify;
       this.db.event("run.answer_queued", r.id);
