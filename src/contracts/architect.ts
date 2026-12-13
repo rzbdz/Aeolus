@@ -5,6 +5,7 @@ import type { Run } from "../core/db.ts";
 export type Spec = {
   adapter: string;
   trackQuota?: boolean;
+  delegation?: boolean;
   model?: string;
   executor?: { command: string; args: string[] };
   instructions?: string;
@@ -52,7 +53,7 @@ export interface Invocation {
 export interface ArchitectAdapter {
   id: string;
   capabilities: { liveAppend: boolean; resume: boolean };
-  sessionKey?(instructions?: string): string;
+  sessionKey?(instructions?: string, delegation?: boolean): string;
   open(spec: Spec): Invocation;
 }
 

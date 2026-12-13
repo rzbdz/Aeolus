@@ -1,6 +1,6 @@
 import { claudeQuota } from "./quota.ts";
 import type { ArchitectAdapter } from "../../../contracts/architect.ts";
-import { protocol, decode } from "../protocol.ts";
+import { rules, decode } from "../protocol.ts";
 
 const tokens = [
   "input_tokens",
@@ -25,7 +25,7 @@ export const claude: ArchitectAdapter = {
       spec.resume ? "--resume" : "--session-id",
       spec.session,
       "--append-system-prompt",
-      [spec.instructions, protocol].filter(Boolean).join("\n\n"),
+      rules(spec.instructions, spec.delegation),
     ];
     if (spec.model) args.push("--model", spec.model);
     const seen = new Set<string>();

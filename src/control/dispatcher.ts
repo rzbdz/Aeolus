@@ -305,7 +305,10 @@ export class Dispatcher {
     const instructions = r.parent
       ? undefined
       : this.collaboration?.prepare(r, this.cfg);
-    const sessionKey = this.catalog.get(s.adapter).sessionKey?.(instructions);
+    const delegation = !!this.collaboration;
+    const sessionKey = this.catalog
+      .get(s.adapter)
+      .sessionKey?.(instructions, delegation);
     if (
       !r.parent &&
       !r.attempt &&
@@ -317,6 +320,7 @@ export class Dispatcher {
     const spec: Spec = {
       commandId: a.id,
       trackQuota: !!this.quotas,
+      delegation,
       previousUsage: s.nativeUsage,
       adapter: s.adapter,
       model:

@@ -114,3 +114,9 @@ test("architect registration is lazy and independent of the built-in providers",
     /mismatch/,
   );
 });
+
+test("Codex rotates its instruction fingerprint when delegation is disabled", () => {
+  const codex = new Architects().get("codex");
+  assert.equal(codex.sessionKey!(), codex.sessionKey!(undefined, true));
+  assert.notEqual(codex.sessionKey!(), codex.sessionKey!(undefined, false));
+});

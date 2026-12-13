@@ -86,6 +86,10 @@ test("existing subjects stay available without optional services and never probe
     );
   }
   assert.equal(calls(cwd).length, 3);
+  for (const call of calls(cwd)) {
+    assert.doesNotMatch(call.args.join(" "), /To delegate/);
+    assert.match(call.args.join(" "), /question/);
+  }
   assert(
     !readdirSync(dir + "/state/workers").some((x) => x.endsWith(".quota")),
   );

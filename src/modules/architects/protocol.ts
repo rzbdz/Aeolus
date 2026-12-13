@@ -1,10 +1,17 @@
 import type { Outcome } from "../../contracts/architect.ts";
 
-export const protocol = [
-  'When you need user input, return only {"question":"Question"}',
+const question =
+  'When you need user input, return only {"question":"Question"}';
+const protocol = [
+  question,
   'To delegate, return only {"delegate":{"category":"category","task":"Goal, constraints, and acceptance checks"}}\nHand off one task at a time. After you exit, Aeolus routes the task by category.',
   "If the user requests delegation and no assignment fits, ask for clarification. Otherwise, answer directly.",
 ].join("\n");
+export function rules(instructions?: string, delegation = true) {
+  return [instructions, delegation ? protocol : question]
+    .filter(Boolean)
+    .join("\n\n");
+}
 export function decode(result: string): Outcome {
   let value;
   try {
