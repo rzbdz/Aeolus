@@ -25,6 +25,17 @@ requests Pi keeps the task reference, status and a short conclusion when
 available. Open the subject to discuss details of a long report. Replies
 sent there stay in that subject.
 
+Ask for a separate task to start an independent subject in the same
+directory. If either a new or existing subject would work, say so.
+Pi chooses a target and Aeolus checks it against the supplied directory.
+Quote paths containing spaces. If the console asks for a missing path,
+reply with the directory.
+
+For cancellation or a reply to a waiting architect, the console shows the
+command to confirm the action. Enter `cancel RUN_ID` or
+`answer QUESTION_ID TEXT` with the displayed ID. You can also use the
+[CLI controls](cli.md) directly.
+
 ## Find a conversation
 
 | Keys | Use |

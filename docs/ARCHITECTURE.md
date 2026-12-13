@@ -41,10 +41,11 @@ reports. Pi receives [bounded conclusions](specs/03-mainstage.md#history)
 alongside the console conversation. Each architect retains its own native
 session history.
 
-The model can propose a target. The router checks the proposal against the
-user's message and the candidates available to that turn. New project
-work enters through the console or `aeolus ask`. Clients can send follow-ups
-directly to an existing subject by ID.
+Pi interprets intent and identifies path boundaries. The router checks
+the structured proposal against the user's message and the candidates
+available to that turn. New project work enters through the console or
+`aeolus ask`. Clients can send follow-ups directly to an existing subject
+by ID.
 
 The dispatcher creates or resumes a subject, checks the workspace, and
 records the attempt before launching a worker. A running architect can

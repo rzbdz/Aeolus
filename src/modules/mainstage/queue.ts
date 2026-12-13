@@ -97,7 +97,7 @@ export class MainStage {
     if (estimate(x.text) + overhead > fast.contextWindow - fast.maxTokens)
       throw Error("Input too long. Split the message.");
     const router = new Router(this.db, x);
-    const local = router.resolve();
+    const local = router.command();
     if (local) return local;
     const history = await this.history.prepare(
       fast,
@@ -106,7 +106,7 @@ export class MainStage {
       router.hints(),
     );
     const result = await infer(fast, x.text, x.id, history);
-    return router.resolve(result)!;
+    return router.resolve(result);
   }
   merge(exchangeId: string, plan: Plan) {
     const db = this.db;
