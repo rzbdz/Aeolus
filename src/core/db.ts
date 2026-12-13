@@ -68,6 +68,9 @@ export type Run = {
   questionId?: string;
   category?: string;
   executor?: string;
+  executorSession?: string;
+  executorResume?: boolean;
+  executorBinding?: string;
   policy?: {
     instructions: string;
     targets: Record<string, string>;

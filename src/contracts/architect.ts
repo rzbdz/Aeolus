@@ -29,7 +29,11 @@ export type Outcome = {
   usage?: unknown;
   context?: number;
   question?: string;
-  delegate?: { category: string; task: string };
+  delegate?: {
+    category: string;
+    task: string;
+    resume?: boolean;
+  };
   commandIds?: string[];
   replies?: { commandIds: string[]; text: string }[];
 };

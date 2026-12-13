@@ -35,6 +35,7 @@ export function collect(db: Store, child: Run) {
   if (child.status === "completed") {
     parent.review = JSON.stringify({
       category: child.category,
+      resumable: !!child.executorSession,
       task: child.text,
       report: child.result?.slice(-6000),
     });

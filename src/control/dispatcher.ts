@@ -1,3 +1,4 @@
+import { executors } from "../modules/executors/index.ts";
 import type { Handoffs } from "../modules/handoff/index.ts";
 import type { Quotas, Quota } from "../modules/quota/index.ts";
 import { spawn } from "node:child_process";
@@ -5,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
 import {
   id,
+  home,
   identity,
   overlaps,
   workspace,
@@ -296,12 +298,20 @@ export class Dispatcher {
   private plan(r: Run, s: Subject) {
     if (!this.catalog.has(s.adapter) || workspace(s.cwd).key !== s.key)
       throw Error("Configuration or workspace changed");
-    const executor =
+    const options =
       r.executor && Object.hasOwn(this.cfg.executors, r.executor)
         ? this.cfg.executors[r.executor]
         : undefined;
-    if (r.parent && (!this.collaboration || !executor))
+    if (r.parent && (!this.collaboration || !options))
       throw Error("Executor not configured");
+    const adapter = options && executors.get(options);
+    if (
+      adapter &&
+      r.executorBinding &&
+      executors.binding(r.executor!, options!, home) !== r.executorBinding
+    )
+      throw Error("Executor configuration changed");
+    const executor = adapter?.launch(options!, r, home);
     const instructions = r.parent
       ? undefined
       : this.collaboration?.prepare(r, this.cfg);

@@ -1,3 +1,5 @@
+import type { ExecutorConfig as Executor } from "../contracts/executor.ts";
+import { executors as catalog } from "../modules/executors/index.ts";
 import { loadModels } from "./models.ts";
 import { dirname, isAbsolute } from "node:path";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -8,7 +10,7 @@ export const home = resolve(
   process.env.AEOLUS_HOME || join(homedir(), ".local/state/aeolus"),
 );
 export const socket = join(home, "aeolusd.sock");
-export type Executor = { command: string; args: string[] };
+export type { Executor };
 const switches = ["quota", "mainstage", "delegation"] as const;
 export type Config = {
   modules?: Partial<Record<(typeof switches)[number], { enabled: boolean }>>;
@@ -93,14 +95,12 @@ export function config(file = configFile()): Config {
   for (const [name, e] of Object.entries<Executor>(executors)) {
     if (
       !/^[a-zA-Z0-9_-]+$/.test(name) ||
-      typeof e?.command !== "string" ||
-      !isAbsolute(e.command) ||
-      !Array.isArray(e.args) ||
-      !e.args.every((x) => typeof x === "string")
+      !e ||
+      typeof e !== "object" ||
+      Array.isArray(e)
     )
-      throw Error(
-        "An executor needs an alias, an absolute command path, and an argument array",
-      );
+      throw Error("Invalid executor configuration");
+    catalog.get(e);
   }
   for (const n of [timeoutMs, rotateAfterTurns, contextWindow])
     if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
