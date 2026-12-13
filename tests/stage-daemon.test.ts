@@ -318,6 +318,26 @@ test("clarify once, deliver original chain, same directory follow-up, status and
   );
 });
 
+test("an explicit endpoint provider routes without a reasoning model or native login", async (t) => {
+  const f = await fixture(
+    t,
+    async (text, key) => (text === "hello" ? "hello" : create(key)),
+    { provider: "openai-compatible" },
+  );
+  const { cfg } = f.stage;
+  cfg.models = loadModels(root, {
+    fast: {
+      provider: "openai-compatible",
+      model: "fast",
+      baseUrl: cfg.models!.fast.baseUrl,
+    },
+  });
+  assert.equal((await f.ask("hello")).answer, "hello");
+  assert.equal((await f.ask("Inspect " + project)).kind, "dispatch");
+  assert.equal(f.actions.length, 1);
+  assert.equal(f.requests.length, 2);
+  assert(f.requests.every((r) => r.model === "fast"));
+});
 test("Pi can propose a response or cancellation but cannot authorize either", async (t) => {
   const f = await fixture(t, async (text, exchangeId, h) => {
     if (text === "yes")
