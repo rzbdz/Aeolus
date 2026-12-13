@@ -1,8 +1,8 @@
 import { parse } from "yaml";
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { home, type Config } from "../core/config.ts";
-import type { Run } from "../core/db.ts";
+import { home, type Config } from "../../core/config.ts";
+import type { Run } from "../../core/db.ts";
 
 const fixed = `# Delegation rules
 Understand the request, break it into tasks, and verify the results.

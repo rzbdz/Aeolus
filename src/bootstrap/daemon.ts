@@ -3,8 +3,8 @@ import { once } from "node:events";
 import { socket, type Config } from "../core/config.ts";
 import { Store } from "../core/db.ts";
 import { Dispatcher } from "../control/dispatcher.ts";
-import * as sessions from "../control/session.ts";
-import * as recovery from "../control/recovery.ts";
+import * as sessions from "../modules/sessions/index.ts";
+import * as recovery from "../modules/recovery/index.ts";
 import { Architects } from "../modules/architects/index.ts";
 import { api } from "../server/http.ts";
 import { service, mount, type Service } from "./services.ts";
@@ -64,7 +64,7 @@ export function daemonServices(cfg: Config): Service[] {
         "quota",
         ["dispatcher", "storage", "architects"],
         async ({ dispatcher, storage, architects }) => {
-          const { Quotas } = await import("../control/quota.ts");
+          const { Quotas } = await import("../modules/quota/index.ts");
           const active = (adapter: string) =>
             storage
               .active()
@@ -85,7 +85,7 @@ export function daemonServices(cfg: Config): Service[] {
           "handoff",
           ["dispatcher", "quota", "architects"],
           async ({ dispatcher, architects }) => {
-            const { Handoffs } = await import("../control/handoff.ts");
+            const { Handoffs } = await import("../modules/handoff/index.ts");
             return (dispatcher.handoffs = new Handoffs(architects));
           },
           { optional: true },
@@ -98,7 +98,8 @@ export function daemonServices(cfg: Config): Service[] {
         "delegation",
         ["dispatcher", "sessions"],
         async ({ dispatcher }) => {
-          const { collaboration } = await import("../control/delegation.ts");
+          const { collaboration } =
+            await import("../modules/delegation/index.ts");
           return (dispatcher.collaboration = collaboration);
         },
         { optional: true },
@@ -110,7 +111,7 @@ export function daemonServices(cfg: Config): Service[] {
         "mainstage",
         ["dispatcher", "storage"],
         async ({ dispatcher, storage }) => {
-          const { MainStage } = await import("../mainstage/queue.ts");
+          const { MainStage } = await import("../modules/mainstage/queue.ts");
           return (dispatcher.stage = new MainStage(storage, cfg, (path, b) =>
             dispatcher.action(path, b, true),
           ));

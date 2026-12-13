@@ -1,4 +1,4 @@
-import type { Store } from "../core/db.ts";
+import type { Store } from "../../core/db.ts";
 import type { Exchange } from "./types.ts";
 
 function data(kind: string, value: string) {

@@ -1,5 +1,5 @@
-import type { Store } from "../core/db.ts";
-import type { ModelSettings } from "../core/models.ts";
+import type { Store } from "../../core/db.ts";
+import type { ModelSettings } from "../../core/models.ts";
 import { infer, overhead } from "./pi/index.ts";
 import type { Exchange } from "./types.ts";
 

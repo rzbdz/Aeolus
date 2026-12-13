@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { calls, setup } from "./fixture.ts";
-import { compile } from "../src/control/policy.ts";
+import { compile } from "../src/modules/delegation/policy.ts";
 const tool = (name: string) => ({
   command: process.execPath,
   args: [
@@ -103,7 +103,7 @@ test("a stale child receipt cannot change a newer handoff", async () => {
   const db = {
     run: () => parent,
   } as unknown as import("../src/core/db.ts").Store;
-  (await import("../src/control/recovery.ts")).collect(db, {
+  (await import("../src/modules/recovery/index.ts")).collect(db, {
     id: "old",
     parent: "root",
     subject: "s",
@@ -114,7 +114,9 @@ test("a stale child receipt cannot change a newer handoff", async () => {
 });
 
 test("turning off delegation still collects a running child and blocks further assignments", async (t) => {
-  const { follow, api, until, dir, cwd, close, restart } = await setup({ executors });
+  const { follow, api, until, dir, cwd, close, restart } = await setup({
+    executors,
+  });
   t.after(close);
   writeFileSync(dir + "/config/delegation.yaml", yaml);
   await follow("develop");

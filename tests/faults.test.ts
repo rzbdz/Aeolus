@@ -25,7 +25,7 @@ const { Store } = await import("../src/core/db.ts");
 const { testDispatcher } = await import("./runtime.ts");
 const { workspace, config, id } = await import("../src/core/config.ts");
 const { base, append, reconcile } = await import("../src/control/inputs.ts");
-const { rotate, due } = await import("../src/control/session.ts");
+const { rotate, due } = await import("../src/modules/sessions/index.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 function fixture() {
   const db = new Store(),
@@ -373,7 +373,7 @@ os.waitpid(member,0)
 
 test("pause an unbroken chain before another handoff and keep large histories rotatable", async () => {
   const { db, s, d, r, close } = fixture();
-  const { collaboration } = await import("../src/control/delegation.ts");
+  const { collaboration } = await import("../src/modules/delegation/index.ts");
   try {
     d.cfg.executors = { worker: { command: "/bin/false", args: [] } };
     r.policy = {
@@ -594,8 +594,8 @@ test("unconfirmed first turn exposes its actual native handle without enabling r
   }
 });
 
-const { checkpoint } = await import("../src/control/session.ts");
-const { Handoffs } = await import("../src/control/handoff.ts");
+const { checkpoint } = await import("../src/modules/sessions/index.ts");
+const { Handoffs } = await import("../src/modules/handoff/index.ts");
 test("handoff waits for the probe, respects cancellation and fails closed on lookup errors", async (t) => {
   const { db, s, r, d, close } = fixture();
   t.after(close);

@@ -1,5 +1,5 @@
-import type { Handoffs } from "./handoff.ts";
-import type { Quotas, Quota } from "./quota.ts";
+import type { Handoffs } from "../modules/handoff/index.ts";
+import type { Quotas, Quota } from "../modules/quota/index.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
@@ -17,8 +17,8 @@ import {
   type Spec,
 } from "../modules/architects/index.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
-import type * as Sessions from "./session.ts";
-import type * as Recovery from "./recovery.ts";
+import type * as Sessions from "../modules/sessions/index.ts";
+import type * as Recovery from "../modules/recovery/index.ts";
 
 type Attempt = {
   id: string;

@@ -12,7 +12,7 @@ test("overlapping writes stay exclusive, launch failures retain a claim, expired
   mkdirSync(dir + "/nested");
   const { Store } = await import("../src/core/db.ts");
   const { testDispatcher } = await import("./runtime.ts");
-  const { due } = await import("../src/control/session.ts");
+  const { due } = await import("../src/modules/sessions/index.ts");
   const { config, id } = await import("../src/core/config.ts");
   const db = new Store();
   t.after(() => {

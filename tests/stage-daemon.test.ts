@@ -17,8 +17,8 @@ mkdirSync(project);
 after(() => rmSync(root, { recursive: true, force: true }));
 const { Store } = await import("../src/core/db.ts");
 const { loadModels } = await import("../src/core/models.ts");
-const { MainStage } = await import("../src/mainstage/queue.ts");
-const { compile } = await import("../src/mainstage/compiler.ts");
+const { MainStage } = await import("../src/modules/mainstage/queue.ts");
+const { compile } = await import("../src/modules/mainstage/compiler.ts");
 const { id } = await import("../src/core/config.ts");
 
 type Tool = { name: string; args: unknown };

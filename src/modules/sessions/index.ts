@@ -1,5 +1,5 @@
-import { id, type Config } from "../core/config.ts";
-import type { Run, Store, Subject, Entry, NativeInput } from "../core/db.ts";
+import { id, type Config } from "../../core/config.ts";
+import type { Run, Store, Subject, Entry, NativeInput } from "../../core/db.ts";
 
 export function finish(
   db: Store,

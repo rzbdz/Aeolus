@@ -1,9 +1,9 @@
-import type { Config } from "../core/config.ts";
-import { Architects } from "../modules/architects/index.ts";
-import type { Store, Subject, Run } from "../core/db.ts";
-import { rotate, projected, checkpoint } from "./session.ts";
-import { base, read } from "./inputs.ts";
-import type { Quotas, Quota } from "./quota.ts";
+import type { Config } from "../../core/config.ts";
+import { Architects } from "../architects/index.ts";
+import type { Store, Subject, Run } from "../../core/db.ts";
+import { rotate, projected, checkpoint } from "../sessions/index.ts";
+import { base, read } from "../../control/inputs.ts";
+import type { Quotas, Quota } from "../quota/index.ts";
 
 // Only the availability read is asynchronous. The dispatcher rechecks current
 // run, cancellation and workspace ownership on every tick before committing.

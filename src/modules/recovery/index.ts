@@ -1,6 +1,6 @@
-import { identity, id } from "../core/config.ts";
-import type { Run, Store } from "../core/db.ts";
-import { finish } from "./session.ts";
+import { identity, id } from "../../core/config.ts";
+import type { Run, Store } from "../../core/db.ts";
+import { finish } from "../sessions/index.ts";
 export function alive(process?: { pid?: number; birth?: string }) {
   return (
     !!process?.pid && !!process.birth && identity(process.pid) === process.birth

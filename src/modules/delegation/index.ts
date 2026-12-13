@@ -1,8 +1,8 @@
-import type { Run, Store } from "../core/db.ts";
-import { id, type Config } from "../core/config.ts";
+import type { Run, Store } from "../../core/db.ts";
+import { id, type Config } from "../../core/config.ts";
 import { preparePolicy } from "./policy.ts";
-import type { Outcome } from "../contracts/architect.ts";
-import { finish } from "./session.ts";
+import type { Outcome } from "../../contracts/architect.ts";
+import { finish } from "../sessions/index.ts";
 
 export const collaboration = {
   prepare: preparePolicy,

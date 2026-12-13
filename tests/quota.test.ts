@@ -10,7 +10,7 @@ const { codexQuota, readCodex } =
   await import("../src/modules/architects/codex/quota.ts");
 const { claudeQuota, claudeUsage, readClaude } =
   await import("../src/modules/architects/claude/quota.ts");
-const { Quotas } = await import("../src/control/quota.ts");
+const { Quotas } = await import("../src/modules/quota/index.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("only structured subscription evidence is actionable and snapshots expire", () => {

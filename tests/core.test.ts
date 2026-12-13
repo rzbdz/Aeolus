@@ -20,7 +20,7 @@ const { config, workspace, id, identity, home } =
 const { Store, earlierRoles } = await import("../src/core/db.ts");
 const { testDispatcher } = await import("./runtime.ts");
 const { base, reconcile } = await import("../src/control/inputs.ts");
-const { rotate } = await import("../src/control/session.ts");
+const { rotate } = await import("../src/modules/sessions/index.ts");
 mkdirSync(home + "/workers", { recursive: true });
 mkdirSync(root + "/config");
 mkdirSync(root + "/project");

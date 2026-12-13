@@ -1,7 +1,7 @@
-import type { Config } from "../core/config.ts";
-import { Architects } from "../modules/architects/index.ts";
-import { unknown, type Quota } from "../contracts/quota.ts";
-export type { Quota } from "../contracts/quota.ts";
+import type { Config } from "../../core/config.ts";
+import { Architects } from "../architects/index.ts";
+import { unknown, type Quota } from "../../contracts/quota.ts";
+export type { Quota } from "../../contracts/quota.ts";
 
 export class Quotas {
   private values = new Map<string, Quota>();
