@@ -1,3 +1,4 @@
+import { identity } from "../core/config.ts";
 import { versionInfo } from "../core/version.ts";
 import { createServer } from "node:http";
 import type { Dispatcher } from "../control/dispatcher.ts";
@@ -62,7 +63,11 @@ export function api(d: Dispatcher) {
         return json({ error: "not found" }, 404);
       }
       if (req.method === "POST" && url === "/v1/daemon/stop") {
-        json({ stopping: true });
+        json({
+          stopping: true,
+          pid: process.pid,
+          birth: identity(process.pid),
+        });
         setImmediate(() => process.kill(process.pid, "SIGTERM"));
         return;
       }
