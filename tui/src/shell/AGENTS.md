@@ -1,0 +1,20 @@
+# Interaction and drafts
+
+Read these rules for ../shell.rs, reader interaction and drafts.rs.
+Own key transitions, focus, tab identity and per-editor draft storage.
+
+- Keep Space pending until a valid action or Esc. Invalid keys and elapsed time must not dismiss it.
+- Keep Ctrl+K and Ctrl+J distinct from ordinary movement and submission. Stop j at the last transcript line.
+- Move horizontally only to an open pane. Pass through to tmux at the edge.
+- Keep preview, pin, H/L navigation and Space b d independent of run lifetime.
+- Limit visual selection and text objects to the intended message. Preserve yy and yi( behavior.
+- Keep draft files private. Serialize compare-and-replace across clients and preserve recipient and retry identity.
+- Never send a restored answer to a different question. Preserve unsent text on transport failure.
+
+## Verification
+
+Run the Rust suite and both [terminal scripts](../../../docs/PROBES.md#terminal).
+Drive NORMAL to INSERT and back, switch subjects, restart with a draft,
+race two editors and test navigation with panels open and closed.
+
+See the [related guide](../../../docs/guide/terminal.md) and [repository rules](../../../AGENTS.md).

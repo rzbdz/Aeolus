@@ -1,0 +1,18 @@
+# Worker recovery
+
+Reconcile worker and child evidence across daemon restarts. Coordinate
+ownership with [control](../../control/AGENTS.md) before releasing work.
+
+- Check process identity and process group liveness separately.
+- Preserve the current attempt while waiting for completion evidence.
+- Treat absent or ambiguous delivery as uncertain. Never infer success from process disappearance.
+- Keep evidence needed for diagnosis. Avoid duplicate writers and blind retries.
+- Check child collection and parent state together, including when delegation is disabled.
+
+## Verification
+
+Run `node --test tests/lifecycle.test.ts tests/faults.test.ts tests/daemon.test.ts tests/features.test.ts`.
+Include stale identities, missing results, a surviving process group and
+restart during active work. Check claims as well as final state.
+
+See the [related guide](../../../docs/guide/maintenance.md) and [repository rules](../../../AGENTS.md).

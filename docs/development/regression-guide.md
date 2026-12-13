@@ -1,0 +1,40 @@
+# Regression guide
+
+Use these cases when changing a boundary. Each entry connects a failure
+mechanism to an observable assertion. The mechanism describes what the test
+guards against. For a new incident, record the reproducer, confirmed cause
+or open question, required behavior and verification in the owning suite.
+
+## Console and inference
+
+| Failure mechanism | Required observation | Check |
+| --- | --- | --- |
+| A path parser consumes prose next to a directory, or defaults to the launcher directory | Accept only a validated target from the request or permitted subject evidence. Ask when unresolved. | [Routing](../../tests/stage-daemon.test.ts), path boundaries and conflicting projects |
+| A late reply rewrites a sibling or an unfinished dependency starts duplicate work | Complete B before A, then read both by identity. Keep ambiguous dependent actions pending clarification. | [Fork](../../tests/fork.test.ts) and [daemon routing](../../tests/stage-daemon.test.ts) |
+| Compaction crosses a pending exchange or loses a delayed project result | Share one compression, stop at the gap and deliver late events through their own cursor after restart. Reject oversized summaries without advancing either cursor. | [History](../../tests/stage-daemon.test.ts) |
+| Large reports are replayed on every inference | Keep full reports available to readers. Inspect bounded model input for both routing and compression. | [Concurrent reports](../../tests/stage-daemon.test.ts) |
+| Temporary client state contaminates another request or a personal profile | Run overlapping clients on the shared path. Inspect isolation and cleanup separately from durable history. | [Native sandbox](../../tests/native-console.test.ts) |
+| A failed provider consumes another request or uses an unintended model | Reject identity mismatches and stop on timeout. Count requests and resulting actions. | [Service](../../tests/model-service.test.ts) and [routing](../../tests/stage-daemon.test.ts) |
+| Test discovery loads live settings | Refuse missing opt-in before loading any model configuration. | [Opt-in](../../tests/fast-opt-in.test.ts) |
+
+## Project work
+
+| Failure mechanism | Required observation | Check |
+| --- | --- | --- |
+| Follow-up launches a second writer or an unconfirmed send is replayed | Steer the active native turn, preserve attempt and receipt identity across restart, surface uncertainty. | [Daemon](../../tests/daemon.test.ts) and [native input](../../tests/native.test.ts) |
+| A lost worker releases an overlapping workspace too early | Keep the claim while work can still be active. Check process group and late evidence. | [Lifecycle](../../tests/lifecycle.test.ts) and [faults](../../tests/faults.test.ts) |
+| A parent waits for a child while holding the same workspace | Return after staging, drain the parent, transfer the writer claim, then queue review. Race duplicate submissions. | [MCP](../../tests/mcp.test.ts) and [delegation](../../tests/delegation.test.ts) |
+| An executor inherits console settings or resumes a foreign child | Read the alias's private profile and check parent and fingerprint before revision. | [Executors](../../tests/executors.test.ts) |
+| Rotation drops constraints or default changes rebind a subject | Retain subject and project identity. Defer busy rotation and preserve constraints in the checkpoint. | [Core](../../tests/core.test.ts) and [daemon](../../tests/daemon.test.ts) |
+| Opening usage repeatedly triggers probes or old responses overwrite fresh evidence | Reuse fresh observations, share pending reads, skip active adapters and expire windows. | [Quota](../../tests/quota.test.ts) |
+| Temporary failure triggers a transfer loop | Require confirmed exhaustion. Preserve one run, carry answers once and stop on a second limit. | [Handoff](../../tests/handoff.test.ts) |
+
+## Terminal and delivery
+
+| Failure mechanism | Required observation | Check |
+| --- | --- | --- |
+| Opening a preview enters INSERT, moving past the last line steals focus, or a prefix expires | Start in NORMAL, preview before pinning, keep reader focus and retain the menu until a valid action or Esc. | [Rust client](../../tui/src/tests.rs) and [PTY](../../tui/tests/terminal.py) |
+| A hidden panel consumes horizontal movement or Ctrl+J submits text | Check both edges with panels open and closed. Distinguish line feed from carriage return. | [tmux](../../tui/tests/tmux.py) and [PTY](../../tui/tests/terminal.py) |
+| Cursor, selection or shortcut hints disappear on wrap or resize | Check grapheme position, copied text, panel bounds, usage age and footer cells. | [Rendered cells](../../tui/src/tests.rs) and [Markdown](../../tui/src/markdown/tests.rs) |
+| A stale draft answers a new question | Reopen the editor with a different recipient and check the original binding before sending. | [Draft tests](../../tui/src/tests.rs) |
+| Replaying a whole stack duplicates inherited commits or adjacent merges obscure the review order | Check each original range, parent pair, resulting tree, signatures and plain log separately. | [Manual integration rehearsal](git-workflow.md) |

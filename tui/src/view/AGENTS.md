@@ -1,0 +1,19 @@
+# Terminal presentation
+
+Apply these rules to ../view.rs and its child renderers. Derive visible
+state from the selected conversation, current layout and daemon snapshot.
+
+- Keep shortcut hints in the lower-right area. Reserve space for hints and status before wrapping content.
+- Show selection and cursor across the console, floating previews and pinned tabs. Keep focus distinct from work status.
+- Keep activity readable at subject level and put delivery details in the matching view.
+- Build usage frames from the daemon list. Keep observation age with its adapter and reserve a separate shortcut row.
+- Preserve cached values during refresh. Hide disabled actions and handle missing or stale data.
+
+## Verification
+
+Run `cargo test --locked --manifest-path tui/Cargo.toml`.
+Assert rendered cells at narrow and wide sizes, including long names,
+multiple quota windows, empty panels and a disconnected daemon.
+Exercise resize in a real terminal when changing layout.
+
+See the [related guide](../../../docs/specs/05-tui.md) and [repository rules](../../../AGENTS.md).

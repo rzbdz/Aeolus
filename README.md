@@ -49,6 +49,11 @@ before starting new work. You can enable both architects.
 
 ## Development
 
+Start with [contributing](docs/development/contributing.md) and the
+[repository rules](AGENTS.md). Use the [test matrix](docs/development/testing.md)
+to select checks and the [Git workflow](docs/development/git-workflow.md)
+to prepare a series for review.
+
 The [architecture overview](docs/ARCHITECTURE.md) traces a request through
 the system and links to the component specifications. See the
 [release scope](docs/PLAN.md) for current limitations and the

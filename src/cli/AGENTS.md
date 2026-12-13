@@ -1,0 +1,18 @@
+# Command line
+
+Own argument parsing, daemon discovery, readiness and terminal launch.
+Keep task decisions in the daemon.
+
+- Preserve message text and explicit target IDs across transport.
+- Keep version reporting usable outside a checkout without starting services.
+- Require shutdown confirmation before starting a replacement daemon.
+- Keep stale socket handling separate from a slow or malformed response.
+- Propagate terminal failures and preserve the selected socket.
+
+## Verification
+
+Run `node --test tests/cli.test.ts tests/version.test.ts`.
+Include a missing daemon, failed readiness, a stuck shutdown and restart
+with a live detached worker. Review help against documented options.
+
+See the [related guide](../../docs/guide/cli.md) and [repository rules](../../AGENTS.md).

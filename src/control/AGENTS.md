@@ -1,0 +1,18 @@
+# Run and worker control
+
+Dispatcher owns admission and run transitions. worker.ts manages native
+processes. inputs.ts tracks delivery to a specific attempt.
+
+- Serialize writers in overlapping workspaces. Allow unrelated workspaces to progress.
+- Check the current attempt before accepting receipts, completion or cancellation.
+- Keep submitted, acknowledged and uncertain delivery distinct. Never synthesize acknowledgement on disconnect.
+- Consume a pending answer once. Preserve it when validation fails before dispatch.
+- Publish worker evidence before relying on daemon observation. Coordinate changes with recovery and sessions.
+
+## Verification
+
+Run `node --test tests/lifecycle.test.ts tests/daemon.test.ts tests/faults.test.ts`.
+Cover launch failure, conflicting writers, late completion, broken input
+channels and restart between sending and acknowledgement.
+
+See the [related guide](../../docs/specs/01-runtime-and-control.md) and [repository rules](../../AGENTS.md).

@@ -1,0 +1,18 @@
+# Architect availability
+
+Own per-adapter quota evidence and refresh coordination. Handoff owns
+the decision to transfer a run.
+
+- Query enabled adapters only. Prefer native observations while the adapter is active.
+- Reuse pending lookups and fresh automatic results. Keep manual refresh semantics explicit.
+- Preserve per-window observation times. Compare reset seconds and checked milliseconds in consistent units.
+- Discard stale evidence and prevent late lookups from replacing newer observations.
+- Keep unknown and exhausted distinct. Abort probes on disposal.
+
+## Verification
+
+Run `node --test tests/quota.test.ts tests/handoff.test.ts tests/features.test.ts`.
+Check partial windows, expiry, a new worker during lookup, duplicate
+refreshes and disabled adapters. Check displayed age in terminal tests.
+
+See the [related guide](../../../docs/specs/06-execution-policy.md) and [repository rules](../../../AGENTS.md).

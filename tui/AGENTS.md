@@ -1,0 +1,22 @@
+# Terminal client
+
+Own terminal lifetime, transport, editing and presentation. Keep work
+and routing decisions in the daemon. Read [shell](src/shell/AGENTS.md)
+for shell.rs and [view](src/view/AGENTS.md) for view.rs as well as their
+child modules. Check [Markdown](src/markdown/AGENTS.md) for layout changes.
+
+- Start in NORMAL with sidebars closed. Open subjects in NORMAL as previews and pin only on request.
+- Keep focus on visible panes. At horizontal boundaries preserve tmux navigation.
+- Use explicit reader and editor transitions. Keep the current message and grapheme cursor visible in console, preview and pinned views.
+- Keep input responsive while awaiting snapshots, quota and reconnects.
+- Closing a tab or the terminal cannot cancel its project run. Restore terminal modes on exit.
+- Preserve the public [key map](../docs/guide/terminal.md) and update help with every binding change.
+
+## Verification
+
+Run the Rust checks in [terminal verification](../docs/PROBES.md#terminal).
+Rebuild before running both PTY and tmux scripts. Check a narrow window,
+reconnect, scrolling, cursor visibility and clipboard delivery. Record
+which terminal paths were actually exercised.
+
+See the [related guide](../docs/specs/05-tui.md) and [repository rules](../AGENTS.md).
