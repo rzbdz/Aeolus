@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { socket, id } from "../core/config.ts";
+import { socket, id, identity, config } from "../core/config.ts";
 const [cmd = "tui", target, ...rest] = process.argv.slice(2);
 function call(path: string, b?: object) {
   return new Promise<any>((resolve, reject) => {
@@ -24,6 +24,10 @@ function call(path: string, b?: object) {
       },
     );
     req.on("error", reject);
+    if (path === "health" || path === "daemon/stop")
+      req.setTimeout(3000, () =>
+        req.destroy(Error("Daemon request timed out")),
+      );
     req.end(b ? JSON.stringify({ ...b, requestId: id() }) : undefined);
   });
 }
@@ -49,6 +53,34 @@ async function start() {
     "Startup failed. Run aeolus daemon in the foreground for details",
   );
 }
+async function restart() {
+  // Reject invalid settings before interrupting a healthy daemon.
+  const { Architects } = await import("../modules/architects/index.ts");
+  new Architects().enabled(config());
+  let stopped;
+  try {
+    stopped = await call("daemon/stop", {});
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ECONNREFUSED") throw error;
+    return start();
+  }
+  if (stopped.stopping !== true)
+    throw Error("Daemon did not acknowledge shutdown");
+  // Older daemons acknowledge shutdown without a process identity.
+  const running = () =>
+    stopped.birth
+      ? identity(stopped.pid) === stopped.birth
+      : existsSync(socket);
+  const deadline = Date.now() + 6000;
+  while (running()) {
+    if (Date.now() >= deadline)
+      throw Error("Timed out waiting for daemon shutdown");
+    await wait(50);
+  }
+  return start();
+}
+
 async function main() {
   if (cmd === "--version" || cmd === "-V") {
     const { displayVersion, versionInfo } = await import("../core/version.ts");
@@ -56,10 +88,11 @@ async function main() {
     return;
   }
   if (cmd === "daemon") {
+    if (target === "restart" && !rest.length) return restart();
     if (target === "stop") return call("daemon/stop", {});
     if (target === "start") return start();
     if (target === "status") return call("health");
-    if (target) throw Error("usage: aeolus daemon [start|stop|status]");
+    if (target) throw Error("usage: aeolus daemon [start|stop|restart|status]");
     await import("../daemon.ts");
     return;
   }
@@ -102,7 +135,7 @@ async function main() {
       return call(`runs/${target}/resolve`, { confirmStopped: true });
   }
   throw Error(
-    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|quota|ask TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
+    "usage: aeolus [--version|-V|tui|daemon [start|stop|restart|status]|status|quota|ask TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
   );
 }
 try {

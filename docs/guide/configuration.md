@@ -133,12 +133,11 @@ the file. Omit `apiKeyEnv` for endpoints that require no credential.
 
 ## Apply and verify
 
-Let active work finish. If a daemon is running, stop it with
-`./bin/aeolus daemon stop`. Start it from the environment that contains
-your settings, then submit a small question.
+Let pending console replies finish. [Restart the daemon](cli.md#restart-the-daemon)
+from the environment that contains your settings, then submit a small question.
 
 ```sh
-./bin/aeolus daemon start
+./bin/aeolus daemon restart
 ./bin/aeolus ask "What is a Git worktree?"
 ./bin/aeolus status
 ```

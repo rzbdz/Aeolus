@@ -68,6 +68,19 @@ Find the returned `exchangeId` in `exchanges[].id`. A reply may be a direct
 answer, a clarification, or an acknowledgement of dispatch. A dispatched
 task can keep running after the exchange finishes.
 
+## Restart the daemon
+
+Run `./bin/aeolus daemon restart` to reload the configuration and modules
+from the current shell environment. If the daemon is stopped, this command
+starts it. Otherwise it checks the settings, requests shutdown, waits for
+the old instance to exit and checks the replacement's health. A shutdown
+timeout returns an error without forcing termination.
+
+Detached workers continue their current attempts. The new daemon collects
+their results. Let outstanding console replies finish first because
+in-process model calls can be interrupted. If startup fails, run
+`./bin/aeolus daemon` in the foreground for diagnostics.
+
 ## Stop the daemon
 
 Run `./bin/aeolus daemon stop` when work is idle. Detached workers can
@@ -86,8 +99,7 @@ The terminal fetches a snapshot when it connects, then refreshes
 every 15 seconds while the panel is open and every minute while closed.
 Press `r` to refresh in the background and `Esc` to close. Cached values
 are for display only. Expired windows are hidden after their reset.
-If the daemon predates the quota endpoint, stop it when idle with
-`./bin/aeolus daemon stop` and run `./bin/aeolus daemon start`.
+If the daemon predates the quota endpoint, run `./bin/aeolus daemon restart`.
 
 Each adapter reports `available`, `exhausted` or `unknown`.
 The response includes observation time in milliseconds, usage percentages,

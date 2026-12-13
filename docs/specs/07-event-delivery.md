@@ -66,7 +66,10 @@ with a hash of the URL and raw body. A conflicting reuse of a request ID or
 an invalid command returns HTTP 409.
 
 The administrative endpoint `POST /v1/daemon/stop` bypasses command receipts
-and asks the daemon to exit. Detached work can survive the daemon.
+and asks the daemon to exit. It acknowledges shutdown with `stopping`,
+`pid` and the Linux process start time `birth` when available. The CLI
+checks this identity before starting a replacement. For older daemons
+it waits for the socket to disappear. Detached work can survive the daemon.
 
 ## Run diagnostics
 

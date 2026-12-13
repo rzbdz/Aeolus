@@ -177,3 +177,120 @@ test("version flags work outside the checkout without starting a daemon", async 
   }
   assert.deepEqual(readdirSync(dir), []);
 });
+
+test("restart starts an idle daemon, reloads settings and preserves a detached worker", async (t) => {
+  const { writeFileSync, existsSync, readFileSync, mkdirSync } =
+    await import("node:fs");
+  const { setTimeout: wait } = await import("node:timers/promises");
+  const dir = mkdtempSync(join(tmpdir(), "ae-restart-"));
+  mkdirSync(join(dir, "config"));
+  const file = join(dir, "config", "config.json");
+  const cli = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [resolve("bin/aeolus"), ...args], {
+      cwd: dir,
+      env: {
+        HOME: dir,
+        AEOLUS_HOME: join(dir, "state"),
+        AEOLUS_CONFIG: file,
+        PATH: dir,
+      },
+    });
+  t.after(async () => {
+    await cli("daemon", "stop").catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(
+    join(dir, "claude"),
+    "#!" +
+      process.execPath +
+      "\n" +
+      `
+const fs=require("node:fs");
+process.stdin.once("data",data=>{
+const {uuid}=JSON.parse(data);
+const receipt=state=>console.log(JSON.stringify({type:"command_lifecycle",command_uuid:uuid,state}));
+receipt("started");
+fs.appendFileSync("calls","started");
+const timer=setInterval(()=>{
+if(fs.existsSync("release")){
+clearInterval(timer);
+console.log(JSON.stringify({type:"result",result:"finished",user_message_uuids:[uuid]}));
+receipt("completed");
+}
+},50);
+});
+`,
+    { mode: 0o700 },
+  );
+  await assert.rejects(cli("daemon", "restart", "extra"), /usage/);
+  await cli("daemon", "restart");
+  const status = async () => JSON.parse((await cli("status")).stdout);
+  assert.equal((await status()).quotaEnabled, true);
+  writeFileSync(file, '{"timeoutMs":0}');
+  await assert.rejects(cli("daemon", "restart"), /positive integer/);
+  assert.equal((await status()).quotaEnabled, true);
+  writeFileSync(
+    file,
+    '{"modules":{"quota":{"enabled":false}},"timeoutMs":15000}',
+  );
+  await cli("daemon", "restart");
+  assert.equal((await status()).quotaEnabled, false);
+  const { router } = await import("./router-fixture.ts");
+  const service = await router();
+  t.after(service.close);
+  writeFileSync(
+    file,
+    JSON.stringify({ models: service.models, timeoutMs: 15000 }),
+  );
+  await cli("daemon", "restart");
+  await cli("ask", "Inspect " + dir);
+
+  for (let i = 0; i < 100 && !existsSync(join(dir, "calls")); i++)
+    await wait(50);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "started");
+  const before = (await status()).runs[0];
+  writeFileSync(file, "{}");
+  await cli("daemon", "restart");
+  const snapshot = await status();
+  assert.equal(snapshot.quotaEnabled, true);
+  assert.equal(snapshot.runs[0].status, "running");
+  writeFileSync(join(dir, "release"), "");
+  let run;
+  for (let i = 0; i < 20; i++) {
+    run = (await status()).runs[0];
+    if (run.status === "completed") break;
+    await wait(100);
+  }
+  assert.equal(run.status, "completed");
+  assert.equal(run.attempt, before.attempt);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "started");
+});
+
+test("restart fails closed on shutdown errors, missing acknowledgement and a stuck legacy daemon", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ae-stop-"));
+  let reply = '{"error":"stop failed"}';
+  const server = createServer((req, res) => {
+    assert.equal(req.url, "/v1/daemon/stop");
+    if (reply) res.end(reply);
+  });
+  await new Promise<void>((done) =>
+    server.listen(join(dir, "aeolusd.sock"), done),
+  );
+  t.after(() => {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const restart = () =>
+    promisify(execFile)(
+      process.execPath,
+      [resolve("bin/aeolus"), "daemon", "restart"],
+      { cwd: dir, env: { HOME: dir, AEOLUS_HOME: dir } },
+    );
+  await assert.rejects(restart(), /stop failed/);
+  reply = "";
+  await assert.rejects(restart(), /request timed out/);
+  reply = "{}";
+  await assert.rejects(restart(), /acknowledge/);
+  reply = '{"stopping":true}';
+  await assert.rejects(restart(), /waiting for daemon shutdown/);
+});
