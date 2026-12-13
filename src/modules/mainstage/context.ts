@@ -1,7 +1,8 @@
 import { summaryLimit } from "../../contracts/architect.ts";
 import type { Store } from "../../core/db.ts";
 import type { ModelSettings } from "../../core/models.ts";
-import { infer, overhead } from "./pi/index.ts";
+import { infer, overhead } from "./inference.ts";
+import type { ModelService } from "../models/index.ts";
 import type { Exchange } from "./types.ts";
 
 // Local estimates include tool declarations and framing. Never bill these.
@@ -24,7 +25,9 @@ type Row = { seq: number; line: string; event: boolean; done: boolean };
 export class History {
   db: Store;
   compacting?: Promise<void>;
-  constructor(db: Store) {
+  private readonly models: ModelService;
+  constructor(db: Store, models: ModelService) {
+    this.models = models;
     this.db = db;
     db.db.exec(`CREATE TABLE IF NOT EXISTS main_summary (
       id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER, through INTEGER, eventThrough INTEGER, summary TEXT
@@ -168,7 +171,7 @@ export class History {
     }
     if (estimate(source.join("\n")) + 160 > budget)
       throw Error("Summary exceeds the fast model window");
-    const result = await infer(model, source.join("\n"));
+    const result = await infer(this.models, model, source.join("\n"));
     // A provider can ignore the output cap. Never advance the cursor if the
     // next compression would not even fit this summary and its framing.
     if (
