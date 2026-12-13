@@ -36,7 +36,10 @@ Suppose a user asks for a review in one project and immediately asks a
 question about another. The daemon records both messages before inference.
 Each sees its own context snapshot. The second can finish first. The
 [main console](specs/03-mainstage.md) associates each reply with its source
-and merges both into one history.
+and merges both into one history. The transcript keeps full project
+reports. Pi receives [bounded conclusions](specs/03-mainstage.md#history)
+alongside the console conversation. Each architect retains its own native
+session history.
 
 The model can propose a target. The router checks the proposal against the
 user's message and the candidates available to that turn. New project

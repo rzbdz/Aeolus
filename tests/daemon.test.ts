@@ -302,3 +302,28 @@ test("console creation binds the configured architect and model across restarts"
   assert.equal(commands[1].threadId, commands[0].threadId);
   assert(calls(cwd).every((call: any) => call.args.includes("original-model")));
 });
+
+test("a full project report survives restart while Pi receives only its conclusion", async (t) => {
+  const { router } = await import("./router-fixture.ts");
+  const service = await router();
+  t.after(service.close);
+  const { cwd, api, until, restart, close } = await setup({
+    models: service.models,
+  });
+  t.after(close);
+  await api("mainstage/send", { text: "Review long-report in " + cwd });
+  await until((s) => s.runs[0]?.status === "completed");
+  await restart();
+  await api("mainstage/send", { text: "New task in " + cwd });
+  const snapshot = await until((s) => s.runs[1]?.status === "completed");
+  const report = "Full review " + "x".repeat(5000) + " end of review";
+  for (const id of ["main", snapshot.subjects[0].id]) {
+    assert(
+      snapshot.entries.some((e: any) => e.subject === id && e.text === report),
+    );
+  }
+  assert.equal(service.requests.length, 2);
+  const messages = JSON.stringify(service.requests[1].messages);
+  assert.match(messages, /Two fixes recommended/);
+  assert.doesNotMatch(messages, /Full review|xxxxx|end of review/);
+});

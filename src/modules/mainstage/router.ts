@@ -115,21 +115,21 @@ export class Router {
       this.explicit = this.matches[0];
   }
   hints() {
+    // Resolve IDs and paths locally. Only expose questions relevant to this turn.
+    const candidates = this.matches.slice(0, 8).map((t) => t.id);
     return JSON.stringify({
       focus: this.focus?.id,
-      candidates: this.matches.map((t) => t.id),
-      projects: [
-        ...new Set(
-          this.previous
-            .filter((p) => p.subject)
-            .map((p) => this.topics.find((t) => t.id === p.subject)?.cwd),
-        ),
-      ],
-      questions: this.questions.map((r) => ({
-        questionId: questionKey(r),
-        subject: r.subject,
-        question: r.question,
-      })),
+      candidates,
+      questions: this.questions
+        .filter(
+          (r) => r.subject === this.focus?.id || candidates.includes(r.subject),
+        )
+        .slice(0, 4)
+        .map((r) => ({
+          questionId: questionKey(r),
+          subject: r.subject,
+          question: r.question?.slice(0, 240),
+        })),
     });
   }
   ask(

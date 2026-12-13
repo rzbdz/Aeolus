@@ -478,6 +478,7 @@ export class Dispatcher {
             r.id,
             undefined,
             reply.commandIds,
+            null,
           );
       }
       if (
@@ -565,6 +566,7 @@ export class Dispatcher {
           "completed",
           out.result,
           out.commandIds,
+          out.summary,
         );
     });
   }

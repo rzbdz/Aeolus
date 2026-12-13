@@ -44,6 +44,20 @@ request twice.
 
 ## History
 
+The console transcript retains full replies. Inference and compaction use
+the same smaller view of that transcript.
+
+- Keep console requests, direct Pi replies, exchange state and routing IDs.
+  Leave local menus, status tables and dispatch receipts in the UI.
+- For a project result, keep the subject ID, run ID, state and an optional
+  conclusion of at most 320 Unicode code points. A short reply can serve as
+  its own conclusion. A long reply without a usable conclusion contributes
+  only metadata. No extra model call is needed to process a result.
+- Exclude intermediate replies, direct conversations inside a subject and
+  native session histories. Resolve paths locally. Routing hints carry the
+  focused ID, up to eight candidates and up to four relevant questions,
+  each clipped to 240 UTF-16 code units.
+
 The context compiler can summarize a settled prefix of the conversation.
 It keeps recent exchanges and stops before unfinished work. Summary progress
 and late project events are tracked separately so a late result can still

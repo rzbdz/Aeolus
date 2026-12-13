@@ -7,6 +7,7 @@ export function finish(
   status: "completed" | "failed" | "cancelled" | "waiting" | "uncertain",
   message: string,
   commandIds?: string[],
+  summary?: string,
 ) {
   r.status = status;
   if (r.handoffPending) {
@@ -37,10 +38,11 @@ export function finish(
     db.entry(
       "main",
       db.subject(r.subject).title,
-      message.slice(-1800),
+      message,
       r.id,
       undefined,
       commandIds,
+      { status, summary },
     );
   db.event("run." + status, r.id);
 }

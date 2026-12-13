@@ -36,6 +36,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
  return
  }
  let result="ok "+input
+ if(input.includes("long-report"))result=JSON.stringify({report:"Full review "+"x".repeat(5000)+" end of review",summary:"Two fixes recommended."})
  if(input==="ask")result=JSON.stringify({question:"which?"})
  if(input==="develop"||input==="repeat"||input==="missing"||input==="bad")result=JSON.stringify({delegate:{category:input==="missing"?"unknown":"code",task:input}})
  if(input.startsWith("Review ") && input.includes("repeat"))result=JSON.stringify({delegate:{category:"code",task:"repeat"}})

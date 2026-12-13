@@ -2,6 +2,7 @@ import type { Quota } from "./quota.ts";
 import type { Config } from "../core/config.ts";
 import type { Run } from "../core/db.ts";
 
+export const summaryLimit = 320;
 export type Spec = {
   adapter: string;
   trackQuota?: boolean;
@@ -21,6 +22,7 @@ export type Outcome = {
   nativeSession?: string;
   totals?: Record<string, number>;
   result: string;
+  summary?: string;
   error?: string;
   unconfirmed?: boolean;
   issue?: Run["issue"];

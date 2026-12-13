@@ -20,6 +20,11 @@ You can send a second request while the first is running. The console keeps
 each reply with its request. For a follow-up, open the relevant subject to
 avoid ambiguity when several tasks share a directory.
 
+The console displays the full report for work it routed. For future
+requests Pi keeps the task reference, status and a short conclusion when
+available. Open the subject to discuss details of a long report. Replies
+sent there stay in that subject.
+
 ## Find a conversation
 
 | Keys | Use |

@@ -23,6 +23,11 @@ TypeScript files under `src/`. It excludes the Rust client and the native
 CLI probe. Coverage counts do not establish that every process interleaving
 has been tested.
 
+The console regression test completes ten concurrent requests with large
+reports. It inspects the next model request for bounded conclusions and
+checks that the original reports survive in the transcript. Separate tests
+exercise the same boundary after a daemon restart and during compaction.
+
 ## Terminal
 
 ```sh

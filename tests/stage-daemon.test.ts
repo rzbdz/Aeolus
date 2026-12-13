@@ -393,13 +393,15 @@ test("summary barrier, dependent branch, late events, replay, interrupted and le
   for (const word of [
     "shared-summary",
     "old text",
-    "old answer",
+
     "late-event",
     "stale input",
     "interrupted",
   ])
     assert.equal(history.split(word).length, 2, history);
   assert(!history.includes("private-directory"));
+  assert(!history.includes("old answer"));
+  assert.equal(f.get(legacy.id).answer, "old answer");
   assert.equal(f.actions.length, 1);
 });
 
@@ -1022,4 +1024,128 @@ test("concurrent turns share one compaction and inject the summary once", async 
     assert.equal(body.split("shared-summary").length, 2);
     assert(!body.includes("x".repeat(6600)));
   }
+});
+
+test("ten concurrent reports stay in the transcript while Pi sees only bounded conclusions", async (t) => {
+  const { finish } = await import("../src/modules/sessions/index.ts");
+  const f = await fixture(
+    t,
+    async (text, key) =>
+      text.startsWith("New task")
+        ? create(key, "topic-" + key)
+        : "direct response",
+    { contextWindow: 16000, maxTokens: 1000 },
+  );
+  const ids = Array.from({ length: 10 }, (_, i) =>
+    f.send("New task " + i + " in " + project),
+  );
+  f.stage.tick();
+  const jobs = await Promise.all(ids.map(f.done));
+  assert.equal(f.requests.length, 10);
+  for (const [i, x] of jobs.entries()) {
+    assert.equal(x.kind, "dispatch", x.answer);
+    const r = f.db.run(x.run!);
+    r.notify = true;
+    const raw = "private-report-" + i + "." + "z".repeat(20000) + "-tail";
+    f.db.entry(
+      "main",
+      "progress",
+      "display-only",
+      r.id,
+      undefined,
+      undefined,
+      null,
+    );
+    f.db.entry(r.subject, "You", "direct subject message", r.id);
+    finish(
+      f.db,
+      r,
+      "completed",
+      raw,
+      undefined,
+      i === 0 ? undefined : "brief-" + i,
+    );
+    const saved = f.db
+      .all<{ text: string; subject: string }>("entries")
+      .filter((e) => e.text === raw);
+    assert.deepEqual(
+      saved.map((e) => e.subject),
+      [r.subject, "main"],
+    );
+  }
+  f.restart();
+  const status = await f.ask("status");
+  assert.equal(status.kind, "status");
+  assert(status.answer!.includes("topic-"));
+  await f.ask("Explain recursion");
+  assert.equal(f.requests.length, 11);
+  const history = JSON.stringify(f.requests.at(-1).messages);
+  for (let i = 1; i < 10; i++)
+    assert.equal(history.split("brief-" + i).length, 2);
+  assert(history.includes(jobs[0].run!));
+  assert(
+    !/private-report|display-only|direct subject message|topic-|Dispatched|zzzz|-tail/.test(
+      history,
+    ),
+  );
+  assert.equal(f.stage.history.current().version, 0);
+  assert.equal((await f.ask("continue reviewing")).subject, jobs[9].subject);
+  assert.equal(f.requests.length, 11);
+});
+
+test("routing hints exclude unrelated projects and bound the focused pending question", async (t) => {
+  const f = await fixture(t, async (text, key) =>
+    text.startsWith("New task") ? create(key) : "reply",
+  );
+  const { Router } = await import("../src/modules/mainstage/router.ts");
+  for (const q of ["unrelated question", "current question"]) {
+    const x = await f.ask("New task in " + project);
+    const r = f.db.run(x.run!);
+    r.status = "waiting";
+    r.questionId = id();
+    r.question = q + "a".repeat(2000);
+    f.db.put("runs", r);
+  }
+  const hints = JSON.parse(
+    new Router(f.db, f.get(f.send("Explain recursion"))).hints(),
+  );
+  assert.equal(hints.questions.length, 1);
+  assert.match(hints.questions[0].question, /^current question/);
+  assert.equal(hints.questions[0].question.length, 240);
+  assert(!JSON.stringify(hints).includes(project));
+});
+
+test("compaction receives the same filtered events as routing after a restart", async (t) => {
+  const f = await fixture(
+    t,
+    async (text, key) => (text.startsWith("New task") ? create(key) : "ok"),
+    {
+      contextWindow: 8000,
+      maxTokens: 500,
+      compression: { thresholdRatio: 0.35, retainRatio: 0.08 },
+    },
+  );
+  const x = await f.ask("New task in " + project);
+  f.db.entry("main", "legacy", "legacy-private\0" + "x".repeat(500), x.run);
+  f.db.entry("main", "legacy", "legacy-private" + "x".repeat(1800), x.run);
+  f.db.entry(
+    "main",
+    "partial",
+    "hidden-partial",
+    x.run,
+    undefined,
+    undefined,
+    null,
+  );
+  f.db.entry("main", "report", "hidden-report", x.run, undefined, undefined, {
+    status: "completed",
+    summary: "routing conclusion",
+  });
+  f.restart();
+  await f.ask("x".repeat(7000));
+  await f.ask("another message");
+  const calls = JSON.stringify(f.requests);
+  assert(!/legacy-private|hidden-partial|hidden-report/.test(calls));
+  assert(calls.includes("routing conclusion"));
+  assert(f.requests.some((r) => !r.tools?.length));
 });

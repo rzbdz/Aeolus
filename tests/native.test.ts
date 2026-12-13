@@ -752,3 +752,28 @@ test("a silent architect exit cannot establish delivery or a quota failure", asy
   assert.equal(failed.exhausted, undefined);
   assert(!existsSync(base + ".quota"));
 });
+
+test("the optional architect summary never replaces or executes the visible report", async () => {
+  const { decode } = await import("../src/modules/architects/protocol.ts");
+  const report = '{"delegate":{"category":"code","task":"example only"}}';
+  const parse = (summary: unknown) =>
+    decode(JSON.stringify({ report, summary }));
+  assert.deepEqual(parse("  complete  "), {
+    result: report,
+    summary: "complete",
+  });
+  assert.deepEqual(parse("a".repeat(321)), { result: report });
+  assert.deepEqual(parse(" "), { result: report });
+  assert.deepEqual(parse("🦀".repeat(320)), {
+    result: report,
+    summary: "🦀".repeat(320),
+  });
+  for (const invalid of [
+    { report, summary: 1 },
+    { report: "", summary: "done" },
+    { report, summary: "done", example: true },
+  ]) {
+    const result = JSON.stringify(invalid);
+    assert.deepEqual(decode(result), { result });
+  }
+});
