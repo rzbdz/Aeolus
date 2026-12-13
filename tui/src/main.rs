@@ -38,11 +38,15 @@ fn main() -> std::io::Result<()> {
             app.enable_drafts(state);
         }
         app.open("main".into());
+        let (quota_tx, quota_rx) = mpsc::channel();
         let mut redraw = true;
         let mut clock = std::time::Instant::now();
         loop {
             if clock.elapsed() >= Duration::from_secs(1)
-                && (app.feed || app.draft().details || app.active(app.current()).is_some())
+                && (app.overlay == "Architect quota"
+                    || app.feed
+                    || app.draft().details
+                    || app.active(app.current()).is_some())
             {
                 redraw = true;
                 clock = std::time::Instant::now();
@@ -53,6 +57,21 @@ fn main() -> std::io::Result<()> {
                 if app.online {
                     app.data = v;
                 }
+            }
+            if app.poll_quota(std::time::Instant::now()) {
+                let path = if std::mem::take(&mut app.quota_manual) {
+                    "quota"
+                } else {
+                    "quota?poll=1"
+                };
+                let sender = quota_tx.clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(daemon::call(path, None));
+                });
+            }
+            if let Ok(result) = quota_rx.try_recv() {
+                app.receive_quota(result, std::time::Instant::now());
+                redraw |= app.overlay == "Architect quota";
             }
             if let Some(direction) = app.pane_move.take()
                 && let Err(e) = select_pane(direction)

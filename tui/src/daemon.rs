@@ -14,6 +14,10 @@ fn connect() -> std::io::Result<UnixStream> {
 }
 pub fn call(path: &str, body: Option<Value>) -> Result<Value, String> {
     let mut s = connect().map_err(|e| e.to_string())?;
+    if path.starts_with("quota") {
+        s.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|e| e.to_string())?;
+    }
     let method = if body.is_some() { "POST" } else { "GET" };
     let raw = body.map(|v| v.to_string()).unwrap_or_default();
     write!(s,"{method} /v1/{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{raw}",raw.len()).map_err(|e|e.to_string())?;

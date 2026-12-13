@@ -160,6 +160,10 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     });
   }
   function handle(event: Update) {
+    if (event.type === "quota") {
+      publish(".quota", event.quota);
+      return;
+    }
     if (event.type === "progress") {
       publish(".progress", { text: event.text, at: Date.now() });
       return;

@@ -27,6 +27,7 @@ avoid ambiguity when several tasks share a directory.
 | `Space e` | Toggle the subject tree. On wide screens, use Ctrl+H to focus it. |
 | `Space f` | Toggle activity. Use Ctrl+L to focus the right panel. |
 | `Space n` | Find subjects waiting for input. |
+| `Space u` | Check [architect quota](cli.md#inspect-architect-quota) without blocking the editor. |
 | `j` / `k`, then Enter | Select an item and open its preview. |
 | `p` / Esc | Pin a preview as a tab or dismiss it. |
 | `H` / `L` | Move between pinned tabs and the main console. |

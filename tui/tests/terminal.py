@@ -99,6 +99,9 @@ def smoke(home, tmux=False, codex=False):
     stub.chmod(0o700)
     env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
                AEOLUS_HOME=str(state), AEOLUS_SOCKET=str(state / "aeolusd.sock"))
+    if codex:
+        stub.write_text(stub.read_text().replace(
+            "usedPercent: 16", 'usedPercent: fs.existsSync("updated") ? 63 : 16'))
     if tmux:
         env["TMUX"] = "isolated"
         env["TMUX_PANE"] = "%42"
@@ -124,10 +127,10 @@ dest.write_bytes(sys.stdin.buffer.read())
     ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
 
-    def expect(text):
+    def expect(text, *also):
         deadline = time.monotonic() + 10
         output = b""
-        while text.encode() not in ANSI.sub(b"", output):
+        while not all(marker.encode() in ANSI.sub(b"", output) for marker in (text, *also)):
             if time.monotonic() > deadline:
                 raise AssertionError((text, ANSI.sub(b"", output).decode(errors="replace")[-500:]))
             if select.select([master], [], [], 0.1)[0]:
@@ -148,7 +151,7 @@ dest.write_bytes(sys.stdin.buffer.read())
             termios.tcsetwinsize(slave, (28, 80))
             ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
             os.close(slave)
-            expect("crash-draft")
+            expect("crash-draft", "●")
             send("dd")
         send("\x0c")
         if tmux:
@@ -183,6 +186,18 @@ dest.write_bytes(sys.stdin.buffer.read())
         expect("fixture-result")
         send("\x0b\r")
         expect("Directory")
+        if codex:
+            send(" u")
+            expect("84%")
+            (state / "updated").touch()
+            send("\x1b")
+            time.sleep(0.2)
+            send(" u")
+            expect("84%")
+            send("r")
+            expect("37")
+            send("\x1b")
+            time.sleep(0.2)
         daemon.terminate()
         daemon.wait(timeout=4)
         expect("Offline")

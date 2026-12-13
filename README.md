@@ -71,6 +71,7 @@ the system and links to the component specifications. See the
 
 - [x] Support Codex CLI alongside Claude Code.
 - [x] Keep existing subjects with their original architect when the default changes.
+- [x] Inspect [architect quota](docs/guide/cli.md#inspect-architect-quota) with `Space u`.
 
 ### Parallel delegation
 

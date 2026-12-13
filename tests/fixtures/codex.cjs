@@ -18,6 +18,11 @@ require("node:readline")
     const reply = (result) => log({ id, result });
     if (method === "initialize") return reply({});
     if (method === "initialized") return;
+    if (method === "account/rateLimits/read")
+      return reply({
+        ordinaryUsageAllowed: true,
+        rateLimits: { primary: { usedPercent: 16, windowDurationMins: 300 } },
+      });
     if (method.startsWith("thread/")) {
       threadId = params.threadId || threadId;
       fs.appendFileSync(

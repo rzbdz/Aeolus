@@ -1,4 +1,3 @@
-import { adapters } from "../control/harness.ts";
 import { versionInfo } from "../core/version.ts";
 import { createServer } from "node:http";
 import type { Dispatcher } from "../control/dispatcher.ts";
@@ -19,10 +18,14 @@ export function api(d: Dispatcher) {
     };
     try {
       if (req.method === "GET") {
+        if (url === "/v1/quota" || url === "/v1/quota?poll=1")
+          return json(
+            await d.quotas.refresh(d.cfg, undefined, url.endsWith("?poll=1")),
+          );
         if (url === "/v1/snapshot")
           return json({
             ...db.snapshot(),
-            architects: adapters.map((a) => a.id),
+            architects: d.architects,
             mainstage: !!d.stage && !!d.cfg.models,
           });
         if (/^\/v1\/runs\/[\w-]+$/.test(url))

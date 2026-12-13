@@ -1,3 +1,4 @@
+import { codexQuota } from "../control/quota-data.ts";
 import { createHash } from "node:crypto";
 import type { ArchitectAdapter, Outcome, Update } from "../control/harness.ts";
 import { decode, protocol } from "./protocol.ts";
@@ -99,6 +100,11 @@ export const codex: ArchitectAdapter = {
             }),
           );
           return;
+        }
+        if (e.method === "account/rateLimits/updated") {
+          const bucket = e.params?.rateLimits;
+          if (!bucket || (bucket.limitId && bucket.limitId !== "codex")) return;
+          return { type: "quota", quota: codexQuota(e.params) };
         }
         if (e.id === phase && phase !== "active") {
           if (e.error)

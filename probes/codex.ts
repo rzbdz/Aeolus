@@ -37,7 +37,12 @@ const server = createServer(async (req, res) => {
     output: [message],
     usage: { input_tokens: 15, output_tokens: 4, total_tokens: 19 },
   };
-  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "x-codex-primary-used-percent": "37",
+    "x-codex-primary-window-minutes": "300",
+    "x-codex-primary-reset-at": "2000000000",
+  });
   for (const event of [
     {
       type: "response.created",
@@ -95,6 +100,7 @@ supports_websockets=false
     const receipts = new Map();
     const follow = crypto.randomUUID();
     let result: Outcome | undefined;
+    let reported = false;
     const send = (data: string) => child.stdin.write(data);
     invocation.bind!(send, (event) => {
       if (event.type === "receipt") receipts.set(event.id, event.state);
@@ -103,6 +109,8 @@ supports_websockets=false
     child.stderr.on("data", (b) => (err += b));
     createInterface({ input: child.stdout }).on("line", (line) => {
       const event = invocation.read(line);
+      if (event?.type === "quota")
+        reported = event.quota.windows[0]?.usedPercent === 37;
       if (event?.type === "reply") {
         result = event.outcome;
         child.stdin.end();
@@ -112,6 +120,7 @@ supports_websockets=false
     const [code] = await once(child, "close");
     assert.equal(code, 0, err);
     assert(result);
+    assert(reported);
     if (prompt === "initial prompt")
       assert.equal(receipts.get(follow), "completed");
     assert.equal(result.result, "local response");

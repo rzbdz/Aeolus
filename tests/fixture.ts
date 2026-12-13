@@ -16,8 +16,13 @@ const fixture = String.raw`#!/usr/bin/env node
 const fs=require("node:fs")
 const log=v=>console.log(JSON.stringify(v))
 require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
- const {uuid,message,session_id}=JSON.parse(l);
+ const {uuid,message,session_id,request,request_id}=JSON.parse(l);
+ if(request) {
+  const response=request.subtype==="get_usage"?{rate_limits_available:true,rate_limits:{five_hour:{utilization:13},seven_day:{utilization:52}}}:{};
+  return log({type:"control_response",response:{request_id,subtype:"success",response}});
+ }
  const input=message.content;
+ if(input==="quota-report")log({type:"rate_limit_event",rate_limit_info:{status:"allowed",utilization:0.12}})
  const state=state=>log({type:"command_lifecycle",state,command_uuid:uuid})
  if (input==="reject-answer") return state("rejected")
  state("queued")

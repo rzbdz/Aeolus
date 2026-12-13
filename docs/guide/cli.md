@@ -70,3 +70,34 @@ Run `./bin/aeolus daemon stop` when work is idle. Detached workers can
 survive daemon shutdown. To troubleshoot startup, run `./bin/aeolus daemon`
 in the foreground. See the [local API](../specs/07-event-delivery.md) for
 command receipts, snapshots, and event streaming.
+
+## Inspect architect quota
+
+Run `./bin/aeolus quota` with the daemon running or press `Space u` in
+the terminal. The usage panel shows remaining capacity and time until
+reset. Each architect's header shows how long ago its quota was last
+queried or reported. Reading cached data leaves that timestamp unchanged.
+The terminal fetches a snapshot when it connects, then refreshes
+every 15 seconds while the panel is open and every minute while closed.
+Press `r` to refresh in the background and `Esc` to close. Cached values
+are for display only. Expired windows are hidden after their reset.
+If the daemon predates the quota endpoint, stop it when idle with
+`./bin/aeolus daemon stop` and run `./bin/aeolus daemon start`.
+
+Each adapter reports `available`, `exhausted` or `unknown`.
+The response includes observation time in milliseconds, usage percentages,
+window lengths in minutes and reset times in Unix seconds when provided.
+
+The daemon queries idle adapters in parallel using Claude Code `get_usage`
+and Codex `account/rateLimits/read`. Automatic panel polls share a one-minute
+cache per adapter across terminals. Manual refresh and the CLI bypass the
+interval for idle adapters. Without a connected terminal there is no periodic
+polling.
+
+An architect running an Aeolus task supplies its own updates through
+`rate_limit_event` or `account/rateLimits/updated`. Even manual refresh
+skips the active adapter. These updates can be partial or absent. The panel
+can show reported percentages without proof of availability. Observations
+expire for scheduling after one minute or at reset. A waiting subject and
+an executor running on its own do not keep an architect active.
+These checks do not create model conversations or impose a spending budget.

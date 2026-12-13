@@ -22,6 +22,20 @@ The optional `architect.model` overrides the native model.
 > with your account's permissions. Review the
 > [trust boundary](../ARCHITECTURE.md#trust-boundary) before starting work.
 
+To use only Claude for new subjects and usage checks, set the following
+in the configuration file and restart the daemon.
+
+```json
+{
+  "architect": { "adapter": "claude", "enabled": ["claude"] }
+}
+```
+
+The optional `enabled` list accepts registered adapter IDs in display order.
+Include the default adapter exactly once. Omitting the list enables all
+registered adapters. Changing the list leaves existing subjects attached
+to their original adapters.
+
 The console uses the configured default architect for new subjects. Each
 subject records its architect and model. Changing the default or rotating
 a native session preserves that choice. Older subjects without a recorded

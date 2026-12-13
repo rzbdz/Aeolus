@@ -1,3 +1,4 @@
+import { Quotas, type Quota } from "./quota.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
@@ -9,7 +10,12 @@ import {
   type Config,
 } from "../core/config.ts";
 import { Store, type Subject, type Run } from "../core/db.ts";
-import { adapters, type Outcome, type Spec } from "./harness.ts";
+import {
+  adapters,
+  enabledAdapters,
+  type Outcome,
+  type Spec,
+} from "./harness.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
 import { due, finish, rotate, projected } from "./session.ts";
 
@@ -67,11 +73,23 @@ interface Collaboration {
   collect(db: Store, child: Run): void;
 }
 export class Dispatcher {
+  quotas = new Quotas((adapter) =>
+    this.db
+      .active()
+      .some(
+        (r) =>
+          !r.parent &&
+          r.status === "running" &&
+          this.db.subject(r.subject).adapter === adapter,
+      ),
+  );
+  readonly architects: string[];
   db: Store;
   cfg: Config;
   stage?: { accept(text: string): { exchangeId: string }; tick(): void };
   collaboration?: Collaboration;
   constructor(db: Store, cfg: Config) {
+    this.architects = enabledAdapters(cfg).map((a) => a.id);
     this.db = db;
     this.cfg = cfg;
   }
@@ -361,6 +379,9 @@ export class Dispatcher {
     const path = base(r),
       a = this.db.get<Attempt>("attempts", r.attempt!);
     const out = read<Outcome>(path + ".done");
+    const quota = read<Quota>(path + ".quota");
+    if (quota && !r.parent)
+      this.quotas.observe(this.db.subject(r.subject).adapter, quota);
     // A lost attempt may publish a final result after the first reconciliation.
     // Never dispatch a replacement or apply a terminal result twice.
     if (r.status !== "running" && (!awaitingResult(r) || !out)) return;
