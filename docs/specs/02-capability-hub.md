@@ -25,6 +25,9 @@ projects. Clients and the daemon must agree on the state directory.
 | `architect.enabled` | All registered adapters | Ordered IDs for usage checks and eligible architects, including the default |
 | `architect.autoHandoff` | `false` | Allow one [quota handoff](06-execution-policy.md#quota-handoff) per run |
 | `architect.model` | Omitted | Optional model argument passed to the native CLI |
+| `modules.mainstage.enabled` | `true` | Start the Pi console service |
+| `modules.quota.enabled` | `true` | Collect usage and permit quota checks |
+| `modules.delegation.enabled` | `true` | Generate assignment rules and start delegated work |
 | `models` | Omitted | Main console model settings |
 | `executors` | `{}` | Map of aliases to [foreground commands](06-execution-policy.md) |
 | `timeoutMs` | 900000 | Worker attempt timeout in milliseconds |

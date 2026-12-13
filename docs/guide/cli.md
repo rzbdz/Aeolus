@@ -77,7 +77,8 @@ command receipts, snapshots, and event streaming.
 
 ## Inspect architect quota
 
-Run `./bin/aeolus quota` with the daemon running or press `Space u` in
+With the [quota module](configuration.md#enable-built-in-modules) enabled,
+run `./bin/aeolus quota` with the daemon running or press `Space u` in
 the terminal. The usage panel shows remaining capacity and time until
 reset. Each architect's header shows how long ago its quota was last
 queried or reported. Reading cached data leaves that timestamp unchanged.

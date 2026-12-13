@@ -45,6 +45,38 @@ Codex resumes the same thread for follow-ups. During an active turn,
 additional messages steer that turn. Check the receipt before resending
 a message that arrived during startup or completion.
 
+## Enable built-in modules
+
+Existing configurations keep their behavior. Merge the following example
+into `config.json` to use a single architect and turn off usage checks and
+delegation. Keep your existing `models` settings for the console.
+
+```json
+{
+  "architect": { "adapter": "claude", "enabled": ["claude"] },
+  "modules": {
+    "mainstage": { "enabled": true },
+    "quota": { "enabled": false },
+    "delegation": { "enabled": false }
+  }
+}
+```
+
+Each module above defaults to enabled. [Restart the daemon](#apply-and-verify)
+after changing the file. The switches have the following effects.
+
+| Disabled module | Behavior |
+| --- | --- |
+| `mainstage` | New subjects cannot start. Existing subjects still accept direct replies. |
+| `quota` | Usage polling, the `Space u` shortcut, and automatic transfers stop. Direct requests still work. |
+| `delegation` | New attempts omit assignment rules. Running children can finish. Queued children cannot launch and their parents receive a failure for review. |
+
+Keep using `architect.enabled` to select providers. [Automatic handoff](#automatic-quota-handoff)
+requires both `architect.autoHandoff` and the quota module. A transfer still
+awaiting verification stops if either setting is disabled during a restart.
+The underlying CLI retains its native access. These settings control
+coordination features and do not sandbox the CLI.
+
 ## Configure the main console
 
 Create `~/.config/aeolus/config.json`. To keep settings elsewhere, set

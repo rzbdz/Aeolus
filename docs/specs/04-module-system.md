@@ -1,20 +1,55 @@
-# Architect adapter contract
+# Built-in modules and architect adapters
 
 Aeolus coordinates native coding tools. Each architect adapter translates
 between the worker and a particular CLI. The CLI owns its model interaction,
 project tools, session format, and handling of live input.
 
+## Service lifecycle
+
+`src/bootstrap/daemon.ts` turns [configuration](../guide/configuration.md#enable-built-in-modules)
+into a list of services. Each declares its dependencies and a factory.
+The bootstrap checks for duplicate names, missing dependencies and cycles
+before opening resources. It starts providers before consumers and uses
+Cordis to inject services and dispose them in dependency order. Only
+bootstrap code imports Cordis. Its exact prerelease version is pinned.
+
+Storage, the architect catalog, sessions, recovery, dispatch and transport
+are required. A startup failure rolls back previously mounted services.
+The console, quota, handoff and delegation are optional. A failed optional
+service is reported on stderr and its dependent services cannot start.
+Transport opens after the configured services have been processed.
+Configuration errors fail startup. Built-ins run in the daemon trust
+boundary and changes require a restart.
+
+The quota service cancels outstanding native probes on shutdown. Recovery
+can finish an existing child even when the delegation service is absent.
+Workers own their native CLI processes independently of the daemon.
+No service container or database connection crosses the worker boundary.
+
 ## Register an adapter
 
-Implement `ArchitectAdapter` in `src/adapters/` and add it to the registry
-in `src/control/harness.ts`. Registration is static. A configuration file
-selects an adapter by ID and cannot load arbitrary implementation code.
+Create `src/modules/architects/<id>/` with a default export in `index.ts`
+that satisfies `ArchitectModule` from `src/contracts/architect.ts`.
+Keep protocol handling in `adapter.ts` and native usage parsing and
+queries in `quota.ts`. Register a lazy factory once in the `builtins` list
+in `src/modules/architects/index.ts`. Use a literal module path. Configuration
+selects IDs and cannot supply code paths. Factories load synchronously
+and their import graph must support synchronous loading.
+
+New subjects and usage checks follow `architect.enabled`. Omission selects
+every registered ID. A subject created earlier can still load its own
+adapter on demand. Each worker resolves only the adapter for its attempt.
 
 - Use a unique ID. Registration rejects duplicates and invocation rejects an
   unknown ID.
 - Declare `liveAppend` only when the process can accept further commands on
   the open stream. Declare `resume` only for tools that can reopen a native
   session. The registry rejects unsupported resume requests.
+- Implement `readQuota(config, signal)` with a bounded, cancellable lookup.
+  Return an unknown state when evidence is insufficient. Keep account
+  details out of the normalized quota result.
+- Honor `spec.delegation` when generating instructions. Include relevant
+  settings in `sessionKey` if the native thread holds immutable instructions.
 - Implement `open(spec)` to return the executable, argument vector, input
   encoder, line decoder, and cancellation signal. Keep per-invocation state
   out of the shared registry.
@@ -25,6 +60,8 @@ line, `read(line)` returns an update or ignores an unrelated record.
 | Update | Meaning |
 | --- | --- |
 | `receipt` | A command ID and its queued, started, completed, rejected, or unknown state |
+| `session` | Native session identifier for recovery |
+| `quota` | Normalized observation and an optional explicit rejection flag |
 | `progress` | Informational text for the activity view |
 | `reply` | An outcome and any command IDs that can be attributed to it |
 

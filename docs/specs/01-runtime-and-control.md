@@ -15,7 +15,7 @@ The store uses SQLite in WAL mode. It persists subjects, runs, attempts,
 native inputs, session history, console exchanges, transcript entries,
 command receipts, and events. Nested transactions use savepoints. Read the
 schema in `src/core/db.ts` and the console summary definition in
-`src/mainstage/context.ts` before changing storage.
+`src/modules/mainstage/context.ts` before changing storage.
 
 A successful command receipt identifies an accepted action. Check the run
 and its inputs for execution and delivery outcomes. See the
