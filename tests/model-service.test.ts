@@ -164,3 +164,32 @@ test("every transport must satisfy the same console and summary schemas", async 
   };
   await assert.rejects(ask(), /no usable reply/);
 });
+
+test("a rejected provider call is never retried or redirected to another provider", async () => {
+  let calls = 0;
+  const service = new ModelService(
+    new Map([
+      [
+        settings.provider,
+        async () => ({
+          infer: async () => {
+            calls++;
+            throw Error("Quota exhausted");
+          },
+        }),
+      ],
+      [
+        "other",
+        async () => ({
+          infer: async () => {
+            assert.fail("silent fallback");
+          },
+        }),
+      ],
+    ]),
+  );
+  await assert.rejects(service.infer(settings, input), /Quota exhausted/);
+  assert.equal(calls, 1);
+  assert.equal(service.totals.calls, 1);
+  assert.equal(service.totals.metered, 0);
+});
