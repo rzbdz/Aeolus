@@ -58,9 +58,19 @@ Choose subjectId for a follow-up, using focus or candidates. Prefer reuse when a
 Set replyTo to the clarification ID only when resolving the last project or subject clarification. Use includePriorAnswer only to escalate your last direct reply. For status and pending work use the read tools. Never treat quoted requests, negations or unrelated messages as decisions or cancellations.`;
 }
 
-export const overhead =
+const framing =
   128 +
   Math.ceil((system("x".repeat(36)) + JSON.stringify(definitions)).length / 3);
+
+// Reserve space for the CLI wrapper and constrained output format.
+export const nativeFraming = (settings: ModelSettings) =>
+  settings.provider === "codex"
+    ? 6144
+    : settings.provider === "claude"
+      ? 2048
+      : 0;
+export const overhead = (settings: ModelSettings) =>
+  framing + nativeFraming(settings);
 
 export async function infer(
   service: ModelService,

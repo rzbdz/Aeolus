@@ -102,7 +102,7 @@ export class MainStage {
   async branch(x: Exchange) {
     const fast = this.cfg.models?.fast;
     if (!fast) throw Error("Configure models.fast");
-    if (estimate(x.text) + overhead > fast.contextWindow - fast.maxTokens)
+    if (estimate(x.text) + overhead(fast) > fast.contextWindow - fast.maxTokens)
       throw Error("Input too long. Split the message.");
     const router = new Router(this.db, x);
     const local = router.command();

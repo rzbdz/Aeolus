@@ -79,7 +79,9 @@ export class ModelService {
 
 export function createModelService() {
   return new ModelService(
-    new Map([
+    new Map<string, () => Promise<ModelProvider>>([
+      ["codex", async () => (await import("./native/codex.ts")).codex],
+      ["claude", async () => (await import("./native/claude.ts")).claude],
       [
         "openai-compatible",
         async () => (await import("./openai-compatible/index.ts")).pi,

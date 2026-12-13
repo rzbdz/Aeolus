@@ -1,7 +1,7 @@
 import { summaryLimit } from "../../contracts/architect.ts";
 import type { Store } from "../../core/db.ts";
 import type { ModelSettings } from "../../core/models.ts";
-import { infer, overhead } from "./inference.ts";
+import { infer, overhead, nativeFraming } from "./inference.ts";
 import type { ModelService } from "../models/index.ts";
 import type { Exchange } from "./types.ts";
 
@@ -90,7 +90,7 @@ export class History {
     previous: Exchange[],
     hints: string,
   ) {
-    const fixed = overhead + estimate(x.text) + estimate(hints);
+    const fixed = overhead(model) + estimate(x.text) + estimate(hints);
     const budget = model.contextWindow - model.maxTokens;
     if (fixed > budget)
       throw Error("Input exceeds the fast model context. Split the message.");
@@ -106,7 +106,7 @@ export class History {
       const history = [summary, ...rows.map((r) => r.line), hints]
         .filter(Boolean)
         .join("\n");
-      const used = overhead + estimate(x.text) + estimate(history);
+      const used = overhead(model) + estimate(x.text) + estimate(history);
       if (used < model.threshold || !rows.length) {
         if (used > budget)
           throw Error("Insufficient context. Split the message.");
@@ -152,7 +152,8 @@ export class History {
   ) {
     let { through, eventThrough } = state;
     const source = [JSON.stringify({ summary: state.summary })];
-    let remaining = budget - estimate(source[0]) - 160;
+    const frame = 160 + nativeFraming(model);
+    let remaining = budget - estimate(source[0]) - frame;
     for (const r of rows) {
       const cost = estimate(r.line) + 1;
       if (cost > remaining && source.length > 1) break;
@@ -169,14 +170,14 @@ export class History {
       if (r.event) eventThrough = r.seq;
       else through = r.seq;
     }
-    if (estimate(source.join("\n")) + 160 > budget)
+    if (estimate(source.join("\n")) + frame > budget)
       throw Error("Summary exceeds the fast model window");
     const result = await infer(this.models, model, source.join("\n"));
     // A provider can ignore the output cap. Never advance the cursor if the
     // next compression would not even fit this summary and its framing.
     if (
       result.name !== "direct" ||
-      estimate(JSON.stringify({ summary: result.text })) + 160 >= budget
+      estimate(JSON.stringify({ summary: result.text })) + frame >= budget
     )
       throw Error("Invalid summary");
     this.db.tx(() => {
