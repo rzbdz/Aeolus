@@ -1,5 +1,6 @@
+import { executors } from "../executors/index.ts";
 import type { Run, Store } from "../../core/db.ts";
-import { id, type Config } from "../../core/config.ts";
+import { home, id, type Config } from "../../core/config.ts";
 import { preparePolicy } from "./policy.ts";
 import type { Outcome } from "../../contracts/architect.ts";
 import { finish } from "../sessions/index.ts";
@@ -42,13 +43,38 @@ export const collaboration = {
       finish(db, parent, "waiting", parent.question);
       return;
     }
+    const options = cfg.executors[executor];
+    const adapter = executors.get(options);
+    const binding = executors.binding(executor, options, home);
+    const previous =
+      task.resume && parent.child ? db.run(parent.child) : undefined;
+    if (
+      task.resume &&
+      (!adapter.resumable ||
+        !previous?.executorSession ||
+        previous.parent !== parent.id ||
+        previous.status !== "completed" ||
+        previous.category !== task.category ||
+        previous.executorBinding !== binding)
+    ) {
+      parent.questionId = id();
+      parent.question =
+        "No matching completed executor session to resume. Specify a fresh task or cancel.";
+      finish(db, parent, "waiting", parent.question);
+      return;
+    }
     parent.consecutiveHandoffs = (parent.consecutiveHandoffs ?? 0) + 1;
     const child: Run = {
-      id: id(),
+      id: task.jobId ?? id(),
       subject: parent.subject,
       parent: parent.id,
       category: task.category,
       executor,
+      executorBinding: binding,
+      executorSession: adapter.resumable
+        ? (previous?.executorSession ?? id())
+        : undefined,
+      executorResume: task.resume,
       status: "queued",
       text: task.task,
     };

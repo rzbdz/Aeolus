@@ -1,3 +1,4 @@
+import { stdio } from "../../delegation/bridge.ts";
 import { codexQuota } from "./quota.ts";
 import { createHash } from "node:crypto";
 import type {
@@ -55,9 +56,21 @@ export const codex: ArchitectAdapter = {
         outcome,
       };
     }
+    const args = ["app-server", "--listen", "stdio://"];
+    if (spec.tool) {
+      const server = stdio(spec.tool);
+      args.push(
+        "-c",
+        "mcp_servers.aeolus.command=" + JSON.stringify(server.command),
+        "-c",
+        "mcp_servers.aeolus.args=" + JSON.stringify(server.args),
+        "-c",
+        "mcp_servers.aeolus.required=true",
+      );
+    }
     return {
       bin: "codex",
-      args: ["app-server", "--listen", "stdio://"],
+      args,
       cancel: "SIGTERM",
       bind(send, notify) {
         write = send;

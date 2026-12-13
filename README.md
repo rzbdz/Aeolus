@@ -18,7 +18,8 @@ running when you close the terminal.
   Aeolus serializes writers in overlapping workspaces, including separate
   directories in the same Git checkout.
 - **Optional delegation.** The architect can work directly or hand a task
-  to a configured command, then review its report before continuing.
+  through MCP to Pi Coding Agent or a configured command, then review
+  the report before continuing.
 - **Persistent history.** Reconnect to inspect progress, answer pending
   questions, or resume a conversation after its native session rotates.
 
@@ -31,6 +32,7 @@ before starting new work. You can enable both architects.
 > Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
 > `danger-full-access` and approval policy `never`. Both can run commands
 > and modify files with your account's permissions without asking first.
+> Delegated executors also run with your account's permissions.
 > Use a trusted environment and review the
 > [trust boundary](docs/ARCHITECTURE.md#trust-boundary).
 
@@ -42,7 +44,7 @@ before starting new work. You can enable both architects.
 | [Configuration](docs/guide/configuration.md) | Configure models, credentials, and local storage |
 | [Terminal](docs/guide/terminal.md) | Navigate subjects, pin tabs, and copy text |
 | [Command line](docs/guide/cli.md) | Submit tasks, inspect runs, and manage the daemon |
-| [Delegation](docs/guide/delegation.md) | Register commands and assign categories of work |
+| [Delegation](docs/guide/delegation.md) | Configure Pi or a command and assign work categories |
 | [Updates and recovery](docs/guide/maintenance.md) | Check versions, update a checkout, and recover interrupted work |
 
 ## Development

@@ -24,9 +24,6 @@ A small diff can have a large impact. Take particular care with permissions, dat
 Use the assignments below for other work. You may handle unassigned work directly. Honor explicit delegation requests even for minor changes.
 Include the goal, constraints, and acceptance checks. Review existing results and finish only outstanding work. Report any required executor that is unavailable.`;
 const generated = "- code · " + assignment.scope + " → " + assignment.executor;
-const delegate = JSON.stringify({
-  delegate: { category: "code", task: "verify" },
-});
 const requests: any[] = [];
 let append: () => void;
 let release: (() => void) | undefined;
@@ -63,7 +60,7 @@ function reply(res: ServerResponse, model: string, index: number) {
           }
         : {
             type: "text_delta",
-            text: index === 1 ? delegate : "response-" + index,
+            text: "response-" + index,
           },
     },
     { type: "content_block_stop", index: 0 },
@@ -195,7 +192,7 @@ async function attempt(resume: boolean) {
   if (!resume) {
     assert.deepEqual(
       results.map((e) => e.result),
-      [delegate, "response-2"],
+      ["response-1", "response-2"],
     );
     assert.deepEqual(results[1].user_message_uuids, ids.slice(1));
     assert(
@@ -204,9 +201,8 @@ async function attempt(resume: boolean) {
           (e) => e.command_uuid === ids[1] && e.state === "started",
         ),
     );
-    const { category } = JSON.parse(results[0].result).delegate;
-    assert.equal(assignments[category].executor, "worker-a");
-    assert(generated.endsWith("→ " + assignments[category].executor));
+    assert.equal(assignment.executor, "worker-a");
+    assert(generated.endsWith("→ " + assignment.executor));
   } else {
     assert.deepEqual(
       results.map((e) => e.result),
@@ -244,7 +240,7 @@ try {
   for (const file of files)
     assert.equal(readFileSync(file, "utf8"), projectRule);
   console.log(
-    "PASS: loopback Claude full access, project rules, resume, instructions, queued follow-ups across delegation and Read, merged results",
+    "PASS: loopback Claude full access, project rules, resume, instructions, queued follow-ups across responses and Read, merged results",
   );
 } finally {
   server.close();

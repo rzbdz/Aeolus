@@ -7,7 +7,7 @@ Install one or both native CLIs and authenticate each one you enable.
 | --- | --- |
 | Start project work from the console or `aeolus ask` | A fast model and the configured architect CLI on `PATH` |
 | Continue an existing subject directly | The architect CLI associated with that subject |
-| Delegate an assignment to a command | An executor alias and [delegation rules](delegation.md) |
+| Delegate work to Pi or a command | An executor alias and [delegation rules](delegation.md) |
 
 ## Configure the architect
 
@@ -107,9 +107,9 @@ your provider. The endpoint must support OpenAI Chat Completions and
 }
 ```
 
-Aeolus constructs the Pi model from this file. The console always uses
-`fast`. The optional `reasoning` role is reserved for future use. It does
-not provide automatic fallback.
+The console uses `fast` exclusively. The `reasoning` role is reserved for
+future modules. [Pi executors](delegation.md#use-pi-coding-agent) have
+independent model settings and credentials in their own agent directories.
 
 The nested `contextWindow` controls the console model. Set the top-level
 `contextWindow` and `rotateAfterTurns` separately to adjust when the

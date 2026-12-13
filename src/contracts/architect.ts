@@ -3,7 +3,13 @@ import type { Config } from "../core/config.ts";
 import type { Run } from "../core/db.ts";
 
 export const summaryLimit = 320;
+export type DelegationTool = {
+  file: string;
+  categories: string[];
+  jobId: string;
+};
 export type Spec = {
+  tool?: DelegationTool;
   adapter: string;
   trackQuota?: boolean;
   delegation?: boolean;
@@ -29,7 +35,12 @@ export type Outcome = {
   usage?: unknown;
   context?: number;
   question?: string;
-  delegate?: { category: string; task: string };
+  delegate?: {
+    category: string;
+    task: string;
+    resume?: boolean;
+    jobId?: string;
+  };
   commandIds?: string[];
   replies?: { commandIds: string[]; text: string }[];
 };

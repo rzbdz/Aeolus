@@ -29,7 +29,7 @@ projects. Clients and the daemon must agree on the state directory.
 | `modules.quota.enabled` | `true` | Collect usage and permit quota checks |
 | `modules.delegation.enabled` | `true` | Generate assignment rules and start delegated work |
 | `models` | Omitted | Main console model settings |
-| `executors` | `{}` | Map of aliases to [foreground commands](06-execution-policy.md) |
+| `executors` | `{}` | Map of aliases to [executor settings](../guide/delegation.md) |
 | `timeoutMs` | 900000 | Worker attempt timeout in milliseconds |
 | `rotateAfterTurns` | 10 | Architect turn threshold for rotation |
 | `contextWindow` | 64000 | Estimated architect context capacity in tokens |
@@ -64,12 +64,13 @@ The console uses `fast` exclusively. Configuring `reasoning` does not enable
 fallback. The daemon resolves a named key from its environment first, then
 from a private regular file named `credentials.env`. A configured but missing
 key causes inference to fail. The dispatcher removes configured model key
-variables from the worker environment. Other environment variables and
-readable files may still be accessible to a worker.
+variables from the worker environment. Pi executors use their private agent
+directories for provider settings and authentication. Other environment
+variables and readable files may still be accessible to a worker.
 
 ## Capability boundaries
 
 The console receives a fixed set of proposal tools. Project tools come from
-the selected architect CLI. The executor registry supplies named commands.
+the selected architect CLI. The executor registry resolves configured aliases.
 Configuration does not install plugins or grant isolation. See the
 [adapter contract](04-module-system.md) for how each boundary is enforced.

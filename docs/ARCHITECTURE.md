@@ -49,8 +49,9 @@ by ID.
 
 The dispatcher creates or resumes a subject, checks the workspace, and
 records the attempt before launching a worker. A running architect can
-receive additional input through its native stream. If it delegates, the
-parent releases the workspace before the child starts. A successful child
+receive additional input through its native stream. An attempt-scoped
+MCP server can stage a single assignment. The parent releases the workspace
+before the selected executor starts. A successful child
 returns a report for review. The [handoff protocol](specs/08-orchestration.md)
 describes how the daemon keeps those steps separate.
 
@@ -83,6 +84,8 @@ A directory alone cannot distinguish two subjects in the same checkout.
 | `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |
 | `src/modules/delegation/policy.ts` | Assignment rules and instruction generation | [Execution policy](specs/06-execution-policy.md) |
 | `src/server`, `src/daemon.ts` | Local API and event stream | [Event delivery](specs/07-event-delivery.md) |
+| `src/modules/executors` | Executor catalog, command adapter and Pi Coding Agent | [Delegation](guide/delegation.md) |
+| `src/modules/delegation/mcp.ts` | Per-attempt MCP tool | [Tool protocol](specs/04-module-system.md#delegation-tool) |
 | `src/modules/delegation/index.ts` | Child scheduling and parent review | [Orchestration](specs/08-orchestration.md) |
 | `src/core/config.ts`, `src/control/dispatcher.ts` | Canonical paths and writer exclusion | [Workspaces](specs/09-workspaces.md) |
 

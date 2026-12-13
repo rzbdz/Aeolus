@@ -371,6 +371,33 @@ os.waitpid(member,0)
   }
 });
 
+test("reject unknown categories, missing aliases and repeated tasks before scheduling", async () => {
+  const { db, d, r, close } = fixture();
+  const { collaboration } = await import("../src/modules/delegation/index.ts");
+  try {
+    const submit = () => {
+      collaboration.delegate(
+        db,
+        r,
+        { category: "code", task: "fix  this" },
+        d.cfg,
+      );
+      assert.equal(r.status, "waiting");
+      assert.equal(r.child, undefined);
+      return r.question!;
+    };
+    r.policy = { required: false, targets: {}, instructions: "" };
+    assert.match(submit(), /unavailable/);
+    r.policy.targets.code = "missing";
+    assert.match(submit(), /unavailable/);
+    d.cfg.executors.missing = { command: "/bin/false", args: [] };
+    r.history = [JSON.stringify(["code", "fix this"])];
+    assert.match(submit(), /already delegated/);
+  } finally {
+    close();
+  }
+});
+
 test("pause an unbroken chain before another handoff and keep large histories rotatable", async () => {
   const { db, s, d, r, close } = fixture();
   const { collaboration } = await import("../src/modules/delegation/index.ts");
