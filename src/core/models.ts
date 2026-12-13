@@ -3,6 +3,7 @@ import { parseEnv } from "node:util";
 import { join } from "node:path";
 
 export type ModelConfig = {
+  provider?: string;
   api?: "openai-completions";
   model: string;
   baseUrl: string;
@@ -21,6 +22,7 @@ export type ModelSettings = Pick<
 > & {
   contextWindow: number;
   maxTokens: number;
+  provider: string;
   threshold: number;
   retain: number;
   key: () => string | undefined;
@@ -34,6 +36,11 @@ function resolveModel(dir: string, m: ModelConfig): ModelSettings {
     (m.api !== undefined && m.api !== "openai-completions")
   )
     throw Error("Invalid model or API type");
+  const provider = m.provider === undefined ? "openai-compatible" : m.provider;
+  if (provider !== "openai-compatible")
+    throw Error(
+      "Unsupported model provider. Use openai-compatible. Native subscription routing is unavailable.",
+    );
   const url = new URL(m.baseUrl);
   if (
     url.username ||
@@ -98,6 +105,7 @@ function resolveModel(dir: string, m: ModelConfig): ModelSettings {
     return Object.hasOwn(env, name) ? env[name] : undefined;
   };
   return {
+    provider,
     model: m.model,
     baseUrl: m.baseUrl,
     apiKeyEnv: name,
