@@ -23,13 +23,13 @@ running when you close the terminal.
 - **Persistent history.** Reconnect to inspect progress, answer pending
   questions, or resume a conversation after its native session rotates.
 
-Aeolus is in development for single-user Linux environments. The Pi-powered
+Aeolus is in development for single-user Linux environments. The
 console routes project requests to Claude Code or Codex CLI. Configure
 [a fast model and at least one architect](docs/guide/configuration.md)
 before starting new work. You can enable both architects.
 
 > [!WARNING]
-> Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
+> Project architects run Claude Code with `bypassPermissions` and Codex CLI with
 > `danger-full-access` and approval policy `never`. Both can run commands
 > and modify files with your account's permissions without asking first.
 > Delegated executors also run with your account's permissions.
@@ -87,7 +87,7 @@ the system and links to the component specifications. See the
 
 - [x] Load native architect adapters through a shared [module contract](docs/specs/04-module-system.md).
 - [x] [Configure built-in services](docs/guide/configuration.md#enable-built-in-modules) independently.
-- [ ] Support [native console model providers](docs/specs/10-model-providers.md) without a separate API endpoint.
+- [x] Support [native console model providers](docs/specs/10-model-providers.md) without a separate API endpoint.
 - [ ] Let modules declare their capabilities and required permissions.
 - [ ] Allow authorized modules to use the configured reasoning model.
 

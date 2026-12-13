@@ -25,7 +25,7 @@ projects. Clients and the daemon must agree on the state directory.
 | `architect.enabled` | All registered adapters | Ordered IDs for usage checks and eligible architects, including the default |
 | `architect.autoHandoff` | `false` | Allow one [quota handoff](06-execution-policy.md#quota-handoff) per run |
 | `architect.model` | Omitted | Optional model argument passed to the native CLI |
-| `modules.mainstage.enabled` | `true` | Start the Pi console service |
+| `modules.mainstage.enabled` | `true` | Start the console and model service |
 | `modules.quota.enabled` | `true` | Collect usage and permit quota checks |
 | `modules.delegation.enabled` | `true` | Generate assignment rules and start delegated work |
 | `models` | Omitted | Main console model settings |
@@ -40,13 +40,11 @@ window are independent.
 
 ## Model roles
 
-The optional `provider` field defaults to `openai-compatible`. This is
-the only accepted provider. The daemon rejects other provider names
-before resolving an endpoint or fetching credentials. The
-[native designs](10-model-providers.md#configuration-contract) remain
-unavailable.
+The optional `provider` field defaults to `openai-compatible`. The
+[native clients](10-model-providers.md#native-provider-requirements) use
+a full model identifier and reject endpoint and API credential fields.
 
-Each configured role takes a `model` identifier and `baseUrl`. The supported
+Each endpoint role takes a `model` identifier and `baseUrl`. The supported
 API is `openai-completions`. Use an endpoint compatible with Chat Completions
 and the `max_tokens` field. URLs cannot contain credentials, a query, or a
 fragment. HTTP is accepted only for loopback hosts.

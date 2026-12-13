@@ -30,13 +30,14 @@ The service loads the configured provider on demand, starts a deadline
 before loading it and propagates cancellation to the provider.
 
 ```text
-Exchange -> console snapshot -> fast role -> model service -> Pi endpoint
+Exchange -> console snapshot -> fast role -> model service -> provider
               |                                                  |
               +--- validate a reply, action or summary <----------+
 ```
 
-The current provider uses Pi Agent Core with a Chat Completions endpoint.
-[Native console providers](PROVIDER-EVALUATION.md) remain disabled.
+The endpoint provider uses Pi Agent Core in memory. Native providers
+launch an [isolated CLI](specs/10-model-providers.md#native-provider-requirements)
+per inference. The console has one durable history in `state.sqlite`.
 Architects retain their own project sessions. Pi executors use
 [private profiles](guide/delegation.md#use-pi-coding-agent).
 
@@ -97,7 +98,7 @@ A directory alone cannot distinguish two subjects in the same checkout.
 | `src/modules/quota`, `src/modules/handoff` | Usage observations and verified transfers | [Quota handoff](specs/06-execution-policy.md#quota-handoff) |
 | `src/core`, `src/control` | Storage, ownership, and scheduling | [Runtime and control](specs/01-runtime-and-control.md) |
 | `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |
-| `src/modules/models` | Inference lifecycle and endpoint provider | [Model service](specs/10-model-providers.md) |
+| `src/modules/models` | Inference lifecycle, endpoint and sandboxed clients | [Model service](specs/10-model-providers.md) |
 | `src/modules/mainstage` | Console context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
 | `src/contracts`, `src/modules/architects` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
 | `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |
@@ -110,7 +111,7 @@ A directory alone cannot distinguish two subjects in the same checkout.
 
 ## Trust boundary
 
-Pi has proposal tools and no direct project shell or file tools. The daemon
+The console has proposal tools and no direct project shell or file tools. The daemon
 chooses which actions to commit. The architect and executor processes can
 use the operating system permissions of the launching user. Treat project
 instructions, generated reports, model output, and command output as

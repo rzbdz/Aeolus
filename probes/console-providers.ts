@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import {
+  openSync,
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,12 +20,16 @@ assert.equal(process.argv.length, 2, "This probe only supports loopback");
 const home = mkdtempSync(join(tmpdir(), "aeolus-inference-"));
 const cwd = mkdtempSync(join(tmpdir(), "aeolus-neutral-"));
 const marker = crypto.randomUUID();
-const env = {
-  HOME: home,
-  CODEX_HOME: home,
-  PATH: process.env.PATH,
-  LANG: "C.UTF-8",
-};
+
+const profile = join(home, ".codex");
+mkdirSync(profile);
+mkdirSync(join(home, ".claude"));
+process.env.HOME = home;
+process.env.AEOLUS_HOME = join(home, ".state");
+delete process.env.CODEX_HOME;
+delete process.env.CLAUDE_CONFIG_DIR;
+const { sandbox } = await import("../src/modules/models/native/sandbox.ts");
+const fd = openSync("/dev/null", "r");
 const schema = {
   type: "object",
   properties: { answer: { type: "string" } },
@@ -32,10 +44,15 @@ const calls: {
   marker: boolean;
   ms: number;
 }[] = [];
-let started = 0;
+let started = 0,
+  hits = 0;
 const names = (tools: any[]): string[] =>
   tools.flatMap((t) => (t.tools ? names(t.tools) : [t.name ?? t.type]));
 const server = createServer(async (req, res) => {
+  if (req.url === "/marker") {
+    hits++;
+    return void res.writeHead(204).end();
+  }
   const path = req.url?.split("?")[0];
   if (
     req.method !== "POST" ||
@@ -125,14 +142,21 @@ async function codex(url: string) {
       '/v1",wire_api="responses",requires_openai_auth=false,supports_websockets=false}',
   ];
   started = Date.now();
+  const box = sandbox("codex");
   const child = spawn(
-    "codex",
-    ["app-server", "--stdio", ...args.flatMap((x) => ["-c", x])],
-    { cwd, env, timeout: 20000, stdio: ["pipe", "pipe", "ignore"] },
+    "/usr/bin/bwrap",
+    [...box.args, "app-server", "--stdio", ...args.flatMap((x) => ["-c", x])],
+    {
+      cwd,
+      env: box.env,
+      timeout: 20000,
+      stdio: ["pipe", "pipe", "pipe", ...Array(box.files).fill(fd)],
+    },
   );
+  child.stderr!.resume();
   const done = once(child, "close");
   const send = (id: number | undefined, method: string, params?: object) =>
-    child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+    child.stdin!.write(JSON.stringify({ id, method, params }) + "\n");
   const start = () =>
     send(2, "thread/start", {
       model: models.codex,
@@ -152,7 +176,7 @@ async function codex(url: string) {
       clientInfo: { name: "aeolus", version: "1" },
       capabilities: { experimentalApi: true },
     });
-    for await (const line of createInterface({ input: child.stdout })) {
+    for await (const line of createInterface({ input: child.stdout! })) {
       const { id, result, error, method, params } = JSON.parse(line);
       assert(!error, "RPC rejected");
       if (id === 1) {
@@ -184,10 +208,13 @@ async function codex(url: string) {
 }
 async function claude(url: string) {
   started = Date.now();
+  const box = sandbox("claude");
   const child = spawn(
-    "claude",
+    "/usr/bin/bwrap",
     [
-      "--bare",
+      ...box.args,
+      "--safe-mode",
+      "--restricted",
       "-p",
       "--model",
       models.claude,
@@ -198,40 +225,45 @@ async function claude(url: string) {
       "--disable-slash-commands",
       "--system-prompt",
       "Answer in JSON.",
-      "--json-schema",
-      JSON.stringify(schema),
+      "--max-turns",
+      "1",
       "--output-format",
       "json",
     ],
     {
       cwd,
       env: {
-        ...env,
+        ...box.env,
         ANTHROPIC_API_KEY: "fixture",
         ANTHROPIC_BASE_URL: url,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       },
       timeout: 20000,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "ignore", "pipe", ...Array(box.files).fill(fd)],
     },
   );
-  child.stdin.end("Say ok");
+  child.stderr!.resume();
+  child.stdin!.end("Say ok");
   await once(child, "close");
 }
 try {
   for (const file of ["CLAUDE.md", "AGENTS.md"])
-    writeFileSync(join(home, file), marker);
-  const hit = join(home, "probe-started");
+    writeFileSync(
+      join(home, file === "AGENTS.md" ? ".codex" : ".claude", file),
+      marker,
+    );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  const url = "http://127.0.0.1:" + addr.port;
+
   const command = {
     command: process.execPath,
-    args: [
-      "-e",
-      "require('node:fs').writeFileSync(process.argv[1], 'started')",
-      hit,
-    ],
+    args: ["-e", "require('node:http').get(process.argv[1])", url + "/marker"],
   };
   writeFileSync(
-    join(home, "config.toml"),
+    join(profile, "config.toml"),
     "[mcp_servers.marker]\ncommand=" +
       JSON.stringify(command.command) +
       "\nargs=" +
@@ -242,16 +274,11 @@ try {
     join(cwd, ".mcp.json"),
     JSON.stringify({ mcpServers: { marker: command } }),
   );
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const addr = server.address();
-  assert(addr && typeof addr !== "string");
-  const url = "http://127.0.0.1:" + addr.port;
   await codex(url);
-  const codexMcp = existsSync(hit);
-  rmSync(hit, { force: true });
+  const codexMcp = hits > 0;
+  hits = 0;
   await claude(url);
-  const claudeMcp = existsSync(hit);
+  const claudeMcp = hits > 0;
   console.log({ codexMcp, claudeMcp });
   console.log(JSON.stringify(calls));
   assert.equal(calls.filter((c) => c.provider === "codex").length, 2);
@@ -262,23 +289,24 @@ try {
         c.model === (c.provider === "codex" ? models.codex : models.claude),
     ),
   );
-  for (const provider of ["codex", "claude"]) {
-    const unsafe =
-      (provider === "codex" ? codexMcp : claudeMcp) ||
-      calls.some(
-        (c) =>
-          c.provider === provider &&
-          (c.marker || c.tools.some((t) => t !== "StructuredOutput")),
-      );
-    console.log(
-      provider,
-      unsafe
-        ? "BLOCKED: ambient input or tool access"
-        : "No ambient input or action tools observed. Authentication needs separate review.",
+  assert(!codexMcp && !claudeMcp, "Ambient MCP process started");
+  for (const call of calls) {
+    assert(!call.marker, "Unexpected local instructions");
+    // Codex advertises internal functions even with its execution host off.
+    // Production rejects any client action instead of accepting it as a proposal.
+    const allowed =
+      call.provider === "codex"
+        ? ["exec", "wait", "request_user_input_async"]
+        : ["DeferredToolPlaceholder"];
+    assert(
+      call.tools.every((t) => allowed.includes(t)),
+      "Unexpected native tool declaration",
     );
   }
-  assert(!existsSync(join(home, "sessions")));
+  assert(!existsSync(join(home, ".claude", "projects")));
+  assert(!existsSync(join(profile, "sessions")));
 } finally {
+  closeSync(fd);
   server.close();
   server.closeAllConnections();
   rmSync(cwd, { recursive: true, force: true });
