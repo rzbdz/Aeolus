@@ -40,6 +40,10 @@ window are independent.
 
 ## Model roles
 
+The following fields apply to v0.1.1. The proposed
+[provider settings](10-model-providers.md#configuration-contract) are
+reserved for future work.
+
 Each configured role takes a `model` identifier and `baseUrl`. The supported
 API is `openai-completions`. Use an endpoint compatible with Chat Completions
 and the `max_tokens` field. URLs cannot contain credentials, a query, or a

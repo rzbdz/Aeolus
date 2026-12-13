@@ -26,6 +26,10 @@ can finish an existing child even when the delegation service is absent.
 Workers own their native CLI processes independently of the daemon.
 No service container or database connection crosses the worker boundary.
 
+The proposed [model service](10-model-providers.md#request-and-ownership-boundaries)
+would be a dependency of the console. A provider would have no access
+to an architect's project tools or session state.
+
 ## Register an adapter
 
 Create `src/modules/architects/<id>/` with a default export in `index.ts`

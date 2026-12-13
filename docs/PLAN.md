@@ -29,6 +29,22 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 | Add a new architect | Implement and register an adapter in the source tree. |
 | Recover an ambiguous external action | Check the process and project state before deciding whether to retry. |
 
+## Proposed v0.1.2 work
+
+The goal is to let a user route work through a supported native login
+without a separate API account. The [model provider specification](specs/10-model-providers.md)
+defines the boundary. Native provider availability remains unverified.
+
+1. Review each vendor's authentication, permitted use and billing rules.
+2. Run isolated [proofs of concept](PROBES.md#console-provider-evaluation)
+   for eligible candidates and record accuracy, latency, usage and isolation.
+3. Define the role resolver and provider contract around the measured needs.
+4. Move the current Pi endpoint path behind the contract. Preserve existing
+   settings and rerun routing, compaction and concurrency tests.
+5. Add only native providers that pass the evaluation, one at a time.
+6. Verify fresh setup, upgrades and failure messages. Update the user
+   guide with supported configurations and publish the test results.
+
 ## Possible extensions
 
 Future work may improve recovery diagnostics and parallel

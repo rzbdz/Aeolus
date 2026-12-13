@@ -22,6 +22,23 @@ Local daemon -------------------------------- SQLite
           Architect CLI or executor
 ```
 
+## Proposed console inference boundary
+
+In v0.1.1 the console calls Pi directly. The
+[v0.1.2 model provider design](specs/10-model-providers.md) keeps the
+conversation, routing rules and history in the console. A model service
+would select a transport for each role. Only the inference step changes.
+
+```text
+Console snapshot -> fast -> model service -> one configured provider
+Console validator <- answer, proposed action or summary <------+
+```
+
+A native provider may share an account with an architect. It must keep
+its process permissions, temporary turns and model selection independent.
+Architects retain their own project sessions. Pi executors continue to
+use [private profiles](guide/delegation.md#use-pi-coding-agent).
+
 ## Startup and shutdown
 
 The daemon assembles [built-in modules](specs/04-module-system.md) once per

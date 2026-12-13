@@ -131,3 +131,27 @@ A failed provider request must not replay a turn. Session handoffs retain
 user constraints and the most recent outcome before fitting earlier
 evidence into the remaining space. These checks measure request behavior,
 not real provider billing.
+
+## Console provider evaluation
+
+This is the proposed v0.1.2 evaluation plan. No native console probe ships
+in v0.1.1. Compare candidates against the current Pi endpoint path using
+the same synthetic requests and the [provider contract](specs/10-model-providers.md).
+Check permitted use and authentication first. Use local fixtures by
+default. Require explicit approval for each live run, including subscription
+calls. Never include those runs in the normal suite or CI.
+
+| Check | Evidence required |
+| --- | --- |
+| Setup | Record CLI version, requested and resolved model IDs and authentication mode. Test missing login, an unavailable model, a shorthand alias and a conflicting API key. |
+| Routing | Score direct answers, adjacent path text, quoted paths, ambiguous targets, same-project tasks, follow-ups and status requests by expected action and exact target. Stop before any project dispatch. |
+| Isolation | Use a disposable project with marker instructions and a test MCP server. Verify no project reads, tool invocations, extra session entries or inherited architect instructions. |
+| Concurrency | Delay one request, finish another first, then cancel a third. Check response ownership and confirm the next turn sees only committed history. |
+| Compaction | Force a summary while work is pending. Verify bounded input, one shared compaction, preserved late results and an unchanged cursor on failure. |
+| Recovery | Exercise malformed or repeated proposals, process exit, expiry, timeout, exhaustion, restart and late replies. Require zero unintended actions and zero automatic paid retries. |
+| Performance | Report sample size, cold startup, warm end-to-end median and p95 latency, input and output tokens and observed quota changes. Mark unavailable metrics as unknown. |
+
+Publish the results and known limitations for each candidate before
+selecting a transport. Compare latency and accuracy with the baseline
+separately. Any wrong-project dispatch, credential exposure or unexpected
+billing path blocks release regardless of aggregate accuracy.
