@@ -61,11 +61,21 @@ from its entry point to the component that owns the decision.
 
 ## Verify the change
 
-Add a regression test for each fixed behavior. Exercise success, rejection
-and cleanup. Test interruption and ordering where work overlaps. Run the
-focused case first, then the affected suites from the [test matrix](docs/development/testing.md).
+Add or extend automated tests for every new feature in the same commit.
+Cover the expected behavior, boundary cases, failures and cleanup. Add a
+regression test for each bug fix. Test interruption and ordering where work
+overlaps. Run the focused case first, then the affected suites from the
+[test matrix](docs/development/testing.md).
 Check actual test counts, skips and coverage gaps. A green command that
 selected zero cases provides no evidence.
+
+Review [CI](.github/workflows/ci.yml) for every feature or behavior change.
+Confirm the relevant jobs discover and run the new offline tests and have
+the required tools, dependencies and build steps. If coverage or setup is
+missing, update the workflow and test matrix in the same change and follow
+the [CI verification rules](.github/AGENTS.md). Leave existing workflows
+unchanged when they already cover the change. Document any checks that
+require a separate environment.
 
 For terminal changes, exercise the built client as well as the state machine.
 For client changes, distinguish fixtures, real binaries with loopback
