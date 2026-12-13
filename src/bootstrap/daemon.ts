@@ -18,6 +18,7 @@ type Services = {
   quota: NonNullable<Dispatcher["quotas"]>;
   handoff: NonNullable<Dispatcher["handoffs"]>;
   delegation: NonNullable<Dispatcher["collaboration"]>;
+  models: import("../modules/models/index.ts").ModelService;
   mainstage: NonNullable<Dispatcher["stage"]>;
   transport: { close(): void };
 };
@@ -108,12 +109,22 @@ export function daemonServices(cfg: Config): Service[] {
   if (cfg.modules?.mainstage?.enabled !== false)
     services.push(
       define(
+        "models",
+        [],
+        async () =>
+          (await import("../modules/models/index.ts")).createModelService(),
+        { optional: true, stop: (models) => models.stop() },
+      ),
+      define(
         "mainstage",
-        ["dispatcher", "storage"],
-        async ({ dispatcher, storage }) => {
+        ["dispatcher", "storage", "models"],
+        async ({ dispatcher, storage, models }) => {
           const { MainStage } = await import("../modules/mainstage/queue.ts");
-          return (dispatcher.stage = new MainStage(storage, cfg, (path, b) =>
-            dispatcher.action(path, b, true),
+          return (dispatcher.stage = new MainStage(
+            storage,
+            cfg,
+            (path, b) => dispatcher.action(path, b, true),
+            models,
           ));
         },
         { optional: true },

@@ -103,3 +103,64 @@ test("cold startup is inside the deadline, with no retries or model substitution
   );
   assert.equal(count, 2);
 });
+
+test("every transport must satisfy the same console and summary schemas", async () => {
+  const { infer } = await import("../src/modules/mainstage/inference.ts");
+  const requests: ModelRequest[] = [];
+  let result: ModelResult = response;
+  const service = new ModelService(
+    new Map([
+      [
+        settings.provider,
+        async () => ({
+          infer: async (_, request) => {
+            requests.push(request);
+            return result;
+          },
+        }),
+      ],
+    ]),
+  );
+  const ask = () =>
+    infer(service, settings, "inspect", "turn", "bounded history");
+  const compact = () => infer(service, settings, "prefix");
+  assert.deepEqual(await compact(), { name: "direct", text: "summary" });
+  assert.equal(requests[0].kind, "summary");
+  assert.deepEqual(requests[0].tools, []);
+  assert.equal(requests[0].history, "");
+  result = {
+    ...response,
+    output: { call: { name: "subject_list", arguments: {} } },
+  };
+  await assert.rejects(compact(), /Unexpected/);
+  assert.deepEqual(await ask(), { name: "subject_list" });
+  assert.equal(requests[2].kind, "turn");
+  assert.equal(requests[2].history, "bounded history");
+  assert.equal(requests[2].tools.length, 7);
+  for (const call of [
+    { name: "__proto__", arguments: {} },
+    { name: "exec", arguments: {} },
+    { name: "subject_list", arguments: { extra: "unexpected" } },
+    {
+      name: "dispatch_to_subject",
+      arguments: {
+        exchangeId: "turn",
+        newTopic: { title: "ok", executor: "evil" },
+      },
+    },
+    { name: "cancel_run", arguments: { exchangeId: 1, subjectId: "other" } },
+  ]) {
+    result = { ...response, output: { call } };
+    await assert.rejects(ask(), /Unexpected|Invalid/);
+  }
+  result = { ...response, output: { text: " " } };
+  await assert.rejects(ask(), /no usable reply/);
+  result = {
+    ...response,
+    output: {
+      text: "ambiguous",
+      call: { name: "subject_list", arguments: {} },
+    },
+  };
+  await assert.rejects(ask(), /no usable reply/);
+});

@@ -76,3 +76,14 @@ export class ModelService {
     }
   }
 }
+
+export function createModelService() {
+  return new ModelService(
+    new Map([
+      [
+        "openai-compatible",
+        async () => (await import("./openai-compatible/index.ts")).pi,
+      ],
+    ]),
+  );
+}

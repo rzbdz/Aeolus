@@ -1,7 +1,8 @@
 import { estimate, History } from "./context.ts";
 import type { Store } from "../../core/db.ts";
 import { id, type Config } from "../../core/config.ts";
-import { infer, overhead } from "./pi/index.ts";
+import { infer, overhead } from "./inference.ts";
+import { createModelService } from "../models/index.ts";
 import { compile } from "./compiler.ts";
 import { Router, type Plan } from "./router.ts";
 import type { Exchange } from "./types.ts";
@@ -19,11 +20,18 @@ export class MainStage {
   cfg: Config;
   action: Action;
   history: History;
-  constructor(db: Store, cfg: Config, action: Action) {
+  private readonly models: ReturnType<typeof createModelService>;
+  constructor(
+    db: Store,
+    cfg: Config,
+    action: Action,
+    models = createModelService(),
+  ) {
     this.db = db;
     this.cfg = cfg;
     this.action = action;
-    this.history = new History(db);
+    this.models = models;
+    this.history = new History(db, models);
     db.tx(() => {
       // Original per-directory summaries overlap; rebuild from the raw ledger.
       // Preserve subject links but never import launch paths or profile names.
@@ -105,7 +113,7 @@ export class MainStage {
       router.previous,
       router.hints(),
     );
-    const result = await infer(fast, x.text, x.id, history);
+    const result = await infer(this.models, fast, x.text, x.id, history);
     return router.resolve(result);
   }
   merge(exchangeId: string, plan: Plan) {

@@ -996,7 +996,7 @@ test("a stalled fast model is aborted with no dispatch or automatic retry", asyn
     expire();
     const reply = await f.done(key);
     assert.equal(reply.kind, "failed");
-    assert.match(reply.answer!, /Fast model request failed/);
+    assert.match(reply.answer!, /Console inference timed out/);
     assert.equal(f.requests.length, 1);
     assert.equal(f.actions.length, 0);
   } finally {
