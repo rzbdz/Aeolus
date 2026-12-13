@@ -19,9 +19,14 @@ cannot settle a newer question.
 
 ## Serial handoff
 
-1. The architect returns a category and a task, then exits. The daemon
-   resolves the category against the run's captured assignments.
-2. The parent enters `delegated`. The daemon records the child run and the
+1. The architect calls [`delegate`](04-module-system.md#delegation-tool).
+   A private, exclusive file holds one request per attempt. The MCP server
+   returns without waiting for execution. The worker checks the request
+   after the architect exits and its process group drains. A conflicting
+   question or extra input requires review. A failed or cancelled attempt
+   cannot authorize a new child.
+2. The daemon checks the captured assignments and the executor binding.
+   The parent enters `delegated`. The daemon records the child run and the
    parent link together. The parent holds no writer reservation at this
    point, so the child can acquire the same checkout.
 3. The child executes in the subject directory. A successful report queues

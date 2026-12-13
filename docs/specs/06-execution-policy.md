@@ -1,7 +1,7 @@
 # Execution policy
 
 The architect can work directly. Optional assignments tell it when to hand
-work to a named command. The adapter appends these instructions to the
+work to a named executor. The adapter appends these instructions to the
 native prompt. The architect retains its native tool permissions even when
 delegation is required.
 

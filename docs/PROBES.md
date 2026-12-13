@@ -69,6 +69,28 @@ requires tmux. Rebuild the debug binary before running them.
 - The pane test starts a separate tmux server on a temporary socket. It
   checks movement between three panes with each sidebar open and closed.
 
+## Native MCP delegation
+
+Install Claude Code or Codex CLI and Pi Coding Agent. The probes below
+start the actual CLIs with temporary homes and loopback responses. They
+verify MCP job IDs, a revision in the same private Pi session, workspace
+release and two reviews. No console model is called.
+
+```sh
+node probes/delegation.ts claude
+node probes/delegation.ts codex
+```
+
+For a paid test, obtain explicit approval, set `AEOLUS_PROBE_PI_DIR`
+to a trusted Pi agent directory and append `--allow-live` to one of
+these commands. The probe copies the profile's `settings.json`,
+`models.json` and `auth.json` when available into temporary private
+state. Use a self-contained profile. The probe does not load console
+models or copy existing sessions. Pi edits a disposable project and
+writes regression tests. The architect model remains on loopback.
+The probe runs independent checks on the changes and verifies a marker
+from the original session. These probes are outside the default test suite.
+
 ## Native CLI compatibility
 
 Run `pnpm probe` with the Claude Code CLI on `PATH`. The probe starts the

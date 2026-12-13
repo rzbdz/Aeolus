@@ -1,13 +1,67 @@
 # Delegating project work
 
 By default, the architect can carry out a request directly. Add assignments
-when you want a particular command to handle a category of work. The
+when you want a particular executor to handle a category of work. The
 architect supplies the task and reviews the resulting report.
 
 > [!IMPORTANT]
 > Assignments are prompt instructions. Even when delegation is required,
 > the architect retains its native tool permissions. Only configure commands
 > you trust to run with your account's permissions.
+
+## Use Pi Coding Agent
+
+Install the `pi` CLI on the daemon's `PATH`. The native integration has
+been tested with Pi 1.9.1. Register only the adapter in `config.json`.
+
+```json
+{
+  "executors": {
+    "worker-a": { "adapter": "pi" }
+  }
+}
+```
+
+Configure each alias in its own Pi agent directory. Use the same state
+root as the daemon. Replace `PROVIDER` and `MODEL_ID` with the identifiers
+for your provider.
+
+```sh
+agent="${AEOLUS_HOME:-$HOME/.local/state/aeolus}/executors/pi/worker-a"
+mkdir -p -m 700 "$agent"
+pi --agent-dir "$agent" auth login PROVIDER
+pi --agent-dir "$agent" --list-models
+```
+
+Set the following fields in that directory's `settings.json`.
+
+```json
+{
+  "defaultProvider": "PROVIDER",
+  "defaultModel": "MODEL_ID"
+}
+```
+
+For a custom endpoint, define the provider and its models in Pi's
+`models.json` in the same directory. Pi manages credentials in `auth.json`.
+Keep credential files private (mode 0600). Aeolus never generates or
+rewrites these files. The executor requires both settings and does not
+resolve console model roles. Changing the selected provider, model or
+contents of `models.json` invalidates a pending execution or revision.
+Then [assign a category](#assign-a-category).
+
+The adapter sets both `--agent-dir` and `--session-dir` and disables
+extensions, skills, nested MCP servers and prompt templates. The
+executor runs in the subject's checkout. The private directory separates
+configuration and history but does not sandbox file or command access.
+A child remains part of its parent subject. Its private transcript does
+not appear in the normal Pi session picker or console model history.
+
+A fresh task gets a new session. For a revision, the architect can request
+`resume: true` for the most recent completed child in the same parent run
+and category. The executor configuration must still match. A failed
+resume does not silently start over. Keep private session files for as
+long as you need to resume or inspect them.
 
 ## Register a command
 
@@ -53,7 +107,7 @@ That setting requires at least one assignment.
 
 ## Follow a handoff
 
-Restart the daemon after changing the command registry. In the console,
+Restart the daemon after changing executor settings. In the console,
 send the project path and a task in the configured category. Use `Space f`
 to follow the handoff or `./bin/aeolus status` to inspect the parent and
 child runs.

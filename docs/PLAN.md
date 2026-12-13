@@ -15,7 +15,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
   manual or automatic rotation at a safe boundary.
 - Built-in modules for the console, quota tracking and delegation, with
   opt-in handoff after verified exhaustion.
-- Optional serial delegation to a configured foreground command. The
+- Serial MCP delegation to Pi Coding Agent or a foreground command. The
   architect can review a result and request another handoff.
 - Independent project work where workspace keys do not conflict.
 

@@ -85,7 +85,7 @@ The worker starts a turn and routes live input through `turn/steer` with
 the expected turn ID. A matching steer response acknowledges acceptance.
 The adapter also checks the user message ID before reporting completion.
 An ambiguous delivery requires review. Only final agent messages can
-request delegation or ask a question.
+ask a question. Delegation uses the MCP tool.
 
 The CLI owns the thread ID. A mismatched resume fails before submission.
 Changed delegation rules rotate the thread at the next run boundary.
@@ -105,17 +105,33 @@ The report is displayed in full. The optional conclusion for
 [console history](03-mainstage.md#history) must fit in 320 Unicode code
 points and should omit file contents, tool logs and private data.
 
-For a question or a delegation, the
-architect returns a single JSON object with one of these shapes.
+For a question the architect returns a single JSON object.
 
 ```json
 {"question":"Which compatibility target should I use?"}
 ```
 
-```json
-{"delegate":{"category":"code","task":"Fix the parser and verify the regression test."}}
-```
+## Delegation tool
 
-An invalid control object is an error. The daemon resolves the category
-against the run's [assignments](06-execution-policy.md). Recheck the native
-stream format when upgrading the CLI.
+An architect with assignments receives an Aeolus stdio MCP server for
+that attempt. Claude Code loads it through `--mcp-config`. Codex receives
+process-local `mcp_servers.aeolus` overrides. Global CLI settings stay
+unchanged. A final text response containing a delegation object is invalid.
+
+The `delegate` tool accepts an assigned `category`, a nonempty `task` of
+at most 32,000 characters and an optional boolean `resume`. The tool
+cannot select an executable, workspace, session ID or provider. It returns
+a reserved job ID and `staged` immediately after recording the request.
+The architect should end its turn. The daemon schedules the child once
+the worker confirms a clean exit. See [serial handoff](08-orchestration.md#serial-handoff).
+
+## Executor modules
+
+Implement `ExecutorModule` from `src/contracts/executor.ts` and register
+the implementation in `src/modules/executors/index.ts`. Each module
+validates its settings, declares resume support and builds the foreground
+invocation from its alias settings, run and state root. The executor
+interface has no access to console model configuration. A module can
+fingerprint its own settings to prevent a revision from switching models.
+The built-in command adapter also
+accepts existing aliases without an explicit `adapter` field.
