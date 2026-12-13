@@ -10,7 +10,7 @@ import {
   type Receipt,
   type Invocation,
   type Update,
-} from "./harness.ts";
+} from "../modules/architects/index.ts";
 import { identity } from "../core/config.ts";
 
 export async function runWorker(base: string, spec: Spec, open = architect) {
@@ -162,8 +162,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   }
   function handle(event: Update) {
     if (event.type === "quota") {
-      limitRejected =
-        spec.adapter === "claude" && event.quota.state === "exhausted";
+      limitRejected = event.rejected === true;
       publish(".quota", event.quota);
       return;
     }

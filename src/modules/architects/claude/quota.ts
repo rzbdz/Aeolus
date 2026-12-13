@@ -1,61 +1,44 @@
-type Window = {
-  observedAt?: number;
-  usedPercent?: number;
-  resetsAt?: number;
-  minutes?: number;
-};
-export type Quota = {
-  state: "available" | "exhausted" | "unknown";
-  checkedAt: number;
-  windows: Window[];
-};
-export const unknown = (): Quota => ({
-  state: "unknown",
-  checkedAt: Date.now(),
-  windows: [],
-});
+import { probe } from "../probe.ts";
+import type { Config } from "../../../core/config.ts";
+import { unknown, window, type Quota } from "../../../contracts/quota.ts";
+const control = (id: string, subtype: string) =>
+  JSON.stringify({
+    type: "control_request",
+    request_id: id,
+    request: { subtype },
+  }) + "\n";
 
-function window(used: unknown, reset: unknown, minutes: unknown): Window[] {
-  const usedPercent =
-    typeof used === "number" && used >= 0 && used <= 100 ? used : undefined;
-  const resetsAt =
-    typeof reset === "number" && Number.isSafeInteger(reset) && reset > 0
-      ? reset
-      : undefined;
-  if (usedPercent === undefined && resetsAt === undefined) return [];
-  return [
-    {
-      usedPercent,
-      resetsAt,
-      minutes: typeof minutes === "number" && minutes > 0 ? minutes : undefined,
-    },
-  ];
-}
-
-export function codexQuota(data: any): Quota {
-  const bucket = data?.rateLimitsByLimitId?.codex ?? data?.rateLimits;
-  const windows = [bucket?.primary, bucket?.secondary].flatMap((w) =>
-    window(w?.usedPercent, w?.resetsAt, w?.windowDurationMins),
-  );
-  const allowed = data?.ordinaryUsageAllowed;
-  // A reset timestamp or rounded percentage cannot prove that access has returned.
-  const blocked =
-    allowed === false ||
-    bucket?.spendControlReached === true ||
+export function readClaude(cfg: Config, timeout = 8000) {
+  let ready = false;
+  return probe(
+    cfg,
+    "claude",
     [
-      "rate_limit_reached",
-      "workspace_owner_credits_depleted",
-      "workspace_member_credits_depleted",
-      "workspace_owner_usage_limit_reached",
-      "workspace_member_usage_limit_reached",
-    ].includes(bucket?.rateLimitReachedType);
-  return {
-    state: blocked ? "exhausted" : allowed === true ? "available" : "unknown",
-    checkedAt: Date.now(),
-    windows,
-  };
+      "-p",
+      "--verbose",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+    ],
+    timeout,
+    control("init", "initialize"),
+    (e) => {
+      const response = e?.response;
+      if (
+        e?.type !== "control_response" ||
+        response?.request_id !== (ready ? "quota" : "init")
+      )
+        return;
+      if (response.subtype !== "success") return unknown();
+      if (ready) return claudeUsage(response.response);
+      ready = true;
+      return control("quota", "get_usage");
+    },
+  );
 }
-
 export function claudeQuota(info: any): Quota {
   const q = unknown();
   const mins =

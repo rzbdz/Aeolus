@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.ts";
-import { enabledAdapters } from "./harness.ts";
+import { Architects } from "../modules/architects/index.ts";
 import type { Store, Subject, Run, Entry } from "../core/db.ts";
 import { rotate, projected, confirmedRequests } from "./session.ts";
 import { base, read } from "./inputs.ts";
@@ -8,6 +8,10 @@ import type { Quotas, Quota } from "./quota.ts";
 // Only the availability read is asynchronous. The dispatcher rechecks current
 // run, cancellation and workspace ownership on every tick before committing.
 export class Handoffs {
+  private catalog: Architects;
+  constructor(catalog = new Architects()) {
+    this.catalog = catalog;
+  }
   private checks = new Map<string, boolean>();
   prune(active: Run[]) {
     for (const key of this.checks.keys())
@@ -33,7 +37,7 @@ export class Handoffs {
       this.checks.delete(r.id);
       return true;
     }
-    const to = enabledAdapters(cfg).find((a) => a.id !== from)?.id;
+    const to = this.catalog.enabled(cfg).find((a) => a.id !== from)?.id;
     if (!to) throw Error("Quota exhausted. No other architect is enabled.");
     if (quotas.current(to).state === "unknown" && !this.checks.has(r.id)) {
       this.checks.set(r.id, false);

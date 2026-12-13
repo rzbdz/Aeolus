@@ -1,9 +1,6 @@
-import type { Quota } from "./quota-data.ts";
+import type { Quota } from "./quota.ts";
 import type { Config } from "../core/config.ts";
-import { readClaude, readCodex } from "./quota-probe.ts";
-import { codex } from "../adapters/codex.ts";
 import type { Run } from "../core/db.ts";
-import { claude } from "../adapters/claude.ts";
 
 export type Spec = {
   adapter: string;
@@ -36,7 +33,7 @@ export type Outcome = {
 export type Receipt =
   "queued" | "started" | "completed" | "unknown" | "rejected";
 export type Update =
-  | { type: "quota"; quota: Quota }
+  | { type: "quota"; quota: Quota; rejected?: boolean }
   | { type: "receipt"; id: string; state: Receipt }
   | { type: "session"; id: string }
   | { type: "progress"; text: string }
@@ -73,18 +70,6 @@ export function registry(...modules: ArchitectAdapter[]) {
     return { ...adapter.open(spec), live: adapter.capabilities.liveAppend };
   };
 }
-export const adapters = [
-  { ...claude, readQuota: readClaude },
-  { ...codex, readQuota: readCodex },
-];
-
-export function enabledAdapters(cfg: Config) {
-  const ids = cfg.architect?.enabled;
-  if (!ids) return adapters;
-  return ids.map((id) => {
-    const adapter = adapters.find((a) => a.id === id);
-    if (!adapter) throw Error("Unknown architect adapter: " + id);
-    return adapter;
-  });
+export interface ArchitectModule extends ArchitectAdapter {
+  readQuota(cfg: Config): Promise<Quota>;
 }
-export const architect = registry(...adapters);

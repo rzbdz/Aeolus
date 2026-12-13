@@ -1,19 +1,16 @@
-import { codexQuota } from "../control/quota-data.ts";
+import { codexQuota } from "./quota.ts";
 import { createHash } from "node:crypto";
-import type { ArchitectAdapter, Outcome, Update } from "../control/harness.ts";
-import { decode, protocol } from "./protocol.ts";
+import type {
+  ArchitectAdapter,
+  Outcome,
+  Update,
+} from "../../../contracts/architect.ts";
+import { decode, protocol } from "../protocol.ts";
 
 const threadId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const developerRules = (instructions?: string) =>
   [instructions, protocol].filter(Boolean).join("\n\n");
-const frame = (value: unknown) => JSON.stringify(value) + "\n";
-const request = (id: string, method: string, params: unknown) =>
-  frame({ id, method, params });
-export const initialize = () =>
-  request("init", "initialize", {
-    clientInfo: { name: "aeolus", version: "1" },
-  });
-export const initialized = () => frame({ method: "initialized" });
+import { request, initialize, initialized, frame } from "./protocol.ts";
 const text = (value: string) => [{ type: "text", text: value }];
 
 export const codex: ArchitectAdapter = {

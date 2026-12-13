@@ -1,4 +1,4 @@
-import type { Outcome } from "../control/harness.ts";
+import type { Outcome } from "../../contracts/architect.ts";
 
 export const protocol = [
   'When you need user input, return only {"question":"Question"}',

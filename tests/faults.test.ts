@@ -442,7 +442,7 @@ test("a missing Codex executable preserves the original question for another ans
   const { db, d, r, s, close } = fixture();
   try {
     const { runWorker } = await import("../src/control/worker.ts");
-    const { architect } = await import("../src/control/harness.ts");
+    const { architect } = await import("../src/modules/architects/index.ts");
     const questionId = id();
     Object.assign(r, { questionId, question: "Proceed?", answer: "yes" });
     db.put("runs", r);
@@ -470,7 +470,7 @@ test("a missing Codex executable preserves the original question for another ans
 
 test("thread-bound instructions rotate only at the next run boundary", async (t) => {
   const { db, d, s, close } = fixture();
-  const { codex } = await import("../src/adapters/codex.ts");
+  const { codex } = await import("../src/modules/architects/codex/adapter.ts");
   const specs: any[] = [];
   const fake = Object.assign(new EventEmitter(), {
     stdin: Object.assign(new EventEmitter(), {
@@ -516,7 +516,7 @@ test("invalid control JSON advances the native baseline on a resumed Codex turn"
     s.nativeUsage = { input_tokens: 10 };
     db.put("subjects", s);
     const { runWorker } = await import("../src/control/worker.ts");
-    const { architect } = await import("../src/control/harness.ts");
+    const { architect } = await import("../src/modules/architects/index.ts");
     const lines = [
       { id: "init", result: {} },
       { id: "thread", result: { thread: { id: s.session } } },

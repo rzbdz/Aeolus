@@ -1,19 +1,18 @@
 import type { Config } from "../core/config.ts";
-import { enabledAdapters } from "./harness.ts";
-import { unknown, type Quota } from "./quota-data.ts";
-export { readClaude, readCodex } from "./quota-probe.ts";
-export {
-  codexQuota,
-  claudeQuota,
-  claudeUsage,
-  type Quota,
-} from "./quota-data.ts";
+import { Architects } from "../modules/architects/index.ts";
+import { unknown, type Quota } from "../contracts/quota.ts";
+export type { Quota } from "../contracts/quota.ts";
 
 export class Quotas {
   private values = new Map<string, Quota>();
   private pending = new Map<string, Promise<void>>();
   private active: (adapter: string) => boolean;
-  constructor(active: (adapter: string) => boolean = () => false) {
+  private catalog: Architects;
+  constructor(
+    active: (adapter: string) => boolean = () => false,
+    catalog = new Architects(),
+  ) {
+    this.catalog = catalog;
     this.active = active;
   }
   // Rolling updates can omit a window. Keep only unexpired evidence from the same account view.
@@ -51,7 +50,7 @@ export class Quotas {
     return q;
   }
   async refresh(cfg: Config, only?: string, automatic = false) {
-    const adapters = enabledAdapters(cfg);
+    const adapters = this.catalog.enabled(cfg);
     await Promise.all(
       adapters.map(async ({ id: adapter, readQuota }) => {
         if (only !== undefined && adapter !== only) return;

@@ -12,11 +12,10 @@ import {
 } from "../core/config.ts";
 import { Store, type Subject, type Run } from "../core/db.ts";
 import {
-  adapters,
-  enabledAdapters,
+  Architects,
   type Outcome,
   type Spec,
-} from "./harness.ts";
+} from "../modules/architects/index.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
 import { due, finish, rotate, projected } from "./session.ts";
 
@@ -74,7 +73,10 @@ interface Collaboration {
   collect(db: Store, child: Run): void;
 }
 export class Dispatcher {
-  quotas = new Quotas((adapter) =>
+  private catalog: Architects;
+  quotas: Quotas;
+  private handoffs: Handoffs;
+  private active = (adapter: string) =>
     this.db
       .active()
       .some(
@@ -82,16 +84,18 @@ export class Dispatcher {
           !r.parent &&
           r.status === "running" &&
           this.db.subject(r.subject).adapter === adapter,
-      ),
-  );
+      );
   readonly architects: string[];
-  private handoffs = new Handoffs();
+
   db: Store;
   cfg: Config;
   stage?: { accept(text: string): { exchangeId: string }; tick(): void };
   collaboration?: Collaboration;
-  constructor(db: Store, cfg: Config) {
-    this.architects = enabledAdapters(cfg).map((a) => a.id);
+  constructor(db: Store, cfg: Config, catalog = new Architects()) {
+    this.catalog = catalog;
+    this.quotas = new Quotas(this.active, catalog);
+    this.handoffs = new Handoffs(catalog);
+    this.architects = catalog.enabled(cfg).map((a) => a.id);
     this.db = db;
     this.cfg = cfg;
   }
@@ -155,7 +159,7 @@ export class Dispatcher {
           active = this.db.active().find((r) => r.subject === key && !r.parent);
           s = this.db.subject(key);
         }
-        if (active) return append(this.db, active, text, notify);
+        if (active) return append(this.db, active, text, notify, this.catalog);
       }
       return this.db.enqueue(s, text, notify);
     }
@@ -309,10 +313,7 @@ export class Dispatcher {
     worker.unref();
   }
   private plan(r: Run, s: Subject) {
-    if (
-      !adapters.some((a) => a.id === s.adapter) ||
-      workspace(s.cwd).key !== s.key
-    )
+    if (!this.catalog.has(s.adapter) || workspace(s.cwd).key !== s.key)
       throw Error("Configuration or workspace changed");
     const executor =
       r.executor && Object.hasOwn(this.cfg.executors, r.executor)
@@ -322,9 +323,7 @@ export class Dispatcher {
     const instructions = r.parent
       ? undefined
       : this.collaboration?.prepare(r, this.cfg);
-    const sessionKey = adapters
-      .find((a) => a.id === s.adapter)
-      ?.sessionKey?.(instructions);
+    const sessionKey = this.catalog.get(s.adapter).sessionKey?.(instructions);
     if (
       !r.parent &&
       !r.attempt &&

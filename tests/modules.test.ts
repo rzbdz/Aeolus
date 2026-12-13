@@ -58,3 +58,59 @@ test("optional failures are isolated, required failures roll back and consumers 
   await assert.rejects(mount([store, { ...failure, optional: false }]), /boom/);
   assert.equal(log.length, 5);
 });
+
+import {
+  Architects,
+  type ArchitectModule,
+  type Spec,
+} from "../src/modules/architects/index.ts";
+import type { Config } from "../src/core/config.ts";
+
+test("architect registration is lazy and independent of the built-in providers", async () => {
+  const stub: ArchitectModule = {
+    id: "sample",
+    capabilities: { resume: true, liveAppend: false },
+    open: () => ({
+      bin: "sample",
+      args: [],
+      input: () => "",
+      read: () => undefined,
+      cancel: "SIGINT",
+    }),
+    readQuota: async () => ({ state: "available", checkedAt: 1, windows: [] }),
+  };
+  let loads = 0;
+  const catalog = new Architects([
+    [
+      "sample",
+      () => {
+        loads++;
+        return stub;
+      },
+    ],
+    [
+      "unused",
+      () => {
+        throw Error("disabled");
+      },
+    ],
+  ]);
+  const cfg = {
+    architect: { adapter: "sample", enabled: ["sample"] },
+  } as Config;
+  assert.deepEqual(catalog.enabled(cfg), [stub]);
+  assert.equal(catalog.open({ adapter: "sample" } as Spec).bin, "sample");
+  assert.equal(loads, 1);
+  assert.throws(
+    () =>
+      new Architects([
+        ["sample", () => stub],
+        ["sample", () => stub],
+      ]),
+    /Duplicate/,
+  );
+  assert.throws(
+    () => new Architects([["other", () => stub]]).get("other"),
+    /mismatch/,
+  );
+});
