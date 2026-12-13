@@ -7,9 +7,10 @@ containing spaces. For example, ask `Review "~/projects/example app" for
 startup failures`. After dispatch, use the subject ID to distinguish related
 tasks in the same directory.
 
-The [proposed model service](10-model-providers.md) would replace the
-direct Pi inference call. All providers must preserve the exchange,
-validation and history rules below.
+The console sends both turns and summaries through the
+[model service](10-model-providers.md). A shared set of strict schemas
+defines proposal tools and validates their returned arguments. The
+router still checks the current exchange and workspace before dispatch.
 
 ## Concurrent exchanges
 

@@ -26,9 +26,11 @@ can finish an existing child even when the delegation service is absent.
 Workers own their native CLI processes independently of the daemon.
 No service container or database connection crosses the worker boundary.
 
-The proposed [model service](10-model-providers.md#request-and-ownership-boundaries)
-would be a dependency of the console. A provider would have no access
-to an architect's project tools or session state.
+The console depends on the [model service](10-model-providers.md#request-and-ownership-boundaries).
+Disabling the console omits both services. The service loads a provider
+on demand and cancels remaining inference on disposal. It keeps aggregate
+timing and usage counters in memory. Providers receive a bounded request
+and role settings. Only the console interprets returned proposals.
 
 ## Register an adapter
 

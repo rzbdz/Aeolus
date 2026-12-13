@@ -9,10 +9,9 @@ Install one or both native CLIs and authenticate each one you enable.
 | Continue an existing subject directly | The architect CLI associated with that subject |
 | Delegate work to Pi or a command | An executor alias and [delegation rules](delegation.md) |
 
-The v0.1.1 console requires a Chat Completions endpoint. Signing in to
-an architect CLI alone enables no console inference. See the
-[proposed native providers](../specs/10-model-providers.md) for the
-planned configuration format.
+Console inference requires a Chat Completions endpoint. A subscription
+login can still run a native architect. See the
+[provider evaluation](../PROVIDER-EVALUATION.md) for current limitations.
 
 ## Configure the architect
 
@@ -87,6 +86,12 @@ coordination features and do not sandbox the CLI.
 Create `~/.config/aeolus/config.json`. To keep settings elsewhere, set
 `AEOLUS_CONFIG` to the full path of the JSON file before starting the daemon.
 Use a dedicated directory outside your project checkouts.
+
+Existing configurations need no changes. You can omit `provider` or
+set it to `openai-compatible` in the development build. Keep it omitted
+when sharing a configuration with v0.1.1. Do not set `provider` to a
+native CLI name. The daemon rejects unsupported values at startup.
+Keep the architect name in `architect.adapter`.
 
 Replace the endpoint, model ID, and token limits with values supported by
 your provider. The endpoint must support OpenAI Chat Completions and
