@@ -65,7 +65,7 @@ export const collaboration = {
     }
     parent.consecutiveHandoffs = (parent.consecutiveHandoffs ?? 0) + 1;
     const child: Run = {
-      id: id(),
+      id: task.jobId ?? id(),
       subject: parent.subject,
       parent: parent.id,
       category: task.category,

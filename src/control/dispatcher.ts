@@ -329,6 +329,14 @@ export class Dispatcher {
     const a: Attempt = { id: id(), run: r.id, started: Date.now() };
     const spec: Spec = {
       commandId: a.id,
+      tool:
+        instructions && r.policy
+          ? {
+              file: base({ ...r, attempt: a.id }) + ".delegate",
+              categories: Object.keys(r.policy.targets),
+              jobId: id(),
+            }
+          : undefined,
       trackQuota: !!this.quotas,
       delegation,
       previousUsage: s.nativeUsage,

@@ -1,5 +1,6 @@
 // A detached worker owns exactly one process group and never opens the database.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { createServer } from "node:net";
 import { writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
@@ -11,6 +12,7 @@ import {
   type Invocation,
   type Update,
 } from "../modules/architects/index.ts";
+import { staged } from "../modules/delegation/bridge.ts";
 import { identity } from "../core/config.ts";
 
 export async function runWorker(base: string, spec: Spec, open = architect) {
@@ -236,6 +238,11 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   }
   if (timer && groupAlive()) signal("SIGKILL");
   clearTimeout(timer);
+  // A native MCP client can exit before its stdio server observes EOF.
+  // Retain the workspace until the entire process group has drained.
+  if (spec.tool && !stopped) {
+    for (let n = 0; n < 40 && groupAlive(); n++) await delay(50);
+  }
   const alive = groupAlive();
   if (spec.executor && output.trim()) outcome = { result: output.trim() };
   if (!pid && !spec.executor) {
@@ -246,6 +253,23 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       if (receipts[id] !== "completed" && receipts[id] !== "rejected")
         receipts[id] = "unknown";
     publish(".inputs", receipts);
+  }
+  if (
+    spec.tool &&
+    existsSync(spec.tool.file) &&
+    outcome &&
+    !outcome.error &&
+    !stopped
+  ) {
+    // A later correction or question may invalidate an earlier handoff.
+    if (outcome.question || replies.length || sent.size > 1) conflict = true;
+    else {
+      try {
+        outcome.delegate = staged(spec.tool);
+      } catch {
+        conflict = true;
+      }
+    }
   }
   const unconfirmed =
     alive ||

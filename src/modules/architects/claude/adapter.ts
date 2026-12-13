@@ -1,3 +1,4 @@
+import { stdio } from "../../delegation/bridge.ts";
 import { claudeQuota } from "./quota.ts";
 import type { ArchitectAdapter } from "../../../contracts/architect.ts";
 import { rules, decode } from "../protocol.ts";
@@ -27,6 +28,11 @@ export const claude: ArchitectAdapter = {
       "--append-system-prompt",
       rules(spec.instructions, spec.delegation),
     ];
+    if (spec.tool)
+      args.push(
+        "--mcp-config",
+        JSON.stringify({ mcpServers: { aeolus: stdio(spec.tool) } }),
+      );
     if (spec.model) args.push("--model", spec.model);
     const seen = new Set<string>();
     const totals: Record<string, number> = {};

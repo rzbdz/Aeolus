@@ -38,16 +38,29 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
  let result="ok "+input
  if(input.includes("long-report"))result=JSON.stringify({report:"Full review "+"x".repeat(5000)+" end of review",summary:"Two fixes recommended."})
  if(input==="ask")result=JSON.stringify({question:"which?"})
- if(input==="develop"||input==="repeat"||input==="missing"||input==="bad")result=JSON.stringify({delegate:{category:input==="missing"?"unknown":"code",task:input}})
- if(input.startsWith("Review ") && input.includes("repeat"))result=JSON.stringify({delegate:{category:"code",task:"repeat"}})
- if(input.startsWith("Review ") && input.includes("develop"))result=JSON.stringify({delegate:{category:"tests",task:"verify"}})
+ let requestTask
+ if(["develop","repeat","missing","bad"].includes(input))requestTask={category:input==="missing"?"unknown":"code",task:input}
+ if(input.startsWith("Review ") && input.includes("repeat"))requestTask={category:"code",task:"repeat"}
+ if(input.startsWith("Review ") && input.includes("develop"))requestTask={category:"tests",task:"verify"}
+ if(requestTask){
+  const index=process.argv.indexOf("--mcp-config");
+  if(index===-1)result=JSON.stringify({delegate:requestTask})
+  else{
+   const server=JSON.parse(process.argv[index+1]).mcpServers.aeolus;
+   const response=JSON.parse(require("node:child_process").execFileSync(process.execPath,[${JSON.stringify(fileURLToPath(new URL("./fixtures/submit.ts", import.meta.url)))},JSON.stringify(server),JSON.stringify(requestTask)],{encoding:"utf8"}));
+   result=response.isError?JSON.stringify({question:"Assignment unavailable"}):"Staged"
+  }
+ }
  setTimeout(()=>{
  log({type:"result",uuid,result,user_message_uuids:[uuid],usage:{output_tokens:5}})
  state("completed")
  }, input==="slow"?1500:input==="block"?30000:30)
 })
 `;
-export async function setup(config?: object) {
+export async function setup(
+  config?: object,
+  environment: NodeJS.ProcessEnv = process.env,
+) {
   const dir = mkdtempSync("/tmp/aeolus-test-");
   mkdirSync(dir + "/config");
   mkdirSync(dir + "/project");
@@ -55,7 +68,7 @@ export async function setup(config?: object) {
     writeFileSync(dir + "/config/config.json", JSON.stringify(config));
   writeFileSync(dir + "/claude", fixture, { mode: 0o700 });
   const env = {
-    ...process.env,
+    ...environment,
     HOME: dir,
     AEOLUS_TEST_SECRET: "private",
     AEOLUS_CONFIG: dir + "/config/config.json",
@@ -101,7 +114,7 @@ export async function setup(config?: object) {
       );
     });
   const until = async (check: (v: any) => boolean) => {
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 320; i++) {
       const v = await api().catch(() => null);
       if (v && check(v)) return v;
       await wait(50);

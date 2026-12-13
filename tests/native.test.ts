@@ -156,7 +156,7 @@ test("Claude rejects malformed controls, ignores foreign sessions and deduplicat
     uuid: "a",
     usage: { input_tokens: 6, output_tokens: 7 },
   };
-  assert.deepEqual(reply(answer)?.delegate, { category: "code", task: "task" });
+  assert.match(reply(answer)?.error!, /Invalid architect/);
   assert.equal(reply(answer), undefined);
   assert.equal(reply({ result: "null" })?.result, "null");
   assert.equal(reply({ is_error: true, subtype: "failed" })?.error, "failed");
@@ -174,14 +174,14 @@ const base=process.argv[1], ids=[];
 const emit=data=>console.log(JSON.stringify(data));
 const receipt=(index,state)=>emit({type:"command_lifecycle",command_uuid:ids[index],state});
 const result=(text,indices)=>emit({type:"result",result:text,user_message_uuids:indices.map(i=>ids[i]),usage:{output_tokens:3}});
-const delegate=JSON.stringify({delegate:{category:"code",task:"task"}});
+const control=JSON.stringify({question:"Which target?"});
 let mode;
 lines.on("line",line=>{
  const {uuid,message}=JSON.parse(line);
  fs.appendFileSync(base+".log",line+"\n");
  const index=ids.push(uuid)-1;
  if(!index)mode=message.content;
- if(mode==="no-ack"){result(delegate,[0]);process.exit(0)}
+ if(mode==="no-ack"){result(control,[0]);process.exit(0)}
  if(mode==="rejected"){receipt(0,"rejected");return}
  receipt(index,"queued");
  if(!index){
@@ -202,7 +202,7 @@ lines.on("line",line=>{
     receipt(1,"rejected");setTimeout(()=>{result("A done",[0]);receipt(0,"completed")},80);return
    }
    if(mode==="merge")return;
-   result(mode==="split"?"first":delegate,[0]);
+   result(mode==="split"?"first":control,[0]);
    receipt(0,"completed");
    if(mode==="lost")process.exit(0);
    return;
