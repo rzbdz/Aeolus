@@ -1,0 +1,24 @@
+# Console exchanges
+
+Own the single logical console, routing proposals, snapshots and compaction.
+Project work starts through the dispatcher. A dispatch receipt can precede
+the project's final result.
+
+- Start independent branches without waiting for earlier inference. Merge once by exchange ID.
+- Build history from preceding exchanges. Never invent a pending result or silently duplicate dependent work.
+- Use the fast role. Keep the console independent of its launch directory.
+- Let the model identify paths and intent. Validate proposed paths against user text and the filesystem. Avoid language-specific suffix lists.
+- Prefer a matching subject for follow-ups. Resolve conflicts and missing targets before starting work.
+- Keep explicit answer and cancellation commands separate from model suggestions.
+- Retain full reports in the ledger. Pass bounded conclusions, direct replies and relevant references to inference.
+- Share in-flight compaction. Advance the settled prefix and late-event cursor only on a valid summary and matching version.
+- Mark interrupted inference on restart without silently resending it.
+
+## Verification
+
+Run `node --test tests/stage-daemon.test.ts tests/fork.test.ts tests/daemon.test.ts`.
+Exercise reversed completion, a gap during compaction, a late report,
+ambiguous follow-ups, adjacent path text and a restart. Inspect the next
+model input as well as the visible transcript.
+
+See the [related guide](../../../docs/specs/03-mainstage.md) and [repository rules](../../../AGENTS.md).

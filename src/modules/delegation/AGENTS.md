@@ -1,0 +1,19 @@
+# Delegation policy and MCP
+
+Compile delegation.yaml into run-scoped instructions and stage a single
+assignment for the worker. The parent architect reviews the outcome.
+
+- Combine fixed guidance with validated categories and configured aliases. Preserve the explicit required-delegation override for minor work.
+- Keep prompt policy distinct from native tool permissions. Do not edit global client files.
+- Offer only assigned categories. Reject client overrides of executor, directory or identity.
+- Stage one job per attempt exclusively and return promptly. Never wait inside MCP for a child that needs the parent's workspace.
+- Revalidate the request in the worker. Wait for parent exit and process group drain before transferring the writer claim.
+- Reject stale, cancelled or conflicting work. Keep delegation out of executor launches.
+
+## Verification
+
+Run `node --test tests/delegation.test.ts tests/mcp.test.ts tests/executors.test.ts`.
+Race two servers, change policy, cancel after staging and verify the
+child report reaches review only after workspace release.
+
+See the [related guide](../../../docs/specs/08-orchestration.md) and [repository rules](../../../AGENTS.md).

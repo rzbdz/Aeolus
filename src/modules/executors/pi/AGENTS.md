@@ -1,0 +1,18 @@
+# Pi Coding Agent executor
+
+Use the installed Pi Coding Agent harness with a private agent directory
+per configured executor alias.
+
+- Read defaultProvider and defaultModel from that alias's settings.json.
+- Never derive executor credentials, model or context settings from console roles.
+- Leave the user's personal Pi directory and the executor profile unchanged by configuration loading.
+- Keep session files scoped to delegated work. Check profile identity before revision.
+- Reject unsupported inline options and incomplete profiles before launching.
+
+## Verification
+
+Run `node --test tests/executors.test.ts tests/delegation.test.ts`.
+Check profile immutability, missing settings and revision continuity.
+For CLI integration follow the [probe rules](../../../../probes/AGENTS.md).
+
+See the [related guide](../../../../docs/guide/delegation.md) and [repository rules](../../../../AGENTS.md).

@@ -1,0 +1,18 @@
+# Claude Code architect
+
+Translate Claude Code's streaming session, control and usage events.
+This adapter runs project work with bypassPermissions.
+
+- Keep session creation distinct from resumption. Ignore events for foreign sessions.
+- Inject current policy once and preserve native tools.
+- Correlate follow-up receipts with the submitted command. A final reply alone cannot acknowledge an input.
+- Deduplicate usage and preserve the meaning of partial rate-limit events.
+- Keep quota reads independent of starting a project turn.
+
+## Verification
+
+Run `node --test tests/native.test.ts tests/quota.test.ts tests/daemon.test.ts`.
+Check malformed controls, foreign session events, repeated usage and
+rejected input while the original turn continues.
+
+See the [related guide](../../../../docs/guide/configuration.md) and [repository rules](../../../../AGENTS.md).

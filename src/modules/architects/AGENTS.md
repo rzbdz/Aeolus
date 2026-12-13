@@ -1,0 +1,19 @@
+# Project architects
+
+Own adapter registration and the common project protocol. Keep native
+behavior in [Claude](claude/AGENTS.md) and [Codex](codex/AGENTS.md).
+
+- Register adapters through the catalog. Keep dispatcher and worker independent of client names.
+- Select from enabled adapters. Preserve a subject's binding across default changes.
+- Scope instructions and MCP registration to the current attempt. Leave user instruction files intact.
+- Use native live input when supported. Distinguish a written frame from accepted input.
+- Normalize usage, failures and terminal evidence. Never execute arbitrary JSON in a reply.
+- Review README permissions when launch flags change.
+
+## Verification
+
+Run `node --test tests/native.test.ts tests/modules.test.ts tests/daemon.test.ts`.
+Verify replacement registration, session continuity, malformed frames,
+rejected follow-ups and cancellation during streaming.
+
+See the [related guide](../../../docs/specs/04-module-system.md) and [repository rules](../../../AGENTS.md).

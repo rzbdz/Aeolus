@@ -1,0 +1,19 @@
+# Runtime modules
+
+Use the [shared contracts](../contracts/AGENTS.md) and register services
+through [bootstrap](../bootstrap/AGENTS.md). Keep optional dependencies explicit.
+
+- Follow [mainstage](mainstage/AGENTS.md) for routing and [models](models/AGENTS.md) for inference.
+- Use [architects](architects/AGENTS.md) for project clients and [sessions](sessions/AGENTS.md) for durable continuity.
+- Keep assignment in [delegation](delegation/AGENTS.md) and launch details in [executors](executors/AGENTS.md).
+- Keep [quota](quota/AGENTS.md) observations separate from [handoff](handoff/AGENTS.md) decisions and [recovery](recovery/AGENTS.md) evidence.
+- Use lazy registration where supported. A disabled adapter must not launch or probe.
+- Give background work a shutdown path. Reject late results after disposal.
+
+## Verification
+
+Run `node --test tests/modules.test.ts tests/features.test.ts`.
+Check startup and shutdown with the service enabled, disabled and failing.
+Verify consumers still expose existing records when a capability disappears.
+
+See the [related guide](../../docs/specs/04-module-system.md) and [repository rules](../../AGENTS.md).

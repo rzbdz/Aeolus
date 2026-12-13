@@ -1,0 +1,20 @@
+# Sandboxed console clients
+
+Run official clients for individual fast requests. Keep their read-only
+console role separate from the project architect adapters.
+
+- Require full native model IDs and the client's own login. Do not import endpoint keys or create independent persistent profiles.
+- Use the common private fast path with a separate temporary mount per invocation.
+- Preserve the sandbox, restricted client options and environment filtering. Fail closed when prerequisites are missing.
+- Keep project contents, personal history, tools and configuration out of requests.
+- Pass the current request separately from untrusted history. Decode only the expected result.
+- Terminate children on timeout or cancellation. Keep persistent context in Aeolus.
+
+## Verification
+
+Run `node --test tests/native-console.test.ts`. Check the sandbox cases
+actually ran. Verify simultaneous processes see isolated scratch files,
+the host directory stays empty and malformed results fail safely.
+Use [live rules](../../../../tests/live/AGENTS.md) for subscription calls.
+
+See the [related guide](../../../../docs/specs/10-model-providers.md) and [repository rules](../../../../AGENTS.md).
