@@ -18,8 +18,10 @@
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "cordis": "4.0.0-rc.15",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
