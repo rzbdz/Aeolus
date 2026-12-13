@@ -163,7 +163,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   function handle(event: Update) {
     if (event.type === "quota") {
       limitRejected = event.rejected === true;
-      publish(".quota", event.quota);
+      if (spec.trackQuota !== false) publish(".quota", event.quota);
       return;
     }
     if (event.type === "progress") {
@@ -285,7 +285,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     outcome?.error &&
     (limitRejected || outcome.exhausted)
   ) {
-    if (outcome.exhausted)
+    if (outcome.exhausted && spec.trackQuota !== false)
       publish(".quota", {
         state: "exhausted",
         checkedAt: Date.now(),

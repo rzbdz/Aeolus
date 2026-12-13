@@ -4,6 +4,7 @@ import type { Run } from "../core/db.ts";
 
 export type Spec = {
   adapter: string;
+  trackQuota?: boolean;
   model?: string;
   executor?: { command: string; args: string[] };
   instructions?: string;
@@ -55,21 +56,6 @@ export interface ArchitectAdapter {
   open(spec: Spec): Invocation;
 }
 
-export function registry(...modules: ArchitectAdapter[]) {
-  const registered = new Map<string, ArchitectAdapter>();
-  for (const module of modules) {
-    if (registered.has(module.id))
-      throw Error("Duplicate architect adapter " + module.id);
-    registered.set(module.id, module);
-  }
-  return (spec: Spec) => {
-    const adapter = registered.get(spec.adapter);
-    if (!adapter) throw Error("Unknown architect adapter " + spec.adapter);
-    if (spec.resume && !adapter.capabilities.resume)
-      throw Error("Architect does not support session resume");
-    return { ...adapter.open(spec), live: adapter.capabilities.liveAppend };
-  };
-}
 export interface ArchitectModule extends ArchitectAdapter {
-  readQuota(cfg: Config): Promise<Quota>;
+  readQuota(cfg: Config, signal: AbortSignal): Promise<Quota>;
 }

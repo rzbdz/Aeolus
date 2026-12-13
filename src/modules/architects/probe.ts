@@ -9,6 +9,7 @@ export function probe(
   timeout: number,
   initial: string,
   receive: (event: any) => string | Quota | undefined,
+  signal?: AbortSignal,
 ): Promise<Quota> {
   return new Promise((resolve) => {
     const env = { ...process.env };
@@ -26,6 +27,7 @@ export function probe(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", unavailable);
       child.stdin.destroy();
       if (child.pid)
         try {
@@ -34,6 +36,7 @@ export function probe(
       resolve(value);
     }
     const unavailable = () => finish(unknown());
+    signal?.addEventListener("abort", unavailable, { once: true });
     child.on("error", unavailable).on("close", unavailable);
     child.stdin.on("error", unavailable);
     child.stdout.setEncoding("utf8").on("data", (chunk) => {

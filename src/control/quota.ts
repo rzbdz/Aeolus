@@ -5,6 +5,10 @@ export type { Quota } from "../contracts/quota.ts";
 
 export class Quotas {
   private values = new Map<string, Quota>();
+  private controller = new AbortController();
+  stop() {
+    this.controller.abort();
+  }
   private pending = new Map<string, Promise<void>>();
   private active: (adapter: string) => boolean;
   private catalog: Architects;
@@ -50,6 +54,8 @@ export class Quotas {
     return q;
   }
   async refresh(cfg: Config, only?: string, automatic = false) {
+    const { signal } = this.controller;
+    signal.throwIfAborted();
     const adapters = this.catalog.enabled(cfg);
     await Promise.all(
       adapters.map(async ({ id: adapter, readQuota }) => {
@@ -60,10 +66,14 @@ export class Quotas {
         const previous = this.values.get(adapter);
         if (automatic && previous && Date.now() - previous.checkedAt < 60000)
           return;
-        const task = readQuota(cfg)
+        const task = readQuota(cfg, signal)
           .then((q) => {
             // A worker may have started and reported a newer observation during the lookup.
-            if (this.values.get(adapter) === previous && !this.active(adapter))
+            if (
+              !signal.aborted &&
+              this.values.get(adapter) === previous &&
+              !this.active(adapter)
+            )
               this.record(adapter, q);
           })
           .finally(() => this.pending.delete(adapter));

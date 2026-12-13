@@ -351,3 +351,25 @@ test("quota discovery follows the configured order and never starts a disabled a
   cfg.architect.enabled.push("unsupported");
   await assert.rejects(cache.refresh(cfg), /Unknown architect adapter/);
 });
+
+test("stopping quota cancels native probes before they can update a closed store", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = root;
+  try {
+    writeFileSync(
+      root + "/claude",
+      "#!" + process.execPath + "\nsetInterval(()=>{},10000)",
+      { mode: 0o700 },
+    );
+    const cfg = {
+      architect: { adapter: "claude", enabled: ["claude"] },
+    } as Config;
+    const cache = new Quotas();
+    const pending = cache.refresh(cfg);
+    cache.stop();
+    assert.equal((await pending).claude.state, "unknown");
+    await assert.rejects(cache.refresh(cfg), /abort/i);
+  } finally {
+    process.env.PATH = path;
+  }
+});

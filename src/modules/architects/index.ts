@@ -1,9 +1,5 @@
 import { createRequire } from "node:module";
-import {
-  registry,
-  type ArchitectModule,
-  type Spec,
-} from "../../contracts/architect.ts";
+import { type ArchitectModule, type Spec } from "../../contracts/architect.ts";
 import type { Config } from "../../core/config.ts";
 export * from "../../contracts/architect.ts";
 
@@ -43,7 +39,10 @@ export class Architects {
     );
   }
   open(spec: Spec) {
-    return registry(this.get(spec.adapter))(spec);
+    const adapter = this.get(spec.adapter);
+    if (spec.resume && !adapter.capabilities.resume)
+      throw Error("Architect does not support session resume");
+    return { ...adapter.open(spec), live: adapter.capabilities.liveAppend };
   }
 }
 export const architect = (spec: Spec) => new Architects().open(spec);

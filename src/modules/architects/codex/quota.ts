@@ -2,7 +2,7 @@ import { probe } from "../probe.ts";
 import type { Config } from "../../../core/config.ts";
 import { unknown, window, type Quota } from "../../../contracts/quota.ts";
 import { initialize, initialized } from "./protocol.ts";
-export function readCodex(cfg: Config, timeout = 3000) {
+export function readCodex(cfg: Config, timeout = 3000, signal?: AbortSignal) {
   let ready = false;
   return probe(
     cfg,
@@ -23,6 +23,7 @@ export function readCodex(cfg: Config, timeout = 3000) {
       }
       if (ready && e?.id === "quota") return codexQuota(e.result);
     },
+    signal,
   );
 }
 export function codexQuota(data: any): Quota {
