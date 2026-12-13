@@ -11,7 +11,7 @@ test("overlapping writes stay exclusive, launch failures retain a claim, expired
   mkdirSync(dir + "/private/workers", { recursive: true });
   mkdirSync(dir + "/nested");
   const { Store } = await import("../src/core/db.ts");
-  const { Dispatcher } = await import("../src/control/dispatcher.ts");
+  const { testDispatcher } = await import("./runtime.ts");
   const { due } = await import("../src/control/session.ts");
   const { config, id } = await import("../src/core/config.ts");
   const db = new Store();
@@ -20,7 +20,7 @@ test("overlapping writes stay exclusive, launch failures retain a claim, expired
     rmSync(dir, { recursive: true, force: true });
   });
   const cfg = config();
-  const d = new Dispatcher(db, cfg);
+  const d = testDispatcher(db, cfg);
   const subject = (cwd: string): Subject => ({
     id: id(),
     title: "a",

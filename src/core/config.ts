@@ -9,7 +9,9 @@ export const home = resolve(
 );
 export const socket = join(home, "aeolusd.sock");
 export type Executor = { command: string; args: string[] };
+const switches = ["quota", "mainstage", "delegation"] as const;
 export type Config = {
+  modules?: Partial<Record<(typeof switches)[number], { enabled: boolean }>>;
   architect: {
     adapter: string;
     model?: string;
@@ -38,6 +40,7 @@ export function config(file = configFile()): Config {
       (k) =>
         ![
           "architect",
+          "modules",
           "executors",
           "models",
           "timeoutMs",
@@ -50,6 +53,7 @@ export function config(file = configFile()): Config {
       "Unsupported configuration field. See docs/specs/02-capability-hub.md",
     );
   const {
+    modules,
     architect = { adapter: "claude" },
     executors = {},
     timeoutMs,
@@ -71,6 +75,19 @@ export function config(file = configFile()): Config {
     )
   )
     throw Error("Invalid architect configuration");
+  if (
+    modules !== undefined &&
+    (!modules ||
+      typeof modules !== "object" ||
+      Array.isArray(modules) ||
+      Object.keys(modules).some(
+        (key) =>
+          !switches.some((name) => name === key) ||
+          typeof modules[key]?.enabled !== "boolean" ||
+          Object.keys(modules[key]).length !== 1,
+      ))
+  )
+    throw Error("Invalid module configuration");
   if (!executors || typeof executors !== "object" || Array.isArray(executors))
     throw Error("Invalid executor configuration");
   for (const [name, e] of Object.entries<Executor>(executors)) {
@@ -90,6 +107,7 @@ export function config(file = configFile()): Config {
       throw Error("Configuration values must be positive integers");
   return {
     dir,
+    modules,
     architect,
     executors,
     timeoutMs,

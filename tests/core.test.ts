@@ -18,7 +18,7 @@ process.env.AEOLUS_CONFIG = join(root, "config", "config.json");
 const { config, workspace, id, identity, home } =
   await import("../src/core/config.ts");
 const { Store, earlierRoles } = await import("../src/core/db.ts");
-const { Dispatcher } = await import("../src/control/dispatcher.ts");
+const { testDispatcher } = await import("./runtime.ts");
 const { base, reconcile } = await import("../src/control/inputs.ts");
 const { rotate } = await import("../src/control/session.ts");
 mkdirSync(home + "/workers", { recursive: true });
@@ -120,7 +120,7 @@ test("schema migration preserves native handles and quarantines unverifiable leg
 test("recover lost workers without retry, reconcile inputs, reject stale rotations", () => {
   const db = new Store();
   try {
-    const d = new Dispatcher(db, config());
+    const d = testDispatcher(db, config());
     const s: Subject = {
       id: id(),
       title: "project",
@@ -192,7 +192,7 @@ test("late cancel preserves a published result, unresolved startup archives the 
   const db = new Store();
   try {
     const cfg = config();
-    const d = new Dispatcher(db, cfg);
+    const d = testDispatcher(db, cfg);
     const s: Subject = {
       id: id(),
       title: "late",
@@ -249,7 +249,7 @@ test("late cancel preserves a published result, unresolved startup archives the 
 test("native channel failures never invent acknowledgements or run a second writer", async () => {
   const db = new Store();
   try {
-    const d = new Dispatcher(db, config());
+    const d = testDispatcher(db, config());
     const s: Subject = {
       id: id(),
       title: "test",
