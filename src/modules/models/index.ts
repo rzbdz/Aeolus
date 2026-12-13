@@ -1,0 +1,78 @@
+import type {
+  ModelInput,
+  ModelProvider,
+  Inference,
+} from "../../contracts/model.ts";
+import type { ModelSettings } from "../../core/models.ts";
+
+type Catalog = ReadonlyMap<string, () => Promise<ModelProvider>>;
+export class ModelService {
+  private readonly providers: Catalog;
+  private readonly timeout: number;
+  private active = new Set<AbortController>();
+  private stopped = false;
+  readonly totals = { calls: 0, elapsedMs: 0, input: 0, output: 0, metered: 0 };
+  constructor(providers: Catalog, timeout = 60000) {
+    this.providers = providers;
+    this.timeout = timeout;
+  }
+  stop() {
+    this.stopped = true;
+    for (const controller of this.active)
+      controller.abort(Error("Console inference stopped"));
+  }
+  async infer(
+    settings: ModelSettings,
+    input: ModelInput,
+    signal?: AbortSignal,
+  ): Promise<Inference> {
+    if (this.stopped) throw Error("Console inference stopped");
+    const load = this.providers.get(settings.provider);
+    if (!load) throw Error("Unavailable model provider");
+    const started = performance.now();
+    const controller = new AbortController();
+    const abort = () => controller.abort(Error("Console inference cancelled"));
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", abort, { once: true });
+    this.active.add(controller);
+    const timer = setTimeout(
+      () => controller.abort(Error("Console inference timed out")),
+      this.timeout,
+    );
+    const request = {
+      ...input,
+      id: crypto.randomUUID(),
+      deadline: Date.now() + this.timeout,
+      signal: controller.signal,
+    };
+    const cancelled = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener(
+        "abort",
+        () => reject(controller.signal.reason),
+        { once: true },
+      );
+    });
+    this.totals.calls++;
+    try {
+      const run = async () => {
+        const provider = await load();
+        controller.signal.throwIfAborted();
+        return provider.infer(settings, request);
+      };
+      const result = await Promise.race([run(), cancelled]);
+      if (result.model !== settings.model)
+        throw Error("Unexpected console model");
+      if (result.usage) {
+        this.totals.metered++;
+        this.totals.input += result.usage.input;
+        this.totals.output += result.usage.output;
+      }
+      return result.output;
+    } finally {
+      this.totals.elapsedMs += performance.now() - started;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      this.active.delete(controller);
+    }
+  }
+}

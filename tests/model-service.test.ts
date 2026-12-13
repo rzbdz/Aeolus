@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ModelService } from "../src/modules/models/index.ts";
+import { loadModels } from "../src/core/models.ts";
+import type {
+  ModelRequest,
+  ModelResult,
+  ModelInput,
+} from "../src/contracts/model.ts";
+const fast = { model: "fixture", baseUrl: "http://localhost:4500/v1" };
+const settings = loadModels(".", { fast }).fast;
+const input: ModelInput = {
+  kind: "summary",
+  tools: [],
+  text: "input",
+  history: "",
+  system: "summarize",
+};
+const response: ModelResult = { model: "fixture", output: { text: "summary" } };
+test("provider selection preserves endpoint defaults and rejects unavailable routes before login", () => {
+  assert.equal(settings.provider, "openai-compatible");
+  assert.deepEqual(
+    loadModels(".", { fast: { ...fast, provider: "openai-compatible" } }).fast
+      .model,
+    settings.model,
+  );
+  for (const provider of ["codex", "claude", "typo", ""])
+    assert.throws(
+      () => loadModels(".", { fast: { ...fast, provider } }),
+      /provider/,
+    );
+});
+test("concurrent calls cancel independently, late results cannot change totals and shutdown drains requests", async () => {
+  const pending = new Map<
+    string,
+    { request: ModelRequest; resolve: (out: ModelResult) => void }
+  >();
+  const service = new ModelService(
+    new Map([
+      [
+        settings.provider,
+        async () => ({
+          infer: (_, request) =>
+            new Promise<ModelResult>((resolve) =>
+              pending.set(request.id, { request, resolve }),
+            ),
+        }),
+      ],
+    ]),
+  );
+  const controller = new AbortController();
+  const a = service.infer(settings, input, controller.signal);
+  const b = service.infer(settings, input);
+  const c = service.infer(settings, input);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pending.size, 3);
+  const [first, second, third] = [...pending.values()];
+  assert(first.request.deadline > Date.now());
+  second.resolve({ ...response, usage: { input: 12, output: 3 } });
+  assert.deepEqual(await b, response.output);
+  controller.abort();
+  await assert.rejects(a, /cancelled/);
+  assert(first.request.signal.aborted);
+  assert(!third.request.signal.aborted);
+  first.resolve({ ...response, usage: { input: 300, output: 400 } });
+  service.stop();
+  await assert.rejects(c, /stopped/);
+  assert(third.request.signal.aborted);
+  await assert.rejects(service.infer(settings, input), /stopped/);
+  assert.equal(service.totals.calls, 3);
+  assert.equal(service.totals.metered, 1);
+  assert.equal(service.totals.input, 12);
+  assert.equal(service.totals.output, 3);
+  assert(service.totals.elapsedMs > 0);
+});
+test("cold startup is inside the deadline, with no retries or model substitution", async () => {
+  let count = 0;
+  const infer = async () => {
+    count++;
+    return response;
+  };
+  const delayed = Promise.withResolvers<{ infer: typeof infer }>();
+  const service = new ModelService(
+    new Map([[settings.provider, () => delayed.promise]]),
+    10,
+  );
+  await assert.rejects(service.infer(settings, input), /timed out/);
+  delayed.resolve({ infer });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(count, 0);
+  assert.deepEqual(await service.infer(settings, input), response.output);
+  await assert.rejects(
+    service.infer({ ...settings, model: "different" }, input),
+    /Unexpected/,
+  );
+  await assert.rejects(
+    service.infer({ ...settings, provider: "other" }, input),
+    /Unavailable/,
+  );
+  await assert.rejects(
+    service.infer(settings, input, AbortSignal.abort()),
+    /aborted/,
+  );
+  assert.equal(count, 2);
+});
