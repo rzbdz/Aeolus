@@ -2,8 +2,6 @@ import { request } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { socket, id } from "../core/config.ts";
 const [cmd = "tui", target, ...rest] = process.argv.slice(2);
@@ -87,18 +85,6 @@ async function main() {
     if (!message.trim()) throw Error("usage: aeolus ask TEXT");
     return call("mainstage/send", { text: message });
   }
-  if (cmd === "new") {
-    if (
-      !target ||
-      !text.trim() ||
-      !(isAbsolute(target) || target.startsWith("~/"))
-    )
-      throw Error(
-        "usage: aeolus new DIR TEXT (use an absolute path or ~/ prefix)",
-      );
-    const cwd = target.startsWith("~/") ? homedir() + target.slice(1) : target;
-    return call("subjects", { cwd, text });
-  }
   if (target && /^[\w-]+$/.test(target)) {
     if (cmd === "send" && text.trim())
       return call(`subjects/${target}/send`, { text });
@@ -115,7 +101,7 @@ async function main() {
       return call(`runs/${target}/resolve`, { confirmStopped: true });
   }
   throw Error(
-    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|ask TEXT|new DIR TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
+    "usage: aeolus [--version|-V|tui|daemon [start|stop|status]|status|ask TEXT|send ID TEXT|rotate ID|answer RUN TEXT|cancel RUN|resolve RUN --confirmed-stopped]",
   );
 }
 try {

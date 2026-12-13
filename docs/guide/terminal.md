@@ -7,9 +7,10 @@ choose an available action or press Esc. Press `Space h` for help.
 
 ## Start and follow work
 
-Press `N` to [open a project directly](getting-started.md#start-a-project-conversation).
-If you have [configured the console](configuration.md), you can also type
-a request from the console. Include the project path in the request.
+Press `i` in the console and send a request with the project path.
+The [console](configuration.md#configure-the-main-console) routes the request
+to an existing subject or starts work with the configured architect.
+After dispatch, press Ctrl+K and Enter to open the latest linked subject.
 
 ```text
 Review "~/projects/example app" and explain how it loads settings.
@@ -52,7 +53,7 @@ for Enter.
 
 Open the subject before pressing `R` to rotate its native session or `X`
 to request cancellation. A rotation requested during active work waits for
-the subject to become idle. Unsent console, subject and new subject drafts
+the subject to become idle. Unsent console and subject drafts
 are stored as private plaintext files under `$AEOLUS_HOME/drafts`. Reopen
 the same editor to continue. Restarting never submits a draft. If another
 client changed the draft, copy your edits before reopening the client.

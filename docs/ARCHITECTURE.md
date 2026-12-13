@@ -31,9 +31,9 @@ Each sees its own context snapshot. The second can finish first. The
 and merges both into one history.
 
 The model can propose a target. The router checks the proposal against the
-user's message and the candidates available to that turn. A direct CLI
-command such as `new` supplies the directory explicitly and bypasses model
-routing. Both paths reach the same dispatcher.
+user's message and the candidates available to that turn. New project
+work enters through the console or `aeolus ask`. Clients can send follow-ups
+directly to an existing subject by ID.
 
 The dispatcher creates or resumes a subject, checks the workspace, and
 records the attempt before launching a worker. A running architect can

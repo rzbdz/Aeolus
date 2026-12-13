@@ -1,0 +1,59 @@
+// Deterministic local Pi provider for daemon, CLI and terminal tests.
+import { createServer } from "node:http";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+export async function router() {
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const data = JSON.parse(raw);
+    requests.push(data);
+    const exchangeId = /exchangeId=([\w-]+)/.exec(
+      data.messages[0].content,
+    )?.[1];
+    const args = { exchangeId, newTopic: { title: "Inspect project" } };
+    const tool = {
+      index: 0,
+      id: "call",
+      type: "function",
+      function: {
+        name: "dispatch_to_subject",
+        arguments: JSON.stringify(args),
+      },
+    };
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const [delta, finish_reason] of [
+      [{ role: "assistant", tool_calls: [tool] }, null],
+      [{}, "tool_calls"],
+    ]) {
+      res.write(
+        "data: " +
+          JSON.stringify({
+            id: "m",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: data.model,
+            choices: [{ index: 0, delta, finish_reason }],
+          }) +
+          "\n\n",
+      );
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert(addr && typeof addr !== "string");
+  return {
+    requests,
+    models: {
+      fast: { model: "fast", baseUrl: "http://127.0.0.1:" + addr.port + "/v1" },
+    },
+    close() {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+if (import.meta.main) console.log(JSON.stringify((await router()).models));

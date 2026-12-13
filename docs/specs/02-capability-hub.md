@@ -1,8 +1,8 @@
 # Configuration and capabilities
 
-The daemon reads configuration at startup. A missing JSON file allows direct
-subject work with the default architect. To enable the main console, configure
+The daemon reads configuration at startup. Starting new work requires
 `models.fast` as shown in the [configuration guide](../guide/configuration.md).
+Existing subjects accept direct replies even when routing is unavailable.
 
 ## Files
 

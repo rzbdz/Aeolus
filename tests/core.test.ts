@@ -173,7 +173,7 @@ test("recover lost workers without retry, reconcile inputs, reject stale rotatio
     d.tick();
     assert.equal(db.subject(s.id).rotatePending, false);
     const queued = db.enqueue(s, "missing");
-    d.cfg.architect.adapter = "unknown";
+    db.put("subjects", { ...s, adapter: "unknown" });
     d.tick();
     assert.equal(db.run(queued.runId).status, "failed");
     assert.throws(() => d.action("/v1/unknown", {}));

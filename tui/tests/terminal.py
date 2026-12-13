@@ -32,16 +32,70 @@ print(json.dumps(dict(type="command_lifecycle", state="completed", command_uuid=
 CODEX = (ROOT / "tests/fixtures/codex.cjs").read_text()
 
 
+def disconnected(home):
+    # Direct invocation without a daemon must still allow a clean exit.
+    env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color")
+    master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (24, 80))
+    ui = subprocess.Popen([BIN], env=env, stdin=slave, stdout=slave, stderr=slave)
+    try:
+        output = b""
+        deadline = time.monotonic() + 5
+        while b"Offline" not in ANSI.sub(b"", output):
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.1)[0]:
+                output += os.read(master, 65536)
+        os.write(master, b"\x03")
+        assert ui.wait(timeout=4) == 0
+    finally:
+        if ui.poll() is None:
+            ui.kill()
+            ui.wait(timeout=4)
+        os.close(master)
+        os.close(slave)
+
+
+def output_disconnect(home):
+    # Keep input open so the next redraw observes the lost terminal.
+    env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color")
+    keys, stdin = pty.openpty()
+    display, stdout = pty.openpty()
+    for fd in (stdin, stdout):
+        termios.tcsetwinsize(fd, (24, 80))
+    ui = subprocess.Popen([BIN], env=env, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE)
+    try:
+        output = b""
+        deadline = time.monotonic() + 5
+        while b"Offline" not in ANSI.sub(b"", output):
+            assert time.monotonic() < deadline
+            if select.select([display], [], [], 0.1)[0]:
+                output += os.read(display, 65536)
+        os.close(display)
+        display = None
+        os.write(keys, b"i")
+        assert ui.wait(timeout=4) == 1
+        assert b"Error:" in ui.stderr.read()
+    finally:
+        if ui.poll() is None:
+            ui.kill()
+            ui.wait(timeout=4)
+        ui.stderr.close()
+        for fd in (keys, stdin, display, stdout):
+            if fd is not None:
+                os.close(fd)
+
+
 def smoke(home, tmux=False, codex=False):
     state = home / "state"
     project = home / "project A"
     project.mkdir()
-    if codex:
-        config = home / ".config/aeolus"
-        config.mkdir(parents=True, mode=0o700)
-        (config / "config.json").write_text('{"architect":{"adapter":"codex"}}')
     stub = home / ("codex" if codex else "claude")
     stub.write_text(f"#!{NODE if codex else sys.executable}\n" + (CODEX if codex else STUB))
+    router = subprocess.Popen([NODE, ROOT / "tests/router-fixture.ts"], stdout=subprocess.PIPE)
+    models = json.loads(router.stdout.readline())
+    config = home / ".config/aeolus/config.json"
+    config.parent.mkdir(parents=True, mode=0o700)
+    config.write_text(json.dumps({"models":models,"architect":{"adapter":"codex" if codex else "claude"}}))
     stub.chmod(0o700)
     env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
                AEOLUS_HOME=str(state), AEOLUS_SOCKET=str(state / "aeolusd.sock"))
@@ -83,7 +137,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         os.write(master, keys.encode())
 
     try:
-        expect("Console disabled")
+        expect("Press i to type", "●")
         if not tmux:
             send("\x1b[200~crash-draft\x1b[201~")
             expect("crash-draft")
@@ -104,7 +158,7 @@ dest.write_bytes(sys.stdin.buffer.read())
             expect("saved-draft")
             send("\x0byy")
             expect("Sent to clipboard")
-            assert (home / "copy").read_text() == "Press N and choose a directory to start a subject."
+            assert (home / "copy").read_text() == "Press i to type or Space for shortcuts."
             send("yy")
             expect("Clipboard write failed")
             send("\x0a\x0a!")
@@ -115,7 +169,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         send("\x0b")  # Ctrl+K from NORMAL
         expect("der")  # The terminal may reuse the a in Draft.
         send("yy")
-        payload = base64.b64encode("Press N and choose a directory to start a subject.".encode()).decode()
+        payload = base64.b64encode("Press i to type or Space for shortcuts.".encode()).decode()
         expect(f"\x1b]52;c;{payload}\x07")
         send("v")
         expect("VISU")  # NORMAL and VISUAL share the unchanged AL suffix.
@@ -125,12 +179,10 @@ dest.write_bytes(sys.stdin.buffer.read())
         expect(f"\x1b]52;c;{payload}\x07")
         send("\x0a")  # Ctrl+J, distinct from Enter (CR).
         expect("ft")
-        send("N")
-        expect("Target directory")
-        send("i~/project A\r")
-        expect("subject")
-        send("\x1b[200~Hello\nAB\x1b[201~\r")
+        send('iReview "~/project A"\r')
         expect("fixture-result")
+        send("\x0b\r")
+        expect("Directory")
         daemon.terminate()
         daemon.wait(timeout=4)
         expect("Offline")
@@ -144,7 +196,7 @@ dest.write_bytes(sys.stdin.buffer.read())
             [NODE, ROOT / "bin/aeolus", "status"], env=env))
         assert snap["subjects"][0]["adapter"] == ("codex" if codex else "claude")
         assert [s["cwd"] for s in snap["subjects"]] == [str(project)]
-        assert [r["text"] for r in snap["runs"]] == ["Hello\nAB", "offline-draft"]
+        assert [r["text"] for r in snap["runs"]] == ['Review "~/project A"', "offline-draft"]
         send("\x0b")  # Ctrl+K, reader
         expect("der")  # The terminal may reuse the a in Draft.
         reply = base64.b64encode(b"fixture-result").decode()
@@ -153,7 +205,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         send("p")
         expect("Directory")
         send("H")
-        expect("Console disabled")
+        expect("Console")
         send(" ")
         expect("Space")
         time.sleep(1.3)  # Longer than the former one-second timeout.
@@ -172,7 +224,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         send(" b")
         expect("current")
         send("d")
-        expect("Console disabled")
+        expect("Console")
         send("\x0c\r")  # Reopen the task from the activity column.
         expect("draft-only")
         send("yy")
@@ -180,7 +232,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         send("\x03")
         assert ui.wait(timeout=4) == 0
     finally:
-        for p in (ui, daemon):
+        for p in (ui, daemon, router):
             if p.poll() is None:
                 p.terminate()
                 p.wait(timeout=4)
@@ -189,6 +241,8 @@ dest.write_bytes(sys.stdin.buffer.read())
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-", dir="/tmp") as temp:
+        disconnected(Path(temp))
+        output_disconnect(Path(temp))
         smoke(Path(temp))
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-tmux-", dir="/tmp") as temp:
         smoke(Path(temp), tmux=True)

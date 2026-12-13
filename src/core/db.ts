@@ -7,6 +7,8 @@ export type Subject = {
   cwd: string;
   key: string;
   adapter: string;
+  // Null records the native default. Older subjects lack this field.
+  model?: string | null;
   rotatePending?: boolean;
   session: string;
   resume: boolean;

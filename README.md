@@ -22,10 +22,10 @@ running when you close the terminal.
 - **Persistent history.** Reconnect to inspect progress, answer pending
   questions, or resume a conversation after its native session rotates.
 
-Aeolus is in development for single-user Linux environments. Architects
-can use Claude Code or Codex CLI. An optional Pi-powered console handles
-questions and routing. You can start project work directly without
-configuring a console model.
+Aeolus is in development for single-user Linux environments. The Pi-powered
+console routes project requests to Claude Code or Codex CLI. Configure
+[a fast model and at least one architect](docs/guide/configuration.md)
+before starting new work. You can enable both architects.
 
 > [!WARNING]
 > Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
@@ -70,8 +70,7 @@ the system and links to the component specifications. See the
 ### Architect support
 
 - [x] Support Codex CLI alongside Claude Code.
-- [ ] Let users choose an architect when starting a subject.
-- [ ] Keep existing subjects with their original architect when the default changes.
+- [x] Keep existing subjects with their original architect when the default changes.
 
 ### Parallel delegation
 

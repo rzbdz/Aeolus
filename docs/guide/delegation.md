@@ -53,9 +53,10 @@ That setting requires at least one assignment.
 
 ## Follow a handoff
 
-Restart the daemon after changing the command registry. Start a new subject
-and request a task in the configured category. Use `Space f` to follow the
-handoff or `./bin/aeolus status` to inspect the parent and child runs.
+Restart the daemon after changing the command registry. In the console,
+send the project path and a task in the configured category. Use `Space f`
+to follow the handoff or `./bin/aeolus status` to inspect the parent and
+child runs.
 
 The parent yields the workspace while the child runs. A successful child
 returns a report for review. If an assignment is unavailable, the command

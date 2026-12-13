@@ -504,6 +504,7 @@ fn wrapping_limits_and_double_width_characters() {
     assert_eq!(wrap_plain("a🦀", 2), ["a", "🦀"]);
     assert_eq!(wrap_plain("🦀abc", 4), ["🦀", "abc"]);
     assert_eq!(fit_columns(&[], &[], 10, true), None);
+    assert_eq!(fit_columns(&[1], &[], 10, true), None);
     assert_eq!(fit_line_to_width(Line::from("🦀"), 1).width(), 0);
 }
 
@@ -570,4 +571,23 @@ fn incomplete_table_and_unmatched_closing_tags_leave_no_stale_state() {
         lines.last().unwrap().spans[0].style,
         Style::new().fg(theme.fg)
     );
+}
+
+#[test]
+fn empty_table_and_unmarked_entry_fit_narrow_views() {
+    let theme = Theme::default();
+    let mut renderer = Renderer::new(5, &theme);
+    let mut first = true;
+    renderer.render_table_list(&Table::new(Vec::new()), 5, &mut first);
+    assert!(renderer.lines.is_empty());
+    renderer.render_list_entry(
+        "",
+        &[Fragment {
+            text: "check".into(),
+            style: Style::default(),
+        }],
+        5,
+        &mut first,
+    );
+    assert_eq!(text(&renderer.lines), ["check"]);
 }

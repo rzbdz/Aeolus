@@ -82,27 +82,17 @@ fn main_preserves_input_order_and_event_position() {
     assert!(screen(&a, 90).contains("/hidden"));
 }
 #[test]
-fn explicit_directory_and_followup() {
-    let mut a = app(json!({"mainstage":false}));
-    assert!(screen(&a, 35).contains("Consoledisabled"));
-    press(&mut a, Esc);
+fn console_routes_new_work_and_subjects_only_accept_followups() {
+    let mut a =
+        app(json!({"mainstage":true,"subjects":[{"id":"s","title":"Project","adapter":"codex"}]}));
     press(&mut a, Char('N'));
-    a.paste("relative");
-    press(&mut a, Enter);
-    assert!(a.editing_dir);
-    assert!(a.info.contains("absolute path"));
-    a.directory = Default::default();
-    a.paste("~/Project A");
-    press(&mut a, Enter);
-    assert!(!a.editing_dir);
-    a.paste("task");
-    let (path, b) = a.request().unwrap();
-    assert_eq!(path, "subjects");
-    assert_eq!(
-        b["cwd"],
-        format!("{}/Project A", std::env::home_dir().unwrap().display())
-    );
-    assert_eq!(b["text"], "task");
+    assert_eq!(a.current(), "main");
+    assert!(a.preview.is_none());
+    a.paste("Inspect ~/Project");
+    let (path, body) = a.request().unwrap();
+    assert_eq!(path, "mainstage/send");
+    assert_eq!(body["text"], "Inspect ~/Project");
+    assert!(body.get("cwd").is_none());
     a.open("s".into());
     ctrl(&mut a, 'j');
     a.paste("follow-up");
@@ -289,7 +279,7 @@ fn main_stage_reports_native_delivery_even_for_direct_subject_input() {
 }
 
 #[test]
-fn navigation_overlays_and_directory_validation() {
+fn navigation_overlays_and_focus() {
     let mut a = App::default();
     press(&mut a, Enter);
     a.online = true;
@@ -333,15 +323,6 @@ fn navigation_overlays_and_directory_validation() {
         press(&mut a, key);
         assert!(a.focus == Focus::Read);
     }
-    press(&mut a, Char('N'));
-    a.paste("/tmp\n/other");
-    press(&mut a, Enter);
-    assert!(a.info.contains("single-line"));
-    a.directory = Default::default();
-    a.paste("/tmp");
-    press(&mut a, Enter);
-    assert_eq!(a.request().unwrap().1["cwd"], "/tmp");
-    press(&mut a, Esc);
     press(&mut a, BackTab);
     assert_eq!(a.current(), "main");
     a.key(KeyEvent::new(Char('j'), KeyModifiers::CONTROL));
@@ -407,6 +388,8 @@ fn session_commands_report_transport_and_delivery_errors() {
     // is contacted and concurrent tests never share mutable environment.
     if std::env::var_os("AEOLUS_ISOLATED_TEST").is_none() {
         let path = std::env::temp_dir().join(format!("aeolus-{}.sock", uuid::Uuid::new_v4()));
+        let state = path.with_extension("state");
+        let worker_state = state.clone();
         let socket = UnixListener::bind(&path).unwrap();
         socket.set_nonblocking(true).unwrap();
         let worker = std::thread::spawn(move || {
@@ -414,14 +397,15 @@ fn session_commands_report_transport_and_delivery_errors() {
             for response in [
                 r#"{"delivery":"sending"}"#,
                 r#"{"delivery":"rejected"}"#,
+                r#"{"delivered":true}"#,
                 r#"{"ok":true}"#,
                 r#"{"error":"cannot cancel"}"#,
                 "malformed",
                 r#"{"runId":"r"}"#,
-                "{}",
+                r#"{"error":"retry"}"#,
                 "invalid utf8",
                 "no header",
-                r#"{"subjectId":"recovered"}"#,
+                r#"{"exchangeId":"accepted"}"#,
                 "disconnect",
                 "{}",
                 r#"{"throughSeq":1}"#,
@@ -471,6 +455,13 @@ fn session_commands_report_transport_and_delivery_errors() {
                         break;
                     }
                 }
+                if response == r#"{"delivered":true}"# {
+                    std::fs::write(
+                        worker_state.join("drafts/draft-s.json"),
+                        "changed elsewhere",
+                    )
+                    .unwrap();
+                }
                 if response == "invalid utf8" {
                     stream.write_all(&[0xff]).unwrap();
                     continue;
@@ -496,6 +487,7 @@ fn session_commands_report_transport_and_delivery_errors() {
             ])
             .env("AEOLUS_SOCKET", &path)
             .env("AEOLUS_ISOLATED_TEST", "1")
+            .env("AEOLUS_TEST_DRAFTS", state)
             .output()
             .unwrap();
         std::fs::remove_file(path).unwrap();
@@ -509,14 +501,15 @@ fn session_commands_report_transport_and_delivery_errors() {
             [
                 "/v1/subjects/s/send",
                 "/v1/subjects/s/send",
+                "/v1/subjects/s/send",
                 "/v1/subjects/s/rotate",
                 "/v1/runs/r/cancel",
                 "/v1/subjects/s/rotate",
                 "/v1/runs/r/resolve",
-                "/v1/subjects",
-                "/v1/subjects",
-                "/v1/subjects",
-                "/v1/subjects",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
+                "/v1/mainstage/send",
                 "/v1/snapshot",
                 "/v1/snapshot",
                 "/v1/events/stream",
@@ -548,6 +541,21 @@ fn session_commands_report_transport_and_delivery_errors() {
         );
         assert!(!a.inserting());
     }
+    use std::os::unix::fs::DirBuilderExt;
+    let concurrent = std::path::PathBuf::from(std::env::var_os("AEOLUS_TEST_DRAFTS").unwrap());
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&concurrent)
+        .unwrap();
+    a.enable_drafts(&concurrent);
+    press(&mut a, Enter);
+    assert!(a.info.contains("Accepted, check draft"));
+    assert_eq!(
+        std::fs::read_to_string(concurrent.join("drafts/draft-s.json")).unwrap(),
+        "changed elsewhere"
+    );
+    std::fs::remove_dir_all(concurrent).unwrap();
+    a.drafts = None;
     press(&mut a, Char('R'));
     assert_eq!(a.info, "Accepted");
     press(&mut a, Char('X'));
@@ -563,33 +571,36 @@ fn session_commands_report_transport_and_delivery_errors() {
     a.data["runs"] = json!([]);
     press(&mut a, Char('X'));
 
-    use std::os::unix::fs::DirBuilderExt;
     let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&state)
         .unwrap();
     a.enable_drafts(&state);
-    a.open(String::new());
-    a.paste("/tmp");
-    press(&mut a, Enter);
+    a.open("main".into());
+    ctrl(&mut a, 'j');
     a.paste("create exactly once");
     let original = a.request().unwrap();
-    for error in ["Missing subject ID", "UTF-8", "No response"] {
+    for error in ["retry", "UTF-8", "No response"] {
         press(&mut a, Enter);
         assert!(a.info.contains(error), "{}", a.info);
-        a = app(json!({}));
+        a = App {
+            online: true,
+            ..Default::default()
+        };
         a.enable_drafts(&state);
-        a.open(String::new());
-        press(&mut a, Enter);
+        a.open("main".into());
         assert_eq!(a.request().unwrap(), original);
     }
     press(&mut a, Enter);
-    assert_eq!(a.current(), "recovered");
-    assert!(!state.join("drafts/draft-.json").exists());
+    assert_eq!(a.current(), "main");
+    assert!(!state.join("drafts/draft-main.json").exists());
     std::fs::remove_dir_all(state).unwrap();
     assert!(!a.inserting());
-    let result = crate::daemon::call("subjects", Some(json!({"text":"x".repeat(4*1024*1024)})));
+    let result = crate::daemon::call(
+        "mainstage/send",
+        Some(json!({"text":"x".repeat(4*1024*1024)})),
+    );
     assert!(result.is_err());
 
     // Broken streams and unusable snapshots must force a reconnect before
@@ -626,14 +637,10 @@ fn incomplete_receipts_and_inactive_controls_preserve_the_editor() {
     assert!(screen(&a, 100).contains("draft"));
     a.open("s".into());
     assert_eq!(screen(&a, 120).matches("Notdelivered").count(), 1);
-    a.open(String::new());
-    assert!(a.request().is_err());
     press(&mut a, Esc);
     press(&mut a, Tab);
     press(&mut a, BackTab);
     assert_eq!(a.current(), "main");
-    press(&mut a, Char('N'));
-    assert!(a.editing_dir);
 }
 
 #[test]
@@ -1089,17 +1096,11 @@ fn main_copy_scrolls_cursor_into_view_and_tracks_only_the_current_message() {
 }
 
 #[test]
-fn startup_creation_and_enter_open_in_normal_mode() {
+fn startup_and_enter_open_in_normal_mode() {
     let mut a = app(json!({"subjects":[{"id":"s","title":"Project"}]}));
     assert_eq!(a.focus, Focus::Input);
     assert!(!a.inserting());
     assert!(screen(&a, 120).contains("NORMAL"));
-    press(&mut a, Char('N'));
-    assert!(a.editing_dir && !a.inserting());
-    keys(&mut a, "i/tmp");
-    press(&mut a, Enter);
-    assert!(!a.editing_dir && !a.inserting());
-    press(&mut a, Esc);
     keys(&mut a, " e");
     ctrl(&mut a, 'h');
     press(&mut a, Enter);
@@ -1490,15 +1491,12 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     let path = state.join("drafts/draft-main.json");
     assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
     stale.paste("stale");
+    assert!(stale.save().unwrap_err().contains("another client"));
     assert!(stale.info.contains("another client"));
     a.data = json!({"runs":[{"id":"r","subject":"s","status":"waiting","questionId":"q"}]});
     a.open("s".into());
     press(&mut a, Char('i'));
     a.paste("old answer");
-    a.open(String::new());
-    a.paste("/tmp");
-    press(&mut a, Enter);
-    a.paste("create this");
     let mut b = start();
     assert_eq!(b.request().unwrap(), request);
     b.paste("!");
@@ -1506,10 +1504,6 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     b.open("s".into());
     assert_eq!(b.editor().lines(), &["old answer"]);
     assert!(b.request().unwrap_err().contains("changed"));
-    b.open(String::new());
-    assert_eq!(b.editor().lines(), &["/tmp"]);
-    press(&mut b, Enter);
-    assert_eq!(b.editor().lines(), &["create this"]);
     b.open("main".into());
     ctrl(&mut b, 'j');
     for c in "dddd".chars() {
@@ -1526,8 +1520,8 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     bad.paste("retain corrupt file");
     assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
     for doc in [
-        json!({"text":["answer"],"directory":[]}),
-        json!({"text":[],"directory":[],"retry":["subjects",{}]}),
+        json!({"text":["answer"]}),
+        json!({"text":[],"retry":["mainstage/send",{}]}),
     ] {
         fs::write(&path, doc.to_string()).unwrap();
         assert!(start().info.contains("invalid draft"));
@@ -1543,4 +1537,69 @@ fn private_drafts_bind_retries_and_questions_across_restarts() {
     fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     assert!(start().info.contains("unsafe state directory"));
     fs::remove_dir_all(&state).unwrap();
+}
+
+#[test]
+fn subject_headers_identify_the_bound_architect() {
+    let mut a = app(json!({"subjects":[{"id":"s","adapter":"claude","title":"Existing"}]}));
+    a.open("s".into());
+    assert!(screen(&a, 110).contains("Existing·claude"));
+}
+#[test]
+fn large_yanks_missing_blockers_and_cancelled_rows() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Target"}],
+        "runs":[{"id":"r","subject":"s","status":"cancelled","ended":1,"blockedBy":["gone"]}],
+        "entries":[{"subject":"s","role":"Delegated task","text":"inspect"}]
+    }));
+    assert_eq!(
+        crate::transcript::state(&json!({"status":"invalid"})),
+        "Needs review"
+    );
+    a.feed = true;
+    ctrl(&mut a, 'l');
+    assert!(screen(&a, 140).contains("NORMALActivity"));
+    assert_eq!(
+        crate::transcript::elapsed(&json!({"started":1000,"ended":3300})),
+        "2s"
+    );
+    a.open("s".into());
+    press(&mut a, Enter);
+    let rendered = screen(&a, 140);
+    assert!(rendered.contains("Delegatedtask") && rendered.contains("Cancelled"));
+    let lines = [ratatui::text::Line::from("🦀".repeat(262145))];
+    a.draft_mut().reader.get_mut().sync(&lines, &vec![], 120);
+    for c in "yy".chars() {
+        press(&mut a, Char(c));
+    }
+    assert!(a.info.contains("1 MiB"));
+    assert!(a.clipboard.is_none());
+    a.open("main".into());
+    ctrl(&mut a, 'j');
+    a.paste("line\n");
+    for c in "dd".chars() {
+        press(&mut a, Char(c));
+    }
+    assert_eq!(a.editor().lines(), &["line"]);
+}
+
+#[test]
+fn invalid_draft_directory_reports_storage_failure() {
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    let state = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let mut a = app(json!({}));
+    a.drafts = Some(state.join("a".repeat(256)));
+    a.paste("check");
+    assert!(a.save().unwrap_err().contains("Draft not saved"));
+    fs::remove_dir_all(state).unwrap();
+}
+
+#[test]
+fn interrupt_quits_from_insert_without_submitting() {
+    let mut a = app(json!({}));
+    press(&mut a, Char('i'));
+    a.paste("unsent");
+    assert!(a.key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)));
+    assert_eq!(a.editor().lines(), &["unsent"]);
 }

@@ -1,13 +1,12 @@
 # Configuration
 
-Choose how to start work. Direct project requests use the architect CLI.
-The main console also needs a model to answer questions, summarize history,
-and route requests to subjects.
+The console uses `models.fast` to answer questions and route work.
+Install one or both native CLIs and authenticate each one you enable.
 
 | Workflow | Required setup |
 | --- | --- |
-| Start a subject with `N` or `aeolus new` | Authenticated `claude` or `codex` executable on `PATH` |
-| Send a message from the console or use `aeolus ask` | A `models.fast` entry and any credentials required by its endpoint |
+| Start project work from the console or `aeolus ask` | A fast model and the configured architect CLI on `PATH` |
+| Continue an existing subject directly | The architect CLI associated with that subject |
 | Delegate an assignment to a command | An executor alias and [delegation rules](delegation.md) |
 
 ## Configure the architect
@@ -22,6 +21,11 @@ The optional `architect.model` overrides the native model.
 > with approval policy `never`. Both can run commands and change files
 > with your account's permissions. Review the
 > [trust boundary](../ARCHITECTURE.md#trust-boundary) before starting work.
+
+The console uses the configured default architect for new subjects. Each
+subject records its architect and model. Changing the default or rotating
+a native session preserves that choice. Older subjects without a recorded
+model use the override only when their adapter matches the default.
 
 Codex resumes the same thread for follow-ups. During an active turn,
 additional messages steer that turn. Check the receipt before resending
