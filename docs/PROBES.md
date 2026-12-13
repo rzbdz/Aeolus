@@ -134,9 +134,10 @@ not real provider billing.
 
 ## Console provider evaluation
 
-This is the proposed v0.1.2 evaluation plan. No native console probe ships
-in v0.1.1. Compare candidates against the current Pi endpoint path using
-the same synthetic requests and the [provider contract](specs/10-model-providers.md).
+Run `node probes/console-providers.ts` to reproduce the
+[loopback observations](PROVIDER-EVALUATION.md). The command only
+measures capabilities and startup. Use the following plan for the
+remaining comparison against the [provider contract](specs/10-model-providers.md).
 Check permitted use and authentication first. Use local fixtures by
 default. Require explicit approval for each live run, including subscription
 calls. Never include those runs in the normal suite or CI.

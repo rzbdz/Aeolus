@@ -11,7 +11,7 @@ CLI or terminal
       v
 Local daemon -------------------------------- SQLite
       |
-      +-- Main console (Pi) -- answer, clarify, or propose an action
+      +-- Main console      -- answer, clarify, or propose an action
       |                                          |
       +-- Validated project command <------------+
                      |
@@ -22,22 +22,23 @@ Local daemon -------------------------------- SQLite
           Architect CLI or executor
 ```
 
-## Proposed console inference boundary
+## Console inference boundary
 
-In v0.1.1 the console calls Pi directly. The
-[v0.1.2 model provider design](specs/10-model-providers.md) keeps the
-conversation, routing rules and history in the console. A model service
-would select a transport for each role. Only the inference step changes.
+The console owns conversation history, routing rules and validation.
+It passes a bounded request to the [model service](specs/10-model-providers.md).
+The service loads the configured provider on demand, starts a deadline
+before loading it and propagates cancellation to the provider.
 
 ```text
-Console snapshot -> fast -> model service -> one configured provider
-Console validator <- answer, proposed action or summary <------+
+Exchange -> console snapshot -> fast role -> model service -> Pi endpoint
+              |                                                  |
+              +--- validate a reply, action or summary <----------+
 ```
 
-A native provider may share an account with an architect. It must keep
-its process permissions, temporary turns and model selection independent.
-Architects retain their own project sessions. Pi executors continue to
-use [private profiles](guide/delegation.md#use-pi-coding-agent).
+The current provider uses Pi Agent Core with a Chat Completions endpoint.
+[Native console providers](PROVIDER-EVALUATION.md) remain disabled.
+Architects retain their own project sessions. Pi executors use
+[private profiles](guide/delegation.md#use-pi-coding-agent).
 
 ## Startup and shutdown
 
@@ -96,7 +97,8 @@ A directory alone cannot distinguish two subjects in the same checkout.
 | `src/modules/quota`, `src/modules/handoff` | Usage observations and verified transfers | [Quota handoff](specs/06-execution-policy.md#quota-handoff) |
 | `src/core`, `src/control` | Storage, ownership, and scheduling | [Runtime and control](specs/01-runtime-and-control.md) |
 | `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |
-| `src/modules/mainstage` | Pi context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
+| `src/modules/models` | Inference lifecycle and endpoint provider | [Model service](specs/10-model-providers.md) |
+| `src/modules/mainstage` | Console context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
 | `src/contracts`, `src/modules/architects` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
 | `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |
 | `src/modules/delegation/policy.ts` | Assignment rules and instruction generation | [Execution policy](specs/06-execution-policy.md) |

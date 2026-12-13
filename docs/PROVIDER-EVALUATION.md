@@ -39,7 +39,10 @@ suite provides a functional baseline only.
    `account/read` identified ChatGPT and `model/list` included the requested
    ID. Two read-only ephemeral threads with empty environments still
    inherited instructions and MCP startup. Removing the ambient fixture
-   left action tools in the request. The installed server rejected
+   left tool declarations in the request. A separate loopback check with
+   `codex exec --ignore-user-config --ignore-rules --ephemeral` avoided the
+   MCP marker but still sent the global instruction marker and tool
+   definitions. The installed server rejected
    `thread/sample` on an ephemeral root. Account discovery alone cannot
    authorize production routing.
 2. The installed Claude Code CLI describes `--bare` as bypassing OAuth and

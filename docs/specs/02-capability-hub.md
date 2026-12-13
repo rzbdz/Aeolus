@@ -40,9 +40,11 @@ window are independent.
 
 ## Model roles
 
-The following fields apply to v0.1.1. The proposed
-[provider settings](10-model-providers.md#configuration-contract) are
-reserved for future work.
+The optional `provider` field defaults to `openai-compatible`. This is
+the only accepted provider. The daemon rejects other provider names
+before resolving an endpoint or fetching credentials. The
+[native designs](10-model-providers.md#configuration-contract) remain
+unavailable.
 
 Each configured role takes a `model` identifier and `baseUrl`. The supported
 API is `openai-completions`. Use an endpoint compatible with Chat Completions

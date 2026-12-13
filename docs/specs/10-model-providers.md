@@ -1,8 +1,11 @@
 # Console model providers
 
-**Proposed for v0.1.2.** The examples below describe the design. In
-v0.1.1 the console requires a [Chat Completions endpoint](../guide/configuration.md#configure-the-main-console).
-Native architect support alone does not enable subscription routing.
+**Development status.** The model service and Pi endpoint provider are
+implemented. The native configurations below are design examples only.
+Both native providers are disabled following the [transport evaluation](../PROVIDER-EVALUATION.md).
+Use the [configuration guide](../guide/configuration.md#configure-the-main-console)
+for supported settings. Signing in to an architect CLI does not enable
+subscription routing.
 
 ## User goal
 
