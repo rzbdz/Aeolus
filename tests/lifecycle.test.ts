@@ -46,6 +46,7 @@ test("overlapping writes stay exclusive, launch failures retain a claim, expired
     second = db.enqueue(b, "second");
   d.start = (r: Run) => {
     r.attempt = id();
+    db.put("runs", r);
     throw Error("interrupted after intent");
   };
   d.tick();

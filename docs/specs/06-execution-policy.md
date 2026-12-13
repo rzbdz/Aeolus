@@ -50,3 +50,19 @@ from stored requests and results. Rebuilding from records avoids repeatedly
 summarizing prior handoffs. Previous context is marked untrusted. The subject
 ID, directory, and history survive rotation. [Console compression](03-mainstage.md#history)
 is independent of this process.
+
+## Quota handoff
+
+When enabled, an exhausted architect can be skipped before dispatch or
+replaced after a confirmed quota failure. Transient throttling, error text,
+timeouts and uncertain delivery never trigger an automatic retry. Executor
+runs do not switch. The dispatcher checks workspace ownership and cancellation
+again after the availability lookup. Observations expire after one minute or
+at the first reported reset, whichever comes first.
+
+A transaction archives the original session and records the change on the
+same run and subject. The new architect gets a checkpoint with user requests,
+recent evidence and any pending question, answer or review. It must verify
+prior work before continuing. Native session IDs stay with their original
+adapter. The receiver uses its own model settings. A second limit stops the
+run. Handoff cannot guarantee exactly-once external side effects.

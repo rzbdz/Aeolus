@@ -38,6 +38,27 @@ require("node:readline")
     notify("item/completed", {
       item: { type: "userMessage", clientId: params.clientUserMessageId },
     });
+    const prompt = params.input[0].text;
+    fs.appendFileSync("codex-inputs", JSON.stringify(prompt) + "\n");
+    if (
+      prompt === "codex-limit" ||
+      prompt.includes("double-limit") ||
+      prompt === "transient"
+    ) {
+      return notify("turn/completed", {
+        turn: {
+          id: turnId,
+          status: "failed",
+          error: {
+            message: "rate limited",
+            codexErrorInfo:
+              prompt === "transient"
+                ? "rateLimitExceeded"
+                : "usageLimitExceeded",
+          },
+        },
+      });
+    }
     if (params.input[0].text === "slow")
       notify("item/started", { item: { type: "commandExecution" } });
     else finish();

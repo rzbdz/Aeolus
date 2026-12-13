@@ -18,6 +18,7 @@ export type Spec = {
   previousUsage?: Record<string, number>;
 };
 export type Outcome = {
+  exhausted?: boolean;
   nativeSession?: string;
   totals?: Record<string, number>;
   result: string;

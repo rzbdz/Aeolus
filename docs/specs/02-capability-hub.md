@@ -23,6 +23,7 @@ projects. Clients and the daemon must agree on the state directory.
 | --- | --- | --- |
 | `architect.adapter` | `claude` | Registered adapter for a new subject |
 | `architect.enabled` | All registered adapters | Ordered IDs for usage checks and eligible architects, including the default |
+| `architect.autoHandoff` | `false` | Allow one [quota handoff](06-execution-policy.md#quota-handoff) per run |
 | `architect.model` | Omitted | Optional model argument passed to the native CLI |
 | `models` | Omitted | Main console model settings |
 | `executors` | `{}` | Map of aliases to [foreground commands](06-execution-policy.md) |
