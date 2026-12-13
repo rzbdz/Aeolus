@@ -1,0 +1,45 @@
+# Choosing verification
+
+Run commands from the checkout root. Use [the command reference](../PROBES.md)
+for prerequisites and full invocations. Start from the affected contract.
+Each level supplies different evidence. A documentation edit needs a link
+and behavior check, not a subscription call.
+
+| Level | Evidence | Starting point |
+| --- | --- | --- |
+| L1 Unit | Validation, parsing, normalization, pure transitions | `node --test tests/models.test.ts tests/core.test.ts` |
+| L2 Integration | Daemon, SQLite, module graph, local transport | `node --test tests/daemon.test.ts tests/modules.test.ts` |
+| L3 Fault injection | Cancellation, lost input, broken pipes, races, restart | `node --test tests/faults.test.ts tests/lifecycle.test.ts tests/native.test.ts` |
+| L4 Terminal and native clients | Built terminal, real keys, pane navigation, actual CLI with loopback responses | [Terminal](../PROBES.md#terminal) and [MCP](../PROBES.md#native-mcp-delegation) |
+| L5 Live inference | Model interpretation and provider behavior with approved usage | [Live rules](../../tests/live/AGENTS.md) |
+
+## Local loop
+
+1. Choose the smallest failing case from the [regression guide](regression-guide.md).
+   For example, run `node --test --test-name-pattern='concurrent turns' tests/stage-daemon.test.ts`.
+   Verify the intended case ran. Preserve an assertion that fails on the old behavior.
+2. Run the owning suite and both ends of any changed interface.
+   For shared TypeScript changes run `pnpm typecheck` and `pnpm test`.
+   For coverage use `pnpm test:coverage`, which runs the same test selection
+   with instrumentation. Check the included paths and inspect uncovered branches.
+3. For Rust run the formatting, Clippy and test commands in the terminal
+   reference. Rebuild the debug binary before Python scripts. For a protocol
+   change check both the client and the daemon on disconnect and reconnect.
+4. Recheck after fixes. Compare failures with a clean baseline if the cause
+   is uncertain. Do not silently exclude unstable tests or weaken assertions.
+
+## Evidence to record
+
+- Report commands, selected cases, counts, skips, environment limitations
+  and residual uncertainty. Check for leaked workers, timers, sockets and
+  files. Keep logs free of personal state and credentials.
+- Aim to cover every changed line, branch and function. Node coverage
+  measures instrumented TypeScript under src. Inspect missing files as well
+  as percentage totals. Rust, external clients and scheduling require their
+  own evidence.
+- For race tests control event order and check intermediate and final state.
+  For restart tests reopen persisted state and check the next observable
+  action. For model tests distinguish parsing a fixture from understanding
+  natural language. Report live usage only when measured.
+- Keep L5 out of routine checks. A skipped sandbox or missing tmux limits the
+  claim to the cases that actually ran.

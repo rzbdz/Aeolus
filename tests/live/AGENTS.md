@@ -1,0 +1,28 @@
+# Opt-in inference tests
+
+These requests can consume real subscription or API usage. Keep discovery
+free of side effects and outside the normal test command and CI.
+
+- Obtain explicit permission for each run, including the intended provider, model and scope. Prior permission does not carry over.
+- Require the explicit --allow-live flag before loading settings. Check the selected model and expected call count against the approved scope.
+- Use disposable state and short synthetic prompts. Keep personal history, source code and credentials out of prompts and logs.
+- For routing checks stop at the proposed action. Never start project work as a side effect.
+- Stop on unexpected routing, authentication failure or a reached limit. Avoid automatic retries.
+- Report calls, elapsed time and available usage. Separate observations from estimates.
+
+## Scope of the routing suite
+
+The full suite registers eight independent cases with nine calls to
+`ask`. These are routing attempts, not a billing cap. A failed case
+does not prevent later cases from starting. Do not use the full command
+under a smaller allowance or a stop-on-first-failure requirement.
+The runner replaces HOME with a disposable directory. It cannot assume
+access to an existing native CLI login. Never copy credentials into fixtures.
+
+## Verification
+
+Run `node --test tests/fast-opt-in.test.ts` offline. Confirm refusal
+without the flag occurs before configuration access. Follow the approved
+procedure in the guide only for the authorized run.
+
+See the [related guide](../../docs/PROBES.md) and [repository rules](../../AGENTS.md).
