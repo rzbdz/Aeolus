@@ -8,9 +8,14 @@ state, spawn processes, and exercise cancellation.
 
 ```sh
 pnpm typecheck
+node probes/cordis.ts
 pnpm test
 pnpm test:coverage
 ```
+
+The Cordis probe checks delayed dependency activation and cleanup order.
+Module tests cover startup rollback, optional failure isolation, provider
+selection, cancellation of probes, and recovery with delegation disabled.
 
 The Node test suite uses temporary homes, local sockets, stub commands, and
 in-memory or loopback model responses. The coverage command measures

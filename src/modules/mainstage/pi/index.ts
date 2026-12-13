@@ -1,7 +1,7 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
-import type { ModelSettings } from "../../core/models.ts";
+import type { ModelSettings } from "../../../core/models.ts";
 import type { Proposal } from "../types.ts";
 
 const string = { type: "string", minLength: 1 };

@@ -1,27 +1,21 @@
-import { codexQuota } from "../control/quota-data.ts";
+import { codexQuota } from "./quota.ts";
 import { createHash } from "node:crypto";
-import type { ArchitectAdapter, Outcome, Update } from "../control/harness.ts";
-import { decode, protocol } from "./protocol.ts";
-
+import type {
+  ArchitectAdapter,
+  Outcome,
+  Update,
+} from "../../../contracts/architect.ts";
+import { decode, rules } from "../protocol.ts";
+import { request, initialize, initialized, frame } from "./protocol.ts";
 const threadId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const developerRules = (instructions?: string) =>
-  [instructions, protocol].filter(Boolean).join("\n\n");
-const frame = (value: unknown) => JSON.stringify(value) + "\n";
-const request = (id: string, method: string, params: unknown) =>
-  frame({ id, method, params });
-export const initialize = () =>
-  request("init", "initialize", {
-    clientInfo: { name: "aeolus", version: "1" },
-  });
-export const initialized = () => frame({ method: "initialized" });
 const text = (value: string) => [{ type: "text", text: value }];
 
 export const codex: ArchitectAdapter = {
   id: "codex",
   capabilities: { liveAppend: true, resume: true },
-  sessionKey(instructions) {
+  sessionKey(instructions, delegation) {
     return createHash("sha256")
-      .update(developerRules(instructions))
+      .update(rules(instructions, delegation))
       .digest("hex");
   },
   open(spec) {
@@ -122,7 +116,10 @@ export const codex: ArchitectAdapter = {
                   cwd: process.cwd(),
                   approvalPolicy: "never",
                   sandbox: "danger-full-access",
-                  developerInstructions: developerRules(spec.instructions),
+                  developerInstructions: rules(
+                    spec.instructions,
+                    spec.delegation,
+                  ),
                 }),
             );
           } else if (phase === "thread") {

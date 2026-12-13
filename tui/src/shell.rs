@@ -397,8 +397,22 @@ impl App {
         self.edit(|t| t.move_cursor(motion));
         true
     }
+    pub(crate) fn quota_enabled(&self) -> bool {
+        self.data["quotaEnabled"] != false
+    }
+
     // Opening Usage only exposes the snapshot. Poll independently of key events.
     pub fn poll_quota(&mut self, now: Instant) -> bool {
+        if !self.quota_enabled() {
+            self.quota = None;
+            self.quota_checked = None;
+            self.quota_error = None;
+            self.quota_manual = false;
+            if self.overlay == "Architect quota" {
+                self.overlay.clear();
+            }
+            return false;
+        }
         if !self.online || self.quota_pending {
             return false;
         }
@@ -512,7 +526,7 @@ impl App {
                     ));
                     self.overlay = "Review interrupted run".into();
                 }
-                (ShortcutMenu::Root, Char('u')) => {
+                (ShortcutMenu::Root, Char('u')) if self.quota_enabled() => {
                     self.overlay = "Architect quota".into();
                 }
                 (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),

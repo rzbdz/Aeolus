@@ -1,4 +1,4 @@
-import { adapters } from "./harness.ts";
+import { Architects } from "../modules/architects/index.ts";
 import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -86,7 +86,13 @@ function send(db: Store, input: NativeInput, deadline: number) {
   });
 }
 
-export function append(db: Store, r: Run, text: string, notify: boolean) {
+export function append(
+  db: Store,
+  r: Run,
+  text: string,
+  notify: boolean,
+  catalog = new Architects(),
+) {
   const input: NativeInput = {
     id: id(),
     subject: r.subject,
@@ -105,8 +111,7 @@ export function append(db: Store, r: Run, text: string, notify: boolean) {
     r.status === "running" &&
     r.attempt &&
     !r.cancel &&
-    adapters.find((a) => a.id === db.subject(r.subject).adapter)?.capabilities
-      .liveAppend;
+    catalog.get(db.subject(r.subject).adapter).capabilities.liveAppend;
   if (!live)
     change(
       db,

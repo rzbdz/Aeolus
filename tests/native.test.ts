@@ -11,9 +11,31 @@ import {
 import { createConnection } from "node:net";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { architect, registry, type Spec } from "../src/control/harness.ts";
+import {
+  architect,
+  Architects,
+  type ArchitectAdapter,
+  type Spec,
+} from "../src/modules/architects/index.ts";
 import { runWorker } from "../src/control/worker.ts";
-import { claude } from "../src/adapters/claude.ts";
+import { claude } from "../src/modules/architects/claude/adapter.ts";
+
+function registry(...adapters: ArchitectAdapter[]) {
+  const catalog = new Architects(
+    adapters.map((adapter) => [
+      adapter.id,
+      () => ({
+        ...adapter,
+        readQuota: async () => ({
+          state: "unknown",
+          windows: [],
+          checkedAt: 0,
+        }),
+      }),
+    ]),
+  );
+  return (spec: Spec) => catalog.open(spec);
+}
 
 function spec(prompt = "  request\nverbatim  "): Spec {
   return {

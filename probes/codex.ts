@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { architect, type Outcome } from "../src/control/harness.ts";
+import { architect, type Outcome } from "../src/modules/architects/index.ts";
 // Exercise the installed CLI without loading user credentials or contacting a model.
 import { createServer } from "node:http";
 import { once } from "node:events";

@@ -19,13 +19,20 @@ export function api(d: Dispatcher) {
     try {
       if (req.method === "GET") {
         if (url === "/v1/quota" || url === "/v1/quota?poll=1")
-          return json(
-            await d.quotas.refresh(d.cfg, undefined, url.endsWith("?poll=1")),
-          );
+          return d.quotas
+            ? json(
+                await d.quotas.refresh(
+                  d.cfg,
+                  undefined,
+                  url.endsWith("?poll=1"),
+                ),
+              )
+            : json({ error: "Quota module disabled" }, 503);
         if (url === "/v1/snapshot")
           return json({
             ...db.snapshot(),
             architects: d.architects,
+            quotaEnabled: !!d.quotas,
             mainstage: !!d.stage && !!d.cfg.models,
           });
         if (/^\/v1\/runs\/[\w-]+$/.test(url))

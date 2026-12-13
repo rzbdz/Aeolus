@@ -1,4 +1,4 @@
-export type { Exchange } from "../core/db.ts";
+export type { Exchange } from "../../core/db.ts";
 export type Proposal =
   | { name: "direct"; text: string }
   | {

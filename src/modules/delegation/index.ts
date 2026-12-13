@@ -1,8 +1,8 @@
-import type { Run, Store } from "../core/db.ts";
-import { id, type Config } from "../core/config.ts";
+import type { Run, Store } from "../../core/db.ts";
+import { id, type Config } from "../../core/config.ts";
 import { preparePolicy } from "./policy.ts";
-import type { Outcome } from "./harness.ts";
-import { finish } from "./session.ts";
+import type { Outcome } from "../../contracts/architect.ts";
+import { finish } from "../sessions/index.ts";
 
 export const collaboration = {
   prepare: preparePolicy,
@@ -59,28 +59,5 @@ export const collaboration = {
     db.put("runs", child);
     db.entry(parent.subject, "Delegated task", task.task, child.id);
     db.event("delegation.accepted", parent.id);
-  },
-  collect(db: Store, child: Run) {
-    const parent = db.run(child.parent!);
-    if (parent.status !== "delegated" || parent.child !== child.id) return;
-    if (parent.cancel || child.cancel)
-      return finish(db, parent, "cancelled", "Delegation cancelled");
-    if (child.status === "completed") {
-      parent.review = JSON.stringify({
-        category: child.category,
-        task: child.text,
-        report: child.result?.slice(-6000),
-      });
-      parent.status = "queued";
-      db.put("runs", parent);
-      db.event("delegation.review_queued", parent.id);
-    } else {
-      parent.questionId = id();
-      parent.question =
-        "Delegation failed: " +
-        child.result +
-        "\nProvide more information or cancel.";
-      finish(db, parent, "waiting", parent.question);
-    }
   },
 };

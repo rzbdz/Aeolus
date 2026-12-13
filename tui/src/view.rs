@@ -193,7 +193,11 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 if app.uncertain().is_some() {
                     lines.push(" r   Review interrupted run".into());
                 }
-                lines.extend([" n   Inbox".into(), " u   Usage".into(), " h   Help".into()]);
+                lines.push(" n   Inbox".into());
+                if app.quota_enabled() {
+                    lines.push(" u   Usage".into());
+                }
+                lines.push(" h   Help".into());
                 "Space"
             }
             ShortcutMenu::Tabs => {
@@ -264,7 +268,12 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
                 "Enter preview   p pin   H/L switch tabs   Esc close preview".into(),
                 "Reader   v/V select   y copy   yy line   yi( inside parentheses".into(),
                 "R rotate   X cancel   q quit".into(),
-                "Space b d close pinned tab   Space u usage".into(),
+                if app.quota_enabled() {
+                    "Space b d close pinned tab   Space u usage"
+                } else {
+                    "Space b d close pinned tab"
+                }
+                .into(),
                 "Space e Subjects   Space f Activity   Space n Inbox".into(),
             ]);
         }

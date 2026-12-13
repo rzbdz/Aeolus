@@ -22,6 +22,14 @@ Local daemon -------------------------------- SQLite
           Architect CLI or executor
 ```
 
+## Startup and shutdown
+
+The daemon assembles [built-in modules](specs/04-module-system.md) once per
+process. Cordis manages the service lifecycle inside `src/bootstrap/`.
+The dispatcher owns run transitions and workspace claims. Detached workers
+resolve one native adapter from a code-owned catalog and never share the
+daemon container. Restarting the daemon preserves their result files.
+
 ## Follow a request
 
 Suppose a user asks for a review in one project and immediately asks a
@@ -61,14 +69,17 @@ A directory alone cannot distinguish two subjects in the same checkout.
 
 | Area | Responsibility | Reference |
 | --- | --- | --- |
-| `src/core`, `src/control` | Storage, ownership, scheduling, and recovery | [Runtime and control](specs/01-runtime-and-control.md) |
+| `src/bootstrap` | Dependency checks, service startup, and cleanup | [Module system](specs/04-module-system.md) |
+| `src/modules/sessions`, `src/modules/recovery` | Rotation, completion, and recovery | [Runtime and control](specs/01-runtime-and-control.md) |
+| `src/modules/quota`, `src/modules/handoff` | Usage observations and verified transfers | [Quota handoff](specs/06-execution-policy.md#quota-handoff) |
+| `src/core`, `src/control` | Storage, ownership, and scheduling | [Runtime and control](specs/01-runtime-and-control.md) |
 | `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |
-| `src/mainstage` | Pi context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
-| `src/adapters`, `src/control/harness.ts` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
+| `src/modules/mainstage` | Pi context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
+| `src/contracts`, `src/modules/architects` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
 | `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |
-| `src/control/policy.ts` | Assignment rules and instruction generation | [Execution policy](specs/06-execution-policy.md) |
+| `src/modules/delegation/policy.ts` | Assignment rules and instruction generation | [Execution policy](specs/06-execution-policy.md) |
 | `src/server`, `src/daemon.ts` | Local API and event stream | [Event delivery](specs/07-event-delivery.md) |
-| `src/control/delegation.ts` | Child scheduling and parent review | [Orchestration](specs/08-orchestration.md) |
+| `src/modules/delegation/index.ts` | Child scheduling and parent review | [Orchestration](specs/08-orchestration.md) |
 | `src/core/config.ts`, `src/control/dispatcher.ts` | Canonical paths and writer exclusion | [Workspaces](specs/09-workspaces.md) |
 
 ## Trust boundary

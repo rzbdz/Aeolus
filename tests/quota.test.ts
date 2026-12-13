@@ -6,8 +6,11 @@ import type { Config } from "../src/core/config.ts";
 
 const root = mkdtempSync("/tmp/aeolus-quota-");
 process.env.AEOLUS_HOME = root;
-const { codexQuota, claudeQuota, Quotas, readCodex } =
-  await import("../src/control/quota.ts");
+const { codexQuota, readCodex } =
+  await import("../src/modules/architects/codex/quota.ts");
+const { claudeQuota, claudeUsage, readClaude } =
+  await import("../src/modules/architects/claude/quota.ts");
+const { Quotas } = await import("../src/modules/quota/index.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("only structured subscription evidence is actionable and snapshots expire", () => {
@@ -144,7 +147,6 @@ test("an elapsed reset expires observations even when utilization is missing", (
 });
 
 test("Claude subscription windows use percent for control replies and fractions for events", async () => {
-  const { claudeUsage } = await import("../src/control/quota.ts");
   for (const data of [
     null,
     { rate_limits_available: true },
@@ -215,7 +217,6 @@ test("sparse updates never renew an omitted window indefinitely", () => {
 });
 
 test("Claude control requests ignore unrelated frames, errors and malformed replies", async () => {
-  const { readClaude } = await import("../src/control/quota.ts");
   const path = process.env.PATH;
   process.env.PATH = root;
   try {
@@ -283,7 +284,7 @@ test("only idle adapters are probed and simultaneous clients share the automatic
 });
 
 test("Codex account events reject unrelated buckets and late lookups cannot replace live evidence", async () => {
-  const { codex } = await import("../src/adapters/codex.ts");
+  const { codex } = await import("../src/modules/architects/codex/adapter.ts");
   const rpc = codex.open({
     adapter: "codex",
     prompt: "inspect",
@@ -349,4 +350,26 @@ test("quota discovery follows the configured order and never starts a disabled a
   assert.deepEqual(Object.keys(await cache.refresh(cfg)), ["codex", "claude"]);
   cfg.architect.enabled.push("unsupported");
   await assert.rejects(cache.refresh(cfg), /Unknown architect adapter/);
+});
+
+test("stopping quota cancels native probes before they can update a closed store", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = root;
+  try {
+    writeFileSync(
+      root + "/claude",
+      "#!" + process.execPath + "\nsetInterval(()=>{},10000)",
+      { mode: 0o700 },
+    );
+    const cfg = {
+      architect: { adapter: "claude", enabled: ["claude"] },
+    } as Config;
+    const cache = new Quotas();
+    const pending = cache.refresh(cfg);
+    cache.stop();
+    assert.equal((await pending).claude.state, "unknown");
+    await assert.rejects(cache.refresh(cfg), /abort/i);
+  } finally {
+    process.env.PATH = path;
+  }
 });

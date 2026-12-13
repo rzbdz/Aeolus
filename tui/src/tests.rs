@@ -1763,3 +1763,22 @@ fn usage_frames_follow_the_daemon_list_and_keep_shortcuts_on_their_own_row() {
     );
     assert!(!v.contains("Other"));
 }
+
+#[test]
+fn disabling_quota_closes_usage_and_suspends_prefetch() {
+    let mut a = app(json!({}));
+    a.online = true;
+    press(&mut a, Char(' '));
+    press(&mut a, Char('u'));
+    assert_eq!(a.overlay, "Architect quota");
+    a.data = json!({"quotaEnabled":false});
+    let now = std::time::Instant::now();
+    assert!(!a.poll_quota(now));
+    assert!(a.overlay.is_empty());
+    press(&mut a, Char(' '));
+    assert!(!screen(&a, 80).contains("Usage"));
+    press(&mut a, Char('u'));
+    assert!(a.overlay.is_empty());
+    a.data["quotaEnabled"] = json!(true);
+    assert!(a.poll_quota(now));
+}

@@ -22,14 +22,14 @@ process.env.AEOLUS_CONFIG = root + "/config/config.json";
 mkdirSync(home + "/workers", { recursive: true, mode: 0o700 });
 mkdirSync(root + "/project");
 const { Store } = await import("../src/core/db.ts");
-const { Dispatcher } = await import("../src/control/dispatcher.ts");
+const { testDispatcher } = await import("./runtime.ts");
 const { workspace, config, id } = await import("../src/core/config.ts");
 const { base, append, reconcile } = await import("../src/control/inputs.ts");
-const { rotate, due } = await import("../src/control/session.ts");
+const { rotate, due } = await import("../src/modules/sessions/index.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 function fixture() {
   const db = new Store(),
-    d = new Dispatcher(db, config());
+    d = testDispatcher(db, config());
   const s: Subject = {
     id: id(),
     title: "test",
@@ -236,7 +236,7 @@ test("a late result survives restart, wins over stale confirmation and is applie
   close();
   const reopened = new Store();
   try {
-    const dispatcher = new Dispatcher(reopened, config());
+    const dispatcher = testDispatcher(reopened, config());
     const path = "/v1/runs/" + r.id + "/resolve";
     const resolve = () => dispatcher.action(path, { confirmStopped: true });
     writeFileSync(
@@ -373,7 +373,7 @@ os.waitpid(member,0)
 
 test("pause an unbroken chain before another handoff and keep large histories rotatable", async () => {
   const { db, s, d, r, close } = fixture();
-  const { collaboration } = await import("../src/control/delegation.ts");
+  const { collaboration } = await import("../src/modules/delegation/index.ts");
   try {
     d.cfg.executors = { worker: { command: "/bin/false", args: [] } };
     r.policy = {
@@ -442,7 +442,7 @@ test("a missing Codex executable preserves the original question for another ans
   const { db, d, r, s, close } = fixture();
   try {
     const { runWorker } = await import("../src/control/worker.ts");
-    const { architect } = await import("../src/control/harness.ts");
+    const { architect } = await import("../src/modules/architects/index.ts");
     const questionId = id();
     Object.assign(r, { questionId, question: "Proceed?", answer: "yes" });
     db.put("runs", r);
@@ -470,7 +470,7 @@ test("a missing Codex executable preserves the original question for another ans
 
 test("thread-bound instructions rotate only at the next run boundary", async (t) => {
   const { db, d, s, close } = fixture();
-  const { codex } = await import("../src/adapters/codex.ts");
+  const { codex } = await import("../src/modules/architects/codex/adapter.ts");
   const specs: any[] = [];
   const fake = Object.assign(new EventEmitter(), {
     stdin: Object.assign(new EventEmitter(), {
@@ -485,7 +485,7 @@ test("thread-bound instructions rotate only at the next run boundary", async (t)
   try {
     d.cfg.architect.adapter = s.adapter = "codex";
     let rules: string | undefined = "initial";
-    d.collaboration = { prepare: () => rules, delegate() {}, collect() {} };
+    d.collaboration = { prepare: () => rules, delegate() {} };
     for (const [next, resume] of [
       ["initial", true],
       ["revised", false],
@@ -516,7 +516,7 @@ test("invalid control JSON advances the native baseline on a resumed Codex turn"
     s.nativeUsage = { input_tokens: 10 };
     db.put("subjects", s);
     const { runWorker } = await import("../src/control/worker.ts");
-    const { architect } = await import("../src/control/harness.ts");
+    const { architect } = await import("../src/modules/architects/index.ts");
     const lines = [
       { id: "init", result: {} },
       { id: "thread", result: { thread: { id: s.session } } },
@@ -594,7 +594,8 @@ test("unconfirmed first turn exposes its actual native handle without enabling r
   }
 });
 
-const { Handoffs, checkpoint } = await import("../src/control/handoff.ts");
+const { checkpoint } = await import("../src/modules/sessions/index.ts");
+const { Handoffs } = await import("../src/modules/handoff/index.ts");
 test("handoff waits for the probe, respects cancellation and fails closed on lookup errors", async (t) => {
   const { db, s, r, d, close } = fixture();
   t.after(close);
@@ -720,7 +721,7 @@ test("preflight rechecks source availability and a failed attempt cannot replay 
   assert(h.prepare(db, d.cfg, d.quotas, s, r));
   assert.equal(s.adapter, "claude");
   r.handoffPending = true;
-  const reopened = new Dispatcher(db, d.cfg);
+  const reopened = testDispatcher(db, d.cfg);
   const retry = () => new Handoffs().prepare(db, d.cfg, reopened.quotas, s, r);
   assert.throws(retry, /expired/);
   writeFileSync(
@@ -762,7 +763,6 @@ test("launch validation rolls back the switch and preserves the previous usage b
   d.collaboration = {
     prepare: () => "x".repeat(7000),
     delegate() {},
-    collect() {},
   };
   assert.throws(() => d.start(db.run(r.id), db.subject(s.id)), /Input exceeds/);
   assert.equal(db.subject(s.id).adapter, "codex");
@@ -856,4 +856,14 @@ test("a delivered answer precedes live corrections and intermediate replies reac
         e.subject === "main" && e.run === r.id && e.text === "progress reply",
     );
   assert.deepEqual(reply?.commandIds, [r.attempt]);
+});
+
+test("a pending transfer cannot replay the original attempt after disabling handoff", (t) => {
+  const { d, r, s, db, close } = fixture();
+  t.after(close);
+  Reflect.deleteProperty(d, "handoffs");
+  r.handoffPending = true;
+  r.status = "queued";
+  assert.throws(() => d.start(r, s), /handoff disabled/);
+  assert.equal(db.run(r.id).attempt, r.attempt);
 });

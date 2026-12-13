@@ -1,0 +1,154 @@
+import { chmodSync, unlinkSync, lstatSync } from "node:fs";
+import { once } from "node:events";
+import { socket, type Config } from "../core/config.ts";
+import { Store } from "../core/db.ts";
+import { Dispatcher } from "../control/dispatcher.ts";
+import * as sessions from "../modules/sessions/index.ts";
+import * as recovery from "../modules/recovery/index.ts";
+import { Architects } from "../modules/architects/index.ts";
+import { api } from "../server/http.ts";
+import { service, mount, type Service } from "./services.ts";
+
+type Services = {
+  storage: Store;
+  architects: Architects;
+  sessions: typeof sessions;
+  recovery: typeof recovery;
+  dispatcher: Dispatcher;
+  quota: NonNullable<Dispatcher["quotas"]>;
+  handoff: NonNullable<Dispatcher["handoffs"]>;
+  delegation: NonNullable<Dispatcher["collaboration"]>;
+  mainstage: NonNullable<Dispatcher["stage"]>;
+  transport: { close(): void };
+};
+
+function define<N extends keyof Services, K extends keyof Services>(
+  name: N,
+  needs: K[],
+  create: (deps: Pick<Services, K>) => Services[N] | Promise<Services[N]>,
+  options: { optional?: boolean; stop?: (value: Services[N]) => void } = {},
+) {
+  return service<Services, K>(name, needs, create, {
+    optional: options.optional,
+    stop: options.stop && ((value) => options.stop!(value as Services[N])),
+  });
+}
+
+export function daemonServices(cfg: Config): Service[] {
+  const services = [
+    define("storage", [], () => new Store(), {
+      stop: (db) => {
+        db.db.prepare("DELETE FROM owner WHERE pid=?").run(process.pid);
+        db.db.close();
+      },
+    }),
+    define("architects", [], () => new Architects()),
+    define("sessions", [], () => ({ ...sessions })),
+    define("recovery", ["sessions"], () => ({ ...recovery })),
+    define(
+      "dispatcher",
+      ["storage", "architects", "sessions", "recovery"],
+      (deps) =>
+        new Dispatcher(
+          deps.storage,
+          cfg,
+          deps.architects,
+          deps.sessions,
+          deps.recovery,
+        ),
+    ),
+  ];
+  if (cfg.modules?.quota?.enabled !== false) {
+    services.push(
+      define(
+        "quota",
+        ["dispatcher", "storage", "architects"],
+        async ({ dispatcher, storage, architects }) => {
+          const { Quotas } = await import("../modules/quota/index.ts");
+          const active = (adapter: string) =>
+            storage
+              .active()
+              .some(
+                (r) =>
+                  !r.parent &&
+                  r.status === "running" &&
+                  storage.subject(r.subject).adapter === adapter,
+              );
+          return (dispatcher.quotas = new Quotas(active, architects));
+        },
+        { optional: true, stop: (quota) => quota.stop() },
+      ),
+    );
+    if (cfg.architect.autoHandoff)
+      services.push(
+        define(
+          "handoff",
+          ["dispatcher", "quota", "architects"],
+          async ({ dispatcher, architects }) => {
+            const { Handoffs } = await import("../modules/handoff/index.ts");
+            return (dispatcher.handoffs = new Handoffs(architects));
+          },
+          { optional: true },
+        ),
+      );
+  }
+  if (cfg.modules?.delegation?.enabled !== false)
+    services.push(
+      define(
+        "delegation",
+        ["dispatcher", "sessions"],
+        async ({ dispatcher }) => {
+          const { collaboration } =
+            await import("../modules/delegation/index.ts");
+          return (dispatcher.collaboration = collaboration);
+        },
+        { optional: true },
+      ),
+    );
+  if (cfg.modules?.mainstage?.enabled !== false)
+    services.push(
+      define(
+        "mainstage",
+        ["dispatcher", "storage"],
+        async ({ dispatcher, storage }) => {
+          const { MainStage } = await import("../modules/mainstage/queue.ts");
+          return (dispatcher.stage = new MainStage(storage, cfg, (path, b) =>
+            dispatcher.action(path, b, true),
+          ));
+        },
+        { optional: true },
+      ),
+    );
+  // Publish the socket only after all configured extensions have had a chance to start.
+  services.push(
+    define(
+      "transport",
+      ["dispatcher"],
+      async ({ dispatcher }) => {
+        if (lstatSync(socket, { throwIfNoEntry: false })?.isSocket())
+          unlinkSync(socket);
+        const server = api(dispatcher);
+        dispatcher.tick();
+        server.listen(socket);
+        try {
+          await once(server, "listening");
+          chmodSync(socket, 0o600);
+        } catch (error) {
+          server.close();
+          throw error;
+        }
+        const timer = setInterval(() => dispatcher.tick(), 180);
+        return {
+          close() {
+            clearInterval(timer);
+            server.close();
+            server.closeAllConnections();
+          },
+        };
+      },
+      { stop: (transport) => transport.close() },
+    ),
+  );
+  return services;
+}
+export const startDaemon = (cfg: Config) => mount(daemonServices(cfg));

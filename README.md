@@ -83,6 +83,8 @@ the system and links to the component specifications. See the
 
 ### Modules
 
+- [x] Load native architect adapters through a shared [module contract](docs/specs/04-module-system.md).
+- [x] [Configure built-in services](docs/guide/configuration.md#enable-built-in-modules) independently.
 - [ ] Let modules declare their capabilities and required permissions.
 - [ ] Allow authorized modules to use the configured reasoning model.
 

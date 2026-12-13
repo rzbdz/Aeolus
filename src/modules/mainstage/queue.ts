@@ -1,6 +1,6 @@
 import { estimate, History } from "./context.ts";
-import type { Store } from "../core/db.ts";
-import { id, type Config } from "../core/config.ts";
+import type { Store } from "../../core/db.ts";
+import { id, type Config } from "../../core/config.ts";
 import { infer, overhead } from "./pi/index.ts";
 import { compile } from "./compiler.ts";
 import { Router, type Plan } from "./router.ts";

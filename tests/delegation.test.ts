@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { calls, setup } from "./fixture.ts";
-import { compile } from "../src/control/policy.ts";
+import { compile } from "../src/modules/delegation/policy.ts";
 const tool = (name: string) => ({
   command: process.execPath,
   args: [
@@ -99,12 +99,11 @@ test("cancel parent stops the running child without review", async (t) => {
 });
 
 test("a stale child receipt cannot change a newer handoff", async () => {
-  const { collaboration } = await import("../src/control/delegation.ts");
   const parent = { id: "root", status: "delegated", child: "next" };
   const db = {
     run: () => parent,
   } as unknown as import("../src/core/db.ts").Store;
-  collaboration.collect(db, {
+  (await import("../src/modules/recovery/index.ts")).collect(db, {
     id: "old",
     parent: "root",
     subject: "s",
@@ -112,4 +111,24 @@ test("a stale child receipt cannot change a newer handoff", async () => {
     text: "old",
   });
   assert.deepEqual(parent, { id: "root", status: "delegated", child: "next" });
+});
+
+test("turning off delegation still collects a running child and blocks further assignments", async (t) => {
+  const { follow, api, until, dir, cwd, close, restart } = await setup({
+    executors,
+  });
+  t.after(close);
+  writeFileSync(dir + "/config/delegation.yaml", yaml);
+  await follow("develop");
+  await until((s) => s.runs[1]?.status === "running");
+  writeFileSync(
+    dir + "/config/config.json",
+    JSON.stringify({ executors, modules: { delegation: { enabled: false } } }),
+  );
+  await restart();
+  const final = await until((s) => s.runs[0].status === "failed");
+  assert.equal(final.runs.length, 2);
+  assert.equal(final.runs[1].status, "completed");
+  assert.equal(readFileSync(cwd + "/jobs", "utf8"), "a:develop\n");
+  assert.equal(calls(cwd).length, 2);
 });

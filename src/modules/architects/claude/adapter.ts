@@ -1,6 +1,6 @@
-import { claudeQuota } from "../control/quota-data.ts";
-import type { ArchitectAdapter } from "../control/harness.ts";
-import { protocol, decode } from "./protocol.ts";
+import { claudeQuota } from "./quota.ts";
+import type { ArchitectAdapter } from "../../../contracts/architect.ts";
+import { rules, decode } from "../protocol.ts";
 
 const tokens = [
   "input_tokens",
@@ -25,7 +25,7 @@ export const claude: ArchitectAdapter = {
       spec.resume ? "--resume" : "--session-id",
       spec.session,
       "--append-system-prompt",
-      [spec.instructions, protocol].filter(Boolean).join("\n\n"),
+      rules(spec.instructions, spec.delegation),
     ];
     if (spec.model) args.push("--model", spec.model);
     const seen = new Set<string>();
@@ -53,8 +53,14 @@ export const claude: ArchitectAdapter = {
           return;
         }
         if (!e || (e.session_id && e.session_id !== spec.session)) return;
-        if (e.type === "rate_limit_event")
-          return { type: "quota", quota: claudeQuota(e.rate_limit_info) };
+        if (e.type === "rate_limit_event") {
+          const quota = claudeQuota(e.rate_limit_info);
+          return {
+            type: "quota",
+            quota,
+            rejected: quota.state === "exhausted",
+          };
+        }
         if (
           e.type === "command_lifecycle" &&
           ["queued", "started", "completed", "rejected"].includes(e.state)

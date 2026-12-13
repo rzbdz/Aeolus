@@ -1,19 +1,22 @@
-import type { Config } from "../core/config.ts";
-import { enabledAdapters } from "./harness.ts";
-import { unknown, type Quota } from "./quota-data.ts";
-export { readClaude, readCodex } from "./quota-probe.ts";
-export {
-  codexQuota,
-  claudeQuota,
-  claudeUsage,
-  type Quota,
-} from "./quota-data.ts";
+import type { Config } from "../../core/config.ts";
+import { Architects } from "../architects/index.ts";
+import { unknown, type Quota } from "../../contracts/quota.ts";
+export type { Quota } from "../../contracts/quota.ts";
 
 export class Quotas {
   private values = new Map<string, Quota>();
+  private controller = new AbortController();
+  stop() {
+    this.controller.abort();
+  }
   private pending = new Map<string, Promise<void>>();
   private active: (adapter: string) => boolean;
-  constructor(active: (adapter: string) => boolean = () => false) {
+  private catalog: Architects;
+  constructor(
+    active: (adapter: string) => boolean = () => false,
+    catalog = new Architects(),
+  ) {
+    this.catalog = catalog;
     this.active = active;
   }
   // Rolling updates can omit a window. Keep only unexpired evidence from the same account view.
@@ -51,7 +54,9 @@ export class Quotas {
     return q;
   }
   async refresh(cfg: Config, only?: string, automatic = false) {
-    const adapters = enabledAdapters(cfg);
+    const { signal } = this.controller;
+    signal.throwIfAborted();
+    const adapters = this.catalog.enabled(cfg);
     await Promise.all(
       adapters.map(async ({ id: adapter, readQuota }) => {
         if (only !== undefined && adapter !== only) return;
@@ -61,10 +66,14 @@ export class Quotas {
         const previous = this.values.get(adapter);
         if (automatic && previous && Date.now() - previous.checkedAt < 60000)
           return;
-        const task = readQuota(cfg)
+        const task = readQuota(cfg, signal)
           .then((q) => {
             // A worker may have started and reported a newer observation during the lookup.
-            if (this.values.get(adapter) === previous && !this.active(adapter))
+            if (
+              !signal.aborted &&
+              this.values.get(adapter) === previous &&
+              !this.active(adapter)
+            )
               this.record(adapter, q);
           })
           .finally(() => this.pending.delete(adapter));
