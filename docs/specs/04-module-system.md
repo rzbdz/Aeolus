@@ -40,6 +40,23 @@ follow-up uses `--resume`. The adapter can supply a model and append system
 instructions for the current run. It uses `--permission-mode bypassPermissions`.
 Run only in a trusted environment.
 
+## Codex CLI
+
+The `codex` adapter uses `codex app-server` over stdio. It opens or resumes
+a native thread with approval policy `never` and sandbox `danger-full-access`.
+The worker starts a turn and routes live input through `turn/steer` with
+the expected turn ID. A matching steer response acknowledges acceptance.
+The adapter also checks the user message ID before reporting completion.
+An ambiguous delivery requires review. Only final agent messages can
+request delegation or ask a question.
+
+The CLI owns the thread ID. A mismatched resume fails before submission.
+Changed delegation rules rotate the thread at the next run boundary.
+Usage is the change in cumulative thread counters. Context occupancy uses
+the last model request. Rotation clears the baseline.
+
+## Shared response protocol
+
 Ordinary result text ends a turn. For a question or a delegation, the
 architect returns a single JSON object with one of these shapes.
 

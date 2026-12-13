@@ -29,12 +29,19 @@ print(json.dumps(dict(type="command_lifecycle", state="completed", command_uuid=
 """
 
 
-def smoke(home, tmux=False):
+CODEX = (ROOT / "tests/fixtures/codex.cjs").read_text()
+
+
+def smoke(home, tmux=False, codex=False):
     state = home / "state"
     project = home / "project A"
     project.mkdir()
-    stub = home / "claude"
-    stub.write_text(f"#!{sys.executable}\n" + STUB)
+    if codex:
+        config = home / ".config/aeolus"
+        config.mkdir(parents=True, mode=0o700)
+        (config / "config.json").write_text('{"architect":{"adapter":"codex"}}')
+    stub = home / ("codex" if codex else "claude")
+    stub.write_text(f"#!{NODE if codex else sys.executable}\n" + (CODEX if codex else STUB))
     stub.chmod(0o700)
     env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
                AEOLUS_HOME=str(state), AEOLUS_SOCKET=str(state / "aeolusd.sock"))
@@ -135,6 +142,7 @@ dest.write_bytes(sys.stdin.buffer.read())
         expect("fixture-result")
         snap = json.loads(subprocess.check_output(
             [NODE, ROOT / "bin/aeolus", "status"], env=env))
+        assert snap["subjects"][0]["adapter"] == ("codex" if codex else "claude")
         assert [s["cwd"] for s in snap["subjects"]] == [str(project)]
         assert [r["text"] for r in snap["runs"]] == ["Hello\nAB", "offline-draft"]
         send("\x0b")  # Ctrl+K, reader
@@ -184,3 +192,5 @@ if __name__ == "__main__":
         smoke(Path(temp))
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-tmux-", dir="/tmp") as temp:
         smoke(Path(temp), tmux=True)
+    with tempfile.TemporaryDirectory(prefix="aeolus-pty-codex-", dir="/tmp") as temp:
+        smoke(Path(temp), codex=True)

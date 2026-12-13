@@ -1,3 +1,4 @@
+import { adapters } from "./harness.ts";
 import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -100,7 +101,12 @@ export function append(db: Store, r: Run, text: string, notify: boolean) {
   }
   db.put("inputs", input);
   db.entry(r.subject, "You", text, r.id, input.id);
-  const live = r.status === "running" && r.attempt && !r.cancel;
+  const live =
+    r.status === "running" &&
+    r.attempt &&
+    !r.cancel &&
+    adapters.find((a) => a.id === db.subject(r.subject).adapter)?.capabilities
+      .liveAppend;
   if (!live)
     change(
       db,

@@ -11,6 +11,8 @@ export type Subject = {
   session: string;
   resume: boolean;
   turns: number;
+  sessionKey?: string;
+  nativeUsage?: Record<string, number>;
   context?: number;
   seed?: string;
 };

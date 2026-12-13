@@ -6,9 +6,26 @@ and route requests to subjects.
 
 | Workflow | Required setup |
 | --- | --- |
-| Start a subject with `N` or `aeolus new` | Authenticated `claude` executable on `PATH` |
+| Start a subject with `N` or `aeolus new` | Authenticated `claude` or `codex` executable on `PATH` |
 | Send a message from the console or use `aeolus ask` | A `models.fast` entry and any credentials required by its endpoint |
 | Delegate an assignment to a command | An executor alias and [delegation rules](delegation.md) |
+
+## Configure the architect
+
+Aeolus defaults to Claude Code (`claude`). To use Codex CLI instead, set
+`"architect": { "adapter": "codex" }` in `~/.config/aeolus/config.json`.
+Sign in to the selected CLI and restart the daemon if it is running.
+The optional `architect.model` overrides the native model.
+
+> [!WARNING]
+> Claude Code uses `bypassPermissions`. Codex CLI uses `danger-full-access`
+> with approval policy `never`. Both can run commands and change files
+> with your account's permissions. Review the
+> [trust boundary](../ARCHITECTURE.md#trust-boundary) before starting work.
+
+Codex resumes the same thread for follow-ups. During an active turn,
+additional messages steer that turn. Check the receipt before resending
+a message that arrived during startup or completion.
 
 ## Configure the main console
 

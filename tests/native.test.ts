@@ -537,3 +537,180 @@ test("stream executor progress before a long line ends and retain just the tail"
   await worker;
   assert.equal(read(base + ".done").result, "x".repeat(63997) + "end");
 });
+
+function rpc(resume = true) {
+  const s = {
+    ...spec(),
+    adapter: "codex",
+    resume,
+    previousUsage: { input_tokens: 10, output_tokens: 20 },
+  };
+  const cli = architect(s);
+  const sent: any[] = [],
+    events: any[] = [];
+  cli.bind!(
+    (line) =>
+      sent.push(
+        ...line
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l)),
+      ),
+    (e) => events.push(e),
+  );
+  const feed = (event: unknown) => cli.read(JSON.stringify(event));
+  const start = () => {
+    assert.equal(
+      JSON.parse(cli.input(s.commandId, s.prompt)).method,
+      "initialize",
+    );
+    feed({ id: "init", result: {} });
+    assert.equal(sent.at(-1).method, resume ? "thread/resume" : "thread/start");
+    feed({ id: "thread", result: { thread: { id: s.session } } });
+    assert.equal(sent.at(-1).params.input[0].text, s.prompt);
+    feed({ id: "turn", result: { turn: { id: "active" } } });
+  };
+  const notify = (method: string, values: any) =>
+    feed({
+      method,
+      params: { threadId: s.session, turnId: "active", ...values },
+    });
+  const complete = (status = "completed") =>
+    notify("turn/completed", { turn: { id: "active", status } });
+  return { s, cli, feed, notify, complete, start, sent, events };
+}
+test("Codex scopes steering, final answers and usage to one native turn", () => {
+  const { s, cli, start, feed, notify, complete, sent, events } = rpc();
+  assert.throws(() => architect({ ...s, session: "--last" }), /thread ID/);
+  assert.equal(cli.input("early", "early"), "");
+  start();
+  cli.read("bad");
+  feed(null);
+  feed({ id: 55, method: "unsupported" });
+  assert.equal(sent.at(-1).error.code, -32601);
+  const steer = JSON.parse(cli.input("second", "follow"));
+  assert.equal(steer.params.expectedTurnId, "active");
+  assert.equal(steer.method, "turn/steer");
+  feed({ id: "second", result: { turnId: "active" } });
+  notify("item/completed", {
+    item: { type: "userMessage", clientId: "second" },
+  });
+  cli.input("third", "late");
+  feed({ id: "third", error: {} });
+  assert.equal(
+    notify("item/started", { item: { type: "commandExecution" } })?.type,
+    "progress",
+  );
+  notify("thread/tokenUsage/updated", {
+    tokenUsage: {
+      total: { inputTokens: 57010, outputTokens: 8, cachedInputTokens: -1 },
+      last: { totalTokens: 29004 },
+    },
+  });
+  notify("item/completed", {
+    item: {
+      type: "agentMessage",
+      phase: "final_answer",
+      text: '{"question":"Proceed?"}',
+    },
+  });
+  notify("item/completed", {
+    turnId: "old",
+    item: { type: "agentMessage", text: "wrong" },
+  });
+  notify("item/completed", { threadId: "other" });
+  notify("item/completed", {
+    item: { type: "agentMessage", phase: "commentary", text: "wrong" },
+  });
+  const reply = complete();
+  assert(reply?.type === "reply");
+  assert.equal(reply.outcome.question, "Proceed?");
+  assert.deepEqual(reply.outcome.usage, {
+    input_tokens: 57000,
+    output_tokens: 8,
+  });
+  assert.equal(reply.outcome.context, 29004);
+  assert.deepEqual(reply.commandIds, [s.commandId, "second"]);
+  assert.deepEqual(
+    events.filter((e) => e.type === "receipt").map((e) => e.state),
+    ["rejected", "started", "started", "rejected", "completed", "completed"],
+  );
+  assert.equal(complete(), undefined);
+});
+test("Codex rejects startup errors and marks ambiguous steering for review", () => {
+  for (const event of [
+    { id: "init", error: {} },
+    { id: "thread", result: {} },
+    { id: "thread", result: { thread: { id: crypto.randomUUID() } } },
+    { id: "turn", result: {} },
+  ]) {
+    const { s, feed } = rpc();
+    if (event.id !== "init") feed({ id: "init", result: {} });
+    if (event.id === "turn")
+      feed({ id: "thread", result: { thread: { id: s.session } } });
+    const reply = feed(event);
+    assert(reply?.type === "reply" && reply.outcome.error);
+  }
+  for (const mode of [
+    "pending",
+    "unconsumed",
+    "mismatch",
+    "commentary",
+    "failed",
+  ]) {
+    const { cli, start, feed, notify, complete } = rpc(false);
+    start();
+    notify("thread/tokenUsage/updated", {});
+    notify("item/completed", {
+      item: {
+        type: "agentMessage",
+        text: "work",
+        phase: mode === "commentary" ? "commentary" : undefined,
+      },
+    });
+    if (mode === "failed") {
+      const r = complete("failed");
+      assert(r?.type === "reply" && r.outcome.error);
+      continue;
+    }
+    if (mode !== "commentary") cli.input("b", "more");
+    if (mode === "unconsumed") feed({ id: "b", result: { turnId: "active" } });
+    const reply =
+      mode === "mismatch"
+        ? feed({ id: "b", result: { turnId: "wrong" } })
+        : complete();
+    assert(reply?.type === "reply" && reply.outcome.unconfirmed);
+    assert(!reply.commandIds?.includes("b"));
+  }
+});
+test("Codex reports the native failure after a partial usage update", () => {
+  const { start, notify } = rpc();
+  start();
+  notify("thread/tokenUsage/updated", {
+    tokenUsage: { total: { cachedInputTokens: 2 } },
+  });
+  const reply = notify("turn/completed", {
+    turn: { id: "active", status: "failed", error: { message: "offline" } },
+  });
+  assert(reply?.type === "reply" && reply.outcome.error === "offline");
+});
+
+test("a consumed steer invalidates a previous final delegation even before the steer reply", () => {
+  for (const final of [true, false]) {
+    const { start, cli, notify, feed, complete } = rpc();
+    start();
+    const answer = (text: string) =>
+      notify("item/completed", {
+        item: { type: "agentMessage", phase: "final_answer", text },
+      });
+    answer('{"delegate":{"category":"code","task":"edit"}}');
+    cli.input("b", "stop delegation");
+    notify("item/completed", { item: { type: "userMessage", clientId: "b" } });
+    feed({ id: "b", result: { turnId: "active" } });
+    if (final) answer("stopped");
+    const reply = complete();
+    assert(reply?.type === "reply");
+    assert.equal(reply.outcome.delegate, undefined);
+    assert.equal(!!reply.outcome.unconfirmed, !final);
+  }
+});

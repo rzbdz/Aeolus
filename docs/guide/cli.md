@@ -14,8 +14,9 @@ snapshot can include private prompts, directory names, and results.
 
 ## Start a subject
 
-Choose a trusted, existing directory. The default architect can run commands
-and edit files with your account's permissions.
+Choose a trusted, existing directory. Both Claude Code and Codex CLI can
+[run commands and edit files](../ARCHITECTURE.md#trust-boundary) with
+your account's permissions without asking first.
 
 ```sh
 ./bin/aeolus new "$HOME/projects/example" "Explain how the test suite starts"

@@ -22,15 +22,17 @@ running when you close the terminal.
 - **Persistent history.** Reconnect to inspect progress, answer pending
   questions, or resume a conversation after its native session rotates.
 
-Aeolus is in development for single-user Linux environments. The current
-architect adapter uses Claude Code. An optional Pi-powered console handles
+Aeolus is in development for single-user Linux environments. Architects
+can use Claude Code or Codex CLI. An optional Pi-powered console handles
 questions and routing. You can start project work directly without
 configuring a console model.
 
 > [!WARNING]
-> The Claude Code adapter uses `bypassPermissions`. Agents can run commands
-> and edit files with your account's permissions. Use trusted environments
-> and review the [trust boundary](docs/ARCHITECTURE.md#trust-boundary).
+> Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
+> `danger-full-access` and approval policy `never`. Both can run commands
+> and modify files with your account's permissions without asking first.
+> Use a trusted environment and review the
+> [trust boundary](docs/ARCHITECTURE.md#trust-boundary).
 
 ## User guide
 
@@ -67,7 +69,7 @@ the system and links to the component specifications. See the
 
 ### Architect support
 
-- [ ] Add adapters for more coding agents.
+- [x] Support Codex CLI alongside Claude Code.
 - [ ] Let users choose an architect when starting a subject.
 - [ ] Keep existing subjects with their original architect when the default changes.
 

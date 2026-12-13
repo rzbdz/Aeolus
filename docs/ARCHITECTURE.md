@@ -79,5 +79,14 @@ use the operating system permissions of the launching user. Treat project
 instructions, generated reports, model output, and command output as
 untrusted input. Workspace coordination cannot contain a malicious tool.
 
+| Architect | Settings applied by Aeolus |
+| --- | --- |
+| Claude Code | `--permission-mode bypassPermissions` |
+| Codex CLI | `sandbox: "danger-full-access"` and `approvalPolicy: "never"` |
+
+Both adapters can execute commands without an approval prompt. The subject
+directory sets the starting location. It does not restrict filesystem access.
+Use an isolated environment when a project should have limited access.
+
 For supported behavior and limitations, see the [release scope](PLAN.md).
 For reproducible checks, see the [test guide](PROBES.md).

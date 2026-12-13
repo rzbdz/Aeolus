@@ -1,20 +1,23 @@
 # Getting started
 
-Build Aeolus on Linux and use it to inspect a project. For this walkthrough
-you need an authenticated Claude Code CLI. You can leave the main console
-model unconfigured.
+Build Aeolus on Linux and use Claude Code or Codex CLI to inspect a project.
+You can leave the main console model unconfigured.
 
 > [!WARNING]
-> The Claude Code adapter runs with `bypassPermissions`. It can execute
-> commands and modify files accessible to your account. Choose a trusted
-> checkout. A request to inspect files does not enforce read-only access.
+> Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
+> `danger-full-access` and approval policy `never`. Both can run commands
+> and modify files accessible to your account without asking first.
+> Choose a trusted checkout. A request to inspect files does not enforce
+> [read-only access](../ARCHITECTURE.md#trust-boundary).
 
 ## Build from source
 
 Start in the Aeolus repository root, where `bin/aeolus`, `package.json`,
 and `tui/` are present. Install Git, Node.js 24.12 or later, pnpm, and a
-Rust toolchain that supports the 2024 edition. Make sure `claude` is on
-your `PATH` and signed in.
+Rust toolchain that supports the 2024 edition. Sign in to your chosen CLI and make sure
+its executable is on your `PATH`. Aeolus defaults to `claude`. To use
+`codex`, [configure the architect](configuration.md#configure-the-architect)
+before starting Aeolus.
 
 ```sh
 pnpm install --frozen-lockfile

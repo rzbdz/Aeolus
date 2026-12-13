@@ -55,6 +55,11 @@ lifecycle records, and results, including follow-ups during a tool call.
 Several inputs may share a result. It also exercises session resume and
 checks that instruction injection leaves project rule files intact.
 
+Run `node probes/codex.ts` with Codex CLI on `PATH` to verify a real thread
+with live steering and resume against a local Responses API fixture. The
+probe uses an isolated home and checks instruction injection and incremental
+usage.
+
 ## Regression scenarios
 
 | Scenario | Expected behavior |

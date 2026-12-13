@@ -208,3 +208,34 @@ test("unknown commands and missing request targets fail before dispatch", async 
     assert.equal(await response.promise, 404);
   }
 });
+
+test("Codex steers the active turn across daemon restart without launching a second writer", async (t) => {
+  const { dir, cwd, api, until, close, restart } = await setup({
+    architect: { adapter: "codex" },
+  });
+  t.after(close);
+  const { writeFileSync, readFileSync } = await import("node:fs");
+  writeFileSync(
+    dir + "/codex",
+    "#!/usr/bin/env node\n" + readFileSync("tests/fixtures/codex.cjs", "utf8"),
+    { mode: 0o700 },
+  );
+  const run = await api("subjects", { cwd, text: "slow" });
+  await until((s) => s.runs[0].progress === "commandExecution");
+  await restart();
+  const more = await api("subjects/" + run.subjectId + "/send", {
+    text: "also check this",
+  });
+  assert.equal(more.runId, run.runId);
+  const done = await until((s) => s.runs[0].status === "completed");
+  assert.equal(done.inputs[0].status, "completed");
+  assert(
+    done.entries.some((entry: any) => entry.commandIds?.includes(more.inputId)),
+  );
+  assert.equal(
+    readFileSync(cwd + "/codex-calls", "utf8")
+      .trim()
+      .split("\n").length,
+    1,
+  );
+});

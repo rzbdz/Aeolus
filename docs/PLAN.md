@@ -11,7 +11,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 - Private drafts for the console, each subject, and the new subject form.
 - A local daemon, durable history, detached workers, and a terminal client
   that can disconnect while work continues.
-- A native architect adapter with session resume, input receipts, and
+- Native Claude Code and Codex adapters with session resume and
   manual or automatic rotation at a safe boundary.
 - Optional serial delegation to a configured foreground command. The
   architect can review a result and request another handoff.
