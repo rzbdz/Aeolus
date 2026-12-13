@@ -7,6 +7,10 @@ containing spaces. For example, ask `Review "~/projects/example app" for
 startup failures`. After dispatch, use the subject ID to distinguish related
 tasks in the same directory.
 
+The [proposed model service](10-model-providers.md) would replace the
+direct Pi inference call. All providers must preserve the exchange,
+validation and history rules below.
+
 ## Concurrent exchanges
 
 1. The daemon records each incoming message as an exchange. Ordinary

@@ -9,6 +9,11 @@ Install one or both native CLIs and authenticate each one you enable.
 | Continue an existing subject directly | The architect CLI associated with that subject |
 | Delegate work to Pi or a command | An executor alias and [delegation rules](delegation.md) |
 
+The v0.1.1 console requires a Chat Completions endpoint. Signing in to
+an architect CLI alone enables no console inference. See the
+[proposed native providers](../specs/10-model-providers.md) for the
+planned configuration format.
+
 ## Configure the architect
 
 Aeolus defaults to Claude Code (`claude`). To use Codex CLI instead, set
