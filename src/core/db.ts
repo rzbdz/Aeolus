@@ -108,7 +108,10 @@ export type Run = {
   answer?: string;
   session?: string;
 };
+// A null routing record marks a display-only reply. Legacy entries lack the field.
+export type RoutingResult = { status: Run["status"]; summary?: string };
 export type Entry = {
+  routing?: RoutingResult | null;
   subject: string;
   role: string;
   commandIds?: string[];
@@ -288,6 +291,7 @@ export class Store {
     run?: string,
     inputId?: string,
     commandIds?: string[],
+    routing?: RoutingResult | null,
   ) {
     this.db.prepare("INSERT INTO entries VALUES(?)").run(
       JSON.stringify({
@@ -297,6 +301,7 @@ export class Store {
         run,
         inputId,
         commandIds,
+        routing,
         at: Date.now(),
       }),
     );

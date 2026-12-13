@@ -94,7 +94,18 @@ the last model request. Rotation clears the baseline.
 
 ## Shared response protocol
 
-Ordinary result text ends a turn. For a question or a delegation, the
+Ordinary result text ends a turn. For a long answer the architect can
+supply a short conclusion in the same response.
+
+```json
+{"report":"Full review with findings and recommendations.","summary":"Two startup failures need fixes."}
+```
+
+The report is displayed in full. The optional conclusion for
+[console history](03-mainstage.md#history) must fit in 320 Unicode code
+points and should omit file contents, tool logs and private data.
+
+For a question or a delegation, the
 architect returns a single JSON object with one of these shapes.
 
 ```json

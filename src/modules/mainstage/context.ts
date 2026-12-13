@@ -1,3 +1,4 @@
+import { summaryLimit } from "../../contracts/architect.ts";
 import type { Store } from "../../core/db.ts";
 import type { ModelSettings } from "../../core/models.ts";
 import { infer, overhead } from "./pi/index.ts";
@@ -41,17 +42,36 @@ export class History {
         seq,
         event: false,
         done: status === "done",
-        line: JSON.stringify({ seq, text, answer, status, kind, subject, run }),
+        // Local status tables, dispatch receipts and clarification menus stay in the UI.
+        line: JSON.stringify({
+          seq,
+          text,
+          answer: kind === "direct" ? answer : undefined,
+          status,
+          kind,
+          subject,
+          run,
+        }),
       }));
     // Events have an independent high-water mark: a late result can belong to
     // a run whose dispatch was already included in an older summary.
+    // SQLite length() stops at an embedded NUL, so exclude such text explicitly.
     for (const r of this.db.db
       .prepare(
         `SELECT e.rowid seq,r.id run,json_extract(r.body,'$.subject') subject,
-      json_extract(e.body,'$.text') result FROM entries e JOIN runs r ON r.id=json_extract(e.body,'$.run')
-      WHERE e.rowid>? AND json_extract(e.body,'$.subject')='main' ORDER BY e.rowid`,
+      json_extract(e.body,'$.routing.status') status,
+      CASE WHEN length(json_extract(e.body,'$.routing.summary')) BETWEEN 1 AND ?
+                AND instr(json_extract(e.body,'$.routing.summary'),char(0))=0
+           THEN json_extract(e.body,'$.routing.summary')
+           WHEN length(json_extract(e.body,'$.text')) <= ?
+                AND instr(json_extract(e.body,'$.text'),char(0))=0
+           THEN json_extract(e.body,'$.text')
+           ELSE NULL END result
+      FROM entries e JOIN runs r ON r.id=json_extract(e.body,'$.run')
+      WHERE e.rowid>? AND json_extract(e.body,'$.subject')='main'
+        AND json_type(e.body,'$.routing') IS NOT 'null' ORDER BY e.rowid`,
       )
-      .all(start.eventThrough)) {
+      .all(summaryLimit, summaryLimit, start.eventThrough)) {
       rows.push({
         seq: Number(r.seq),
         event: true,

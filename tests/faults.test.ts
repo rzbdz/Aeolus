@@ -856,6 +856,7 @@ test("a delivered answer precedes live corrections and intermediate replies reac
         e.subject === "main" && e.run === r.id && e.text === "progress reply",
     );
   assert.deepEqual(reply?.commandIds, [r.attempt]);
+  assert.equal(reply?.routing, null);
 });
 
 test("a pending transfer cannot replay the original attempt after disabling handoff", (t) => {

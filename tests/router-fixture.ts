@@ -12,7 +12,9 @@ export async function router() {
     const exchangeId = /exchangeId=([\w-]+)/.exec(
       data.messages[0].content,
     )?.[1];
-    const args = { exchangeId, newTopic: { title: "Inspect project" } };
+    const text = data.messages.at(-1).content[0].text;
+    const cwd = text.split('"')[1] ?? text.split(" ").at(-1);
+    const args = { exchangeId, newTopic: { title: "Inspect project", cwd } };
     const tool = {
       index: 0,
       id: "call",

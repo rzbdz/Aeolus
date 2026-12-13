@@ -23,6 +23,29 @@ TypeScript files under `src/`. It excludes the Rust client and the native
 CLI probe. Coverage counts do not establish that every process interleaving
 has been tested.
 
+The console regression test completes ten concurrent requests with large
+reports. It inspects the next model request for bounded conclusions and
+checks that the original reports survive in the transcript. Separate tests
+exercise the same boundary after a daemon restart and during compaction.
+
+## Live fast-model routing
+
+This optional suite sends synthetic prompts to the configured
+[`models.fast` provider](guide/configuration.md#configure-the-main-console).
+It can consume paid usage. Obtain explicit permission for each run. Never
+run it in CI, as part of routine verification, or on the strength of a
+previous approval.
+
+After approval, run `pnpm test:fast --allow-live`. The command refuses to
+load model settings without the flag. Both `pnpm test` and
+`pnpm test:coverage` exclude the live suite.
+
+The suite uses a temporary home, projects and database. It checks direct
+answers, adjacent prose, quoted paths, separate tasks, follow-ups, missing
+or misspelled directories, and status requests. It stops at the routing
+plan before any architect or executor starts. Live model behavior can vary.
+Reproduce failures with a local fixture when possible.
+
 ## Terminal
 
 ```sh

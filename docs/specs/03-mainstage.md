@@ -9,8 +9,9 @@ tasks in the same directory.
 
 ## Concurrent exchanges
 
-1. The daemon records each incoming message as an exchange. Local controls
-   can resolve a request without contacting a model.
+1. The daemon records each incoming message as an exchange. Ordinary
+   messages go to Pi, including status requests and follow-ups. Explicit
+   control commands use local state directly.
 2. For inference, a turn gets a private snapshot of available history,
    subject candidates, and outstanding questions. The Pi call uses the
    `fast` role with a 60-second timeout. It cannot read project files or run
@@ -27,22 +28,59 @@ arrive after the console has already acknowledged dispatch.
 
 ## Routing rules
 
-| Proposal | Required checks |
+Pi interprets natural language in one turn. It can answer directly or
+issue one structured proposal. The daemon verifies the proposal against
+the exchange snapshot. It has no vocabulary of task verbs, approval
+phrases or project path suffixes. History compaction remains independent
+of routing.
+
+| Proposal | Daemon behavior |
 | --- | --- |
-| `dispatch_to_subject` | Identify an existing subject or an explicit project path supplied by the user. Ask for clarification when several targets fit. |
-| `answer_question` | Match a pending question and a reply from the user. Recheck the question before committing. |
-| `cancel_run` | Resolve a cancellation request to an eligible run. |
+| `dispatch_to_subject` | Validate the exchange ID and exactly one of `subjectId` or `newTopic`. Forward the original text. |
+| `clarify_target` | List possible subjects or flag an unfinished dependency. |
+| `answer_question` | Show waiting questions and the explicit reply command. |
+| `cancel_run` | Show the cancellation command for each eligible run of the proposed subject. |
 | `subject_list`, `subject_detail`, `inbox_list` | Read state from the daemon and render the result locally. |
 
-The router preserves the user's request. A generated paraphrase cannot
-authorize a different action. A short decision such as `yes` is meaningful
-only when the pending question is clear. A longer request beginning with
-`OK` is not an approval. Use `answer QUESTION_ID TEXT` to disambiguate
-questions. A clarification has one source exchange. Competing replies must
-claim it transactionally, so two clients cannot dispatch the same original
-request twice.
+Pi copies the workspace from the user's words into `newTopic.cwd` for a
+new task or `cwd` for a follow-up that names a directory. It can separate
+a path from adjacent prose without requiring spaces. The daemon checks
+literal evidence, conflicting paths, [workspace eligibility](09-workspaces.md)
+and the existing subject's bound directory. A missing directory for new
+work prompts for clarification. A path suggested only in model output
+cannot select a project. For an explicit request to start another task in
+the same project, `newTopic.sameProjectAs` can reference the focused
+subject when all previous dispatches share one directory. A clarification
+about a missing directory requires an explicit path.
+
+A reply to a project or subject clarification carries its exchange ID in
+`replyTo`. The daemon validates that link and combines the original user
+messages in order. Competing replies must claim the source chain
+transactionally, so two clients cannot dispatch the same request twice.
+An independent request omits the link. A model can reference the previous
+direct reply with `includePriorAnswer`. It remains untrusted context.
+
+Only the literal console commands `answer QUESTION_ID TEXT` and
+`cancel RUN_ID` authorize these actions from the console. The daemon checks
+the live question or run before committing. Natural language and tool
+arguments alone cannot approve work or cancel a run. Direct terminal
+actions and CLI commands use their existing control endpoints.
 
 ## History
+
+The console transcript retains full replies. Inference and compaction use
+the same smaller view of that transcript.
+
+- Keep console requests, direct Pi replies, exchange state and routing IDs.
+  Leave local menus, status tables and dispatch receipts in the UI.
+- For a project result, keep the subject ID, run ID, state and an optional
+  conclusion of at most 320 Unicode code points. A short reply can serve as
+  its own conclusion. A long reply without a usable conclusion contributes
+  only metadata. No extra model call is needed to process a result.
+- Exclude intermediate replies, direct conversations inside a subject and
+  native session histories. Routing hints carry the focused ID,
+  a pending clarification reference, up to eight candidate IDs and titles,
+  and up to four relevant questions clipped to 240 UTF-16 code units each.
 
 The context compiler can summarize a settled prefix of the conversation.
 It keeps recent exchanges and stops before unfinished work. Summary progress
