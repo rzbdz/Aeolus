@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
-import { id, identity, workspace, type Config } from "../core/config.ts";
+import {
+  id,
+  identity,
+  overlaps,
+  workspace,
+  type Config,
+} from "../core/config.ts";
 import { Store, type Subject, type Run } from "../core/db.ts";
 import type { Outcome, Spec } from "./harness.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
@@ -17,6 +23,32 @@ type Attempt = {
   usage?: unknown;
   commandIds?: string[];
 };
+function alive(process?: { pid?: number; birth?: string }) {
+  return (
+    !!process?.pid && !!process.birth && identity(process.pid) === process.birth
+  );
+}
+
+function childGroupAlive(child?: { pid?: number; birth?: string }) {
+  if (!child?.pid || child.pid < 2) return false;
+  const current = identity(child.pid);
+  if (current) return !child.birth || current === child.birth;
+  // A detached CLI can leave the process group running after its leader exits.
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+function awaitingResult(r: Run) {
+  return (
+    r.status === "uncertain" &&
+    (r.issue === "worker_lost" || r.issue === "launch_failed")
+  );
+}
+
 type Receipt = {
   subjectId?: string;
   runId?: string;
@@ -127,6 +159,7 @@ export class Dispatcher {
     ) {
       r.status = "queued";
       r.answer = text;
+      r.consecutiveHandoffs = 0;
       // Keep the question recoverable until the native CLI accepts the reply.
       r.notify ||= notify;
       this.db.event("run.answer_queued", r.id);
@@ -136,6 +169,25 @@ export class Dispatcher {
       r.status === "uncertain" &&
       b.confirmStopped === true
     ) {
+      if (
+        (b.expectedAttempt !== undefined &&
+          b.expectedAttempt !== (r.attempt ?? null)) ||
+        (b.expectedIssue !== undefined && b.expectedIssue !== (r.issue ?? null))
+      )
+        throw Error("Run changed. Review its current status.");
+      if (r.attempt) {
+        const path = base(r);
+        if (awaitingResult(r) && read<Outcome>(path + ".done"))
+          throw Error("A result arrived. Refresh the run before resolving.");
+        const attempt = this.db.db
+          .prepare("SELECT body FROM attempts WHERE id=?")
+          .get(r.attempt);
+        if (
+          (attempt && alive(JSON.parse(String(attempt.body)))) ||
+          childGroupAlive(read(path + ".pid"))
+        )
+          throw Error("The worker or its child is still running");
+      }
       r.checked = true;
       this.end(r, "failed", "Confirmed stopped");
       const s = this.db.subject(r.subject);
@@ -165,7 +217,11 @@ export class Dispatcher {
   tick() {
     this.stage?.tick();
     for (const r of this.db.active())
-      if (r.status === "running") this.observe(r);
+      if (
+        r.status === "running" ||
+        (awaitingResult(r) && existsSync(base(r) + ".done"))
+      )
+        this.observe(r);
     const active = this.db.active();
     for (const s of this.db.all<Subject>("subjects")) {
       if (s.rotatePending && !active.some((r) => r.subject === s.id)) {
@@ -187,15 +243,7 @@ export class Dispatcher {
       if (r.status !== "queued") continue;
       if (r.parent && this.db.run(r.parent).status !== "delegated") continue;
       const s = this.db.subject(r.subject);
-      if (
-        held.some(
-          (k) =>
-            k === s.key ||
-            k.startsWith(s.key + "/") ||
-            s.key.startsWith(k + "/"),
-        )
-      )
-        continue;
+      if (held.some((key) => overlaps(key, s.key))) continue;
       const previous = r.attempt;
       try {
         this.start(r, s);
@@ -204,6 +252,7 @@ export class Dispatcher {
         this.db.tx(() => {
           if (r.attempt !== previous) {
             held.push(s.key);
+            r.issue = "launch_failed";
             finish(this.db, r, "uncertain", String(e));
           } else if (r.answer) this.rejectAnswer(r, String(e));
           else this.end(r, "failed", String(e));
@@ -256,10 +305,18 @@ export class Dispatcher {
       throw Error("Input exceeds the architect context limit. Split the task.");
     this.db.tx(() => {
       r.started ??= a.started;
+      r.activityAt = a.started;
+      r.issue = undefined;
       r.status = "running";
       r.attempt = a.id;
       r.session = s.session;
       r.progress = undefined;
+      if (r.review && r.child) {
+        const child = this.db.run(r.child);
+        child.reviewStartedAt = a.started;
+        this.db.put("runs", child);
+        this.db.event("delegation.review_started", child.id);
+      }
       this.db.put("attempts", a);
       this.db.put("runs", r);
       this.db.event("run.started", r.id);
@@ -283,30 +340,41 @@ export class Dispatcher {
     const path = base(r),
       a = this.db.get<Attempt>("attempts", r.attempt!);
     const out = read<Outcome>(path + ".done");
+    // A lost attempt may publish a final result after the first reconciliation.
+    // Never dispatch a replacement or apply a terminal result twice.
+    if (r.status !== "running" && (!awaitingResult(r) || !out)) return;
     if (r.cancel && !out) writeFileSync(path + ".cancel", "", { mode: 0o600 });
-    const lost =
-      !out &&
-      (!a.pid || !a.birth || identity(a.pid) !== a.birth) &&
-      Date.now() - a.started > 2000;
+    const lost = !out && !alive(a) && Date.now() - a.started > 2000;
     this.db.tx(() => {
       const unresolved = reconcile(this.db, r, !!out, lost);
-      if (lost)
+      const progress = read<{ text: string; at?: number }>(path + ".progress");
+      if (
+        progress &&
+        (progress.text !== r.progress ||
+          (progress.at && progress.at > (r.activityAt ?? 0)))
+      ) {
+        r.progress = progress.text;
+        r.activityAt = progress.at ?? Date.now();
+        this.db.put("runs", r);
+        this.db.event("run.progress", r.id);
+      }
+      if (lost) {
+        r.issue = "worker_lost";
         return finish(
           this.db,
           r,
           "uncertain",
           "Worker connection lost. Confirm execution has stopped before releasing the workspace.",
         );
-      if (!out) {
-        const p = read<{ text: string }>(path + ".progress")?.text;
-        if (p && p !== r.progress) {
-          r.progress = p;
-          this.db.put("runs", r);
-          this.db.event("run.progress", r.id);
-        }
-        return;
+      }
+      if (!out) return;
+      r.issue = out.issue;
+      if (r.status === "uncertain") {
+        r.result = undefined;
+        this.db.event("run.reconciled", r.id);
       }
       a.finished = Date.now();
+      r.activityAt = a.finished;
       a.usage = out.usage;
       a.commandIds = out.commandIds;
       this.db.put("attempts", a);
@@ -339,7 +407,6 @@ export class Dispatcher {
         );
       r.question = r.questionId = r.answer = undefined;
       r.review = undefined;
-      r.progress = undefined;
       const s = this.db.subject(r.subject);
       for (const reply of out.replies ?? []) {
         this.db.entry(
@@ -360,7 +427,8 @@ export class Dispatcher {
             reply.commandIds,
           );
       }
-      if (out.unconfirmed || unresolved)
+      if (out.unconfirmed || unresolved) {
+        r.issue ??= "delivery_unknown";
         return finish(
           this.db,
           r,
@@ -368,6 +436,7 @@ export class Dispatcher {
           out.error ||
             "Unable to confirm that execution stopped. Check the run.",
         );
+      }
       if (!r.parent) {
         if (!out.error) {
           s.resume = true;

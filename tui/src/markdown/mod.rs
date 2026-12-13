@@ -474,9 +474,16 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn parse(mut self, markdown: &str) -> Vec<Line<'static>> {
+    fn parse(self, markdown: &str) -> Vec<Line<'static>> {
         let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
-        for event in Parser::new_ext(markdown, options) {
+        self.render_events(&mut Parser::new_ext(markdown, options))
+    }
+
+    fn render_events<'md>(
+        mut self,
+        events: &mut dyn Iterator<Item = Event<'md>>,
+    ) -> Vec<Line<'static>> {
+        for event in events {
             match event {
                 Event::Start(tag) => match tag {
                     Tag::Paragraph => {}

@@ -50,6 +50,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     stopped = "",
     err = "",
     output = "";
+  let lastOutput = 0;
   let outcome: Outcome | undefined;
   let conflict = false;
   const replies: NonNullable<Outcome["replies"]> = [];
@@ -136,51 +137,59 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   child.stderr.on("data", (b) => {
     err = (err + b).slice(-1200);
   });
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    if (!invocation.read) {
-      output = (output + line + "\n").slice(-64000);
-      return;
-    }
-    const event = invocation.read(line);
-    if (!event) return;
-    if (event.type === "progress") {
-      publish(".progress", { text: event.text });
-      return;
-    }
-    if (event.type === "receipt") {
-      const { id, state } = event;
-      if (!sent.has(id)) return;
-      if (
-        receipts[id] === "rejected" ||
-        receipts[id] === "completed" ||
-        (receipts[id] === "started" && state === "queued")
-      )
-        return;
-      receipts[id] = state;
-      publish(".inputs", receipts);
-      // A refused follow-up must not terminate the active command.
-      if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
-    } else {
-      const ids =
-        event.commandIds ??
-        [...sent].filter(
-          (id) =>
-            !answered.has(id) &&
-            ["started", "completed"].includes(receipts[id]),
-        );
-      if (ids.some((id) => !sent.has(id))) return;
-      if (outcome) {
-        replies.push({ commandIds: last, text: outcome.result });
-        if (outcome.delegate || outcome.question || outcome.error)
-          conflict = true;
+  const decode = invocation.read;
+  if (!decode) {
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      output = (output + chunk).slice(-64000);
+      // Do not stream potentially sensitive executor output into progress.
+      const at = Date.now();
+      if (at - lastOutput >= 1000) {
+        publish(".progress", { text: "Receiving executor output", at });
+        lastOutput = at;
       }
-      outcome = event.outcome;
-      last = ids;
-      for (const id of ids) answered.add(id);
-    }
-    // Tool-interleaved inputs may complete before a shared result, or after it.
-    if (outcome && !pending()) closeInput();
-  });
+    });
+  } else
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const event = decode(line);
+      if (!event) return;
+      if (event.type === "progress") {
+        publish(".progress", { text: event.text, at: Date.now() });
+        return;
+      }
+      if (event.type === "receipt") {
+        const { id, state } = event;
+        if (!sent.has(id)) return;
+        if (
+          receipts[id] === "rejected" ||
+          receipts[id] === "completed" ||
+          (receipts[id] === "started" && state === "queued")
+        )
+          return;
+        receipts[id] = state;
+        publish(".inputs", receipts);
+        // A refused follow-up must not terminate the active command.
+        if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
+      } else {
+        const ids =
+          event.commandIds ??
+          [...sent].filter(
+            (id) =>
+              !answered.has(id) &&
+              ["started", "completed"].includes(receipts[id]),
+          );
+        if (ids.some((id) => !sent.has(id))) return;
+        if (outcome) {
+          replies.push({ commandIds: last, text: outcome.result });
+          if (outcome.delegate || outcome.question || outcome.error)
+            conflict = true;
+        }
+        outcome = event.outcome;
+        last = ids;
+        for (const id of ids) answered.add(id);
+      }
+      // Tool-interleaved inputs may complete before a shared result, or after it.
+      if (outcome && !pending()) closeInput();
+    });
 
   const exit = new Promise<number | null>((resolve) =>
     child.on("close", resolve),
@@ -243,6 +252,10 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     : outcome!;
   if (last.length) done.commandIds = last;
   if (unconfirmed) done.unconfirmed = true;
+  if (alive) done.issue = "process_alive";
+  else if (conflict) done.issue = "conflicting_reply";
+  else if (stopped === "timeout") done.issue = "timeout";
+  else if (unconfirmed) done.issue = "delivery_unknown";
   if (error && outcome?.result && outcome.result !== error && !spec.executor)
     replies.push({ commandIds: last, text: outcome.result });
   if (replies.length) done.replies = replies;

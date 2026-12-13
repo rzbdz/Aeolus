@@ -67,3 +67,12 @@ policy already attached to a run. Aeolus writes the generated instructions
 under `$AEOLUS_HOME/instructions/<run-id>/` and leaves project instruction
 files unchanged. See [execution policy](../specs/06-execution-policy.md)
 for the fixed instructions and assignment validation rules.
+
+## Inspect progress and review
+
+Activity keeps one row per request. During a handoff it shows the current
+child's status, category, and elapsed time. Open the subject, focus the
+reader, and press Enter for parent IDs, executor aliases, failures, and
+review history. A queued review has not started. A child records
+`reviewStartedAt` when the dispatcher starts the architect's review attempt.
+This marks the start of an attempt, not successful verification.

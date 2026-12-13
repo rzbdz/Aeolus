@@ -373,6 +373,7 @@ test("cancellation closes the stream and stops the CLI, timeout preserves uncert
   const timed = read(base + "2.done");
   assert.equal(timed.error, "timeout");
   assert(timed.unconfirmed);
+  assert.equal(timed.issue, "timeout");
 });
 
 test("rejecting B leaves A running to completion", async (t) => {
@@ -483,6 +484,7 @@ test("a process group still visible at cancellation remains unconfirmed", async 
   assert(escalated);
   const result = read(base + ".done");
   assert(result.unconfirmed);
+  assert.equal(result.issue, "process_alive");
   assert.match(result.error, /Child processes/);
   assert.throws(() => kill(pid, 0), { code: "ESRCH" });
 });
@@ -513,4 +515,25 @@ test("a broken peer cannot take down the worker append socket", async (t) => {
     writeFileSync(base + ".cancel", "");
     await worker;
   }
+});
+
+test("stream executor progress before a long line ends and retain just the tail", async (t) => {
+  const base = temp(t);
+  const worker = runWorker(base, {
+    ...spec(),
+    executor: {
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+    process.stdout.write("x".repeat(250000));
+    setTimeout(()=>process.stdout.write("end"),500);`,
+      ],
+    },
+  });
+  await until(() => existsSync(base + ".progress"));
+  assert(!existsSync(base + ".done"));
+  assert.equal(read(base + ".progress").text, "Receiving executor output");
+  await worker;
+  assert.equal(read(base + ".done").result, "x".repeat(63997) + "end");
 });

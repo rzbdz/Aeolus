@@ -9,11 +9,13 @@ export function finish(
   commandIds?: string[],
 ) {
   r.status = status;
-  r.progress = undefined;
+  if (status !== "uncertain" && status !== "failed") r.progress = undefined;
   if (status !== "waiting" && status !== "uncertain") r.ended = Date.now();
   if (status !== "waiting") {
     r.result = message;
-    r.question = r.questionId = undefined;
+    // Keep a pending question recoverable if a late receipt rejects its answer.
+    if (status !== "uncertain" || !r.answer)
+      r.question = r.questionId = undefined;
   }
   db.put("runs", r);
   const role = r.parent
@@ -67,6 +69,7 @@ export function rotate(db: Store, s: Subject) {
   const constraints = entries
     .filter(
       (e) =>
+        e.subject === s.id &&
         e.role === "You" &&
         (!e.inputId ||
           db.get<{ status: string }>("inputs", e.inputId).status ===
@@ -86,19 +89,30 @@ export function rotate(db: Store, s: Subject) {
     id: r.id,
     status: r.status,
     completedWork: r.result?.slice(-550),
-    delegations: r.history?.map((t) => t.slice(0, 160)),
+    delegations: r.history?.slice(-3).map((t) => t.slice(0, 160)),
   }));
   const checkpoint = {
     goal: s.title,
     workspace: s.cwd,
     requests: constraints,
-    earlierReplies,
-    records,
+    earlierReplies: [] as typeof earlierReplies,
+    records: records.slice(-1),
     warning:
       "Verify workspace and completed actions before proceeding. Do not repeat prior effects.",
   };
-  while (records.length > 1 && projected(JSON.stringify(checkpoint)) > 1900)
-    records.shift();
+  // Reserve the latest outcome and all user constraints. Select recent
+  // evidence in linear time, including replies from busy native sessions.
+  let remaining = 1900 - projected(JSON.stringify(checkpoint));
+  for (const reply of earlierReplies.reverse()) {
+    remaining -= projected(JSON.stringify(reply)) + 1;
+    if (remaining < 0) break;
+    checkpoint.earlierReplies.unshift(reply);
+  }
+  for (let i = records.length - 2; i >= 0; i--) {
+    remaining -= projected(JSON.stringify(records[i])) + 1;
+    if (remaining < 0) break;
+    checkpoint.records.unshift(records[i]);
+  }
   if (projected(JSON.stringify(checkpoint)) > 2000)
     throw Error(
       "Handoff constraints are too long. Shorten the request or review the history.",

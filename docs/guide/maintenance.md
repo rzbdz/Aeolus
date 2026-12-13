@@ -47,6 +47,16 @@ has stopped before releasing the reservation. Follow the
 [manual recovery procedure](../specs/01-runtime-and-control.md#recovery)
 and request only the remaining work.
 
+### Review an uncertain run in the terminal
+
+Open the affected subject from `Space n`. In NORMAL mode, press `Space r`
+to inspect the run ID and cause. Check the native session, processes,
+and project changes. Press Esc to leave the reservation in place. Only
+after confirming execution has stopped, press uppercase `Y` to mark the
+run failed and release the workspace. Other queued tasks may start.
+Aeolus keeps the draft and does not resend it. A waiting question instead
+expects a normal reply.
+
 ## Set the project version
 
 For maintainers preparing a release, run `pnpm version:set 0.1.0` from

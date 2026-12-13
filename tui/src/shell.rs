@@ -54,6 +54,7 @@ pub struct App {
     pub feed_target: Option<String>,
     pub pending_delete: bool,
     pub overlay: String,
+    pub(crate) recovery: Option<(String, Value, Value)>,
     pub info: String,
 
     pub directory: TextArea<'static>,
@@ -113,6 +114,27 @@ impl App {
                 Some("queued") => 3,
                 _ => 2,
             })
+    }
+    pub(crate) fn uncertain(&self) -> Option<&Value> {
+        self.active(self.current())
+            .filter(|r| r["status"] == "uncertain" && r["id"].is_string())
+    }
+    fn resolve(&self, id: &str, issue: &Value, attempt: &Value) -> Result<Value, String> {
+        if !self.online {
+            return Err("Offline. Check the run after reconnecting.".into());
+        }
+        if !self
+            .uncertain()
+            .is_some_and(|r| r["id"] == id && &r["issue"] == issue && &r["attempt"] == attempt)
+        {
+            return Err("Run changed. Review its current status.".into());
+        }
+        daemon::call(
+            &format!("runs/{id}/resolve"),
+            Some(json!({
+                "confirmStopped": true, "expectedIssue": issue, "expectedAttempt":attempt, "requestId":uuid::Uuid::new_v4().to_string()
+            })),
+        )
     }
     pub fn group(&self, id: &str) -> usize {
         match self.active(id).and_then(|r| r["status"].as_str()) {
@@ -264,6 +286,9 @@ impl App {
         }
     }
     pub fn request(&mut self) -> Result<(String, Value), String> {
+        if self.uncertain().is_some() {
+            return Err("Needs review. Draft kept. Press Esc then Space r.".into());
+        }
         let recipient = self.recipient();
         let (path, mut body) = recipient.clone();
         if path == "subjects" {
@@ -409,6 +434,16 @@ impl App {
         if k.modifiers.contains(M::CONTROL) && k.code == Char('c') {
             return true;
         }
+        if let Some((id, issue, attempt)) = self.recovery.take() {
+            self.overlay.clear();
+            if k.code == Char('Y') && !k.modifiers.intersects(M::CONTROL | M::ALT) {
+                self.info = self
+                    .resolve(&id, &issue, &attempt)
+                    .map(|_| "Marked stopped. No request was resent.".to_owned())
+                    .unwrap_or_else(|e| e);
+            }
+            return false;
+        }
         if !self.overlay.is_empty() {
             if self.overlay == "Inbox" {
                 let ids = self.tree();
@@ -458,6 +493,15 @@ impl App {
                     if !self.feed && self.focus == Focus::Feed {
                         self.focus(Focus::Read)
                     }
+                }
+                (ShortcutMenu::Root, Char('r')) if self.uncertain().is_some() => {
+                    let r = self.uncertain().unwrap();
+                    self.recovery = Some((
+                        r["id"].as_str().unwrap().to_owned(),
+                        r["issue"].clone(),
+                        r["attempt"].clone(),
+                    ));
+                    self.overlay = "Review interrupted run".into();
                 }
                 (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),
                 (ShortcutMenu::Root, Char('n')) => {

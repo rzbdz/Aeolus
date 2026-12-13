@@ -69,3 +69,16 @@ Before upgrading, let work finish, stop the daemon, and back up the entire
 state directory and configuration. A newer database schema can prevent an
 older binary from opening it. When upgrading old state, inspect any work
 that the migration marks uncertain.
+
+### Late results and reservations
+
+When a worker disappears, the daemon retains its workspace and watches the
+original attempt for a final result, including after restart. A late result
+is reconciled once. A published result with ambiguous delivery remains
+uncertain. A manual confirmation cannot supersede a pending late result or
+release a known live worker or child. Check the workspace independently
+because detached descendants may outlive either process.
+
+Run records can include an `issue` such as `worker_lost`, `launch_failed`,
+`process_alive`, `timeout`, `conflicting_reply`, or `delivery_unknown`.
+Use the run status to decide whether intervention is required.

@@ -46,6 +46,8 @@ def smoke(home, tmux=False):
         fake.write_text(f"#!{sys.executable}\n" + """
 import os, sys
 from pathlib import Path
+if sys.argv[1:] == ["select-pane", "-t", "%42", "-R"]:
+    sys.exit(0)
 if sys.argv[1:] == ["select-pane", "-t", "%42", "-L"]:
     sys.exit("no neighbor")
 assert sys.argv[1:] == ["load-buffer", "-w", "-"]
@@ -75,6 +77,7 @@ dest.write_bytes(sys.stdin.buffer.read())
 
     try:
         expect("Console disabled")
+        send("\x0c")
         if tmux:
             send("\x08")
             expect("no neighbor")

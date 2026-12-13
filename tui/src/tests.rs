@@ -417,6 +417,7 @@ fn session_commands_report_transport_and_delivery_errors() {
                 r#"{"ok":true}"#,
                 r#"{"error":"cannot cancel"}"#,
                 "malformed",
+                r#"{"runId":"r"}"#,
                 "{}",
                 "invalid utf8",
                 "no header",
@@ -461,6 +462,11 @@ fn session_commands_report_transport_and_delivery_errors() {
                         && (header.starts_with("GET ")
                             || serde_json::from_str::<Value>(body).is_ok())
                     {
+                        if header.contains("/runs/r/resolve") {
+                            let payload: Value = serde_json::from_str(body).unwrap();
+                            assert_eq!(payload["confirmStopped"], true);
+                            assert_eq!(payload["expectedIssue"], "worker_lost");
+                        }
                         requests.push(header.split_whitespace().nth(1).unwrap().to_owned());
                         break;
                     }
@@ -506,6 +512,7 @@ fn session_commands_report_transport_and_delivery_errors() {
                 "/v1/subjects/s/rotate",
                 "/v1/runs/r/cancel",
                 "/v1/subjects/s/rotate",
+                "/v1/runs/r/resolve",
                 "/v1/subjects",
                 "/v1/subjects",
                 "/v1/subjects",
@@ -543,6 +550,12 @@ fn session_commands_report_transport_and_delivery_errors() {
     assert_eq!(a.info, "cannot cancel");
     press(&mut a, Char('R'));
     assert!(a.info.contains("expected"));
+    a.data["runs"][0]["status"] = json!("uncertain");
+    a.data["runs"][0]["issue"] = json!("worker_lost");
+    for key in [' ', 'r', 'Y'] {
+        press(&mut a, Char(key));
+    }
+    assert!(a.info.contains("Marked stopped"));
     a.data["runs"] = json!([]);
     press(&mut a, Char('X'));
 
@@ -1298,4 +1311,142 @@ fn version_yields_to_tabs_and_help_shows_the_compiled_revision() {
         env!("AEOLUS_SUFFIX")
     )));
     assert!(help.contains(concat!("License", env!("CARGO_PKG_LICENSE"))));
+}
+
+#[test]
+fn queued_subject_names_the_workspace_holder_in_details() {
+    let mut a = app(json!({
+      "subjects":[{"id":"a","cwd":"/sample","title":"Index"},{"id":"b","title":"Review"}],
+      "runs":[{"id":"owner","subject":"a","status":"uncertain","cancel":true,"activityAt":123,"progress":"Read"},
+              {"id":"next","subject":"b","status":"queued","blockedBy":["owner"]}]
+    }));
+    a.open("b".into());
+    assert!(screen(&a, 120).contains("Waitingforworkspace"));
+    press(&mut a, Enter);
+    assert!(screen(&a, 120).contains("BlockedbyIndex·Needsreview·/sample·owner"));
+    a.open("a".into());
+    press(&mut a, Enter);
+    let text = screen(&a, 120);
+    assert!(text.contains("Lastactivity") && text.contains("Read"));
+}
+
+#[test]
+fn recovery_requires_a_current_run_and_explicit_confirmation() {
+    let mut a = app(
+        json!({"runs":[{"id":"old","subject":"s","status":"uncertain","issue":"worker_lost"}]}),
+    );
+    a.open("s".into());
+    press(&mut a, Char('i'));
+    a.paste("do not lose this");
+    press(&mut a, Enter);
+    assert!(a.info.contains("Draft kept"));
+    press(&mut a, Esc);
+    let review = |a: &mut App| {
+        press(a, Char(' '));
+        assert!(screen(a, 110).contains("Reviewinterruptedrun"));
+        press(a, Char('r'));
+        assert!(screen(a, 110).contains("releasestheworkspace"));
+    };
+    review(&mut a);
+    press(&mut a, Esc);
+    assert!(a.recovery.is_none());
+    review(&mut a);
+    a.data["runs"][0]["attempt"] = json!("changed-attempt");
+    assert!(screen(&a, 110).contains("Runchanged"));
+    press(&mut a, Char('Y'));
+    assert!(a.info.contains("Run changed"));
+    review(&mut a);
+    a.online = false;
+    press(&mut a, Char('Y'));
+    assert!(a.info.contains("Offline"));
+    assert_eq!(a.draft().text.lines(), ["do not lose this"]);
+}
+
+#[test]
+fn delegation_keeps_one_activity_row_and_exposes_child_recovery_and_review() {
+    let mut a = app(json!({
+      "subjects":[{"id":"s","title":"Build"}],
+      "runs":[{"subject":"s","id":"root","status":"delegated","child":"job"},
+        {"subject":"s","id":"job","parent":"root","executor":"worker","category":"code","status":"uncertain","result":"Missing receipt","progress":"Build step","question":"Stale question"}]
+    }));
+    a.feed = true;
+    assert_eq!(crate::feed::rows(&a.data, "main").len(), 1);
+    let feed = screen(&a, 140);
+    assert!(feed.contains("Buildstep") && !feed.contains("Stalequestion"));
+    assert!(feed.contains("Needsreview") && feed.contains("Missingreceipt"));
+    a.open("s".into());
+    press(&mut a, Enter);
+    let details = screen(&a, 140);
+    assert!(details.contains("Executorworker·code·parentroot") && details.contains("Spacer"));
+    a.data["runs"][1]["status"] = json!("completed");
+    a.data["runs"][0]["status"] = json!("queued");
+    a.data["runs"][0]["review"] = json!("report");
+    assert!(screen(&a, 140).contains("Reviewqueued"));
+    a.data["runs"][0]["status"] = json!("running");
+    a.data["runs"][1]["reviewStartedAt"] = json!(123);
+    let reviewing = screen(&a, 140);
+    assert!(reviewing.contains("Reviewing") && reviewing.contains("Architectreviewstarted"));
+}
+
+#[test]
+fn wrapped_text_objects_and_visual_line_navigation() {
+    use crate::reader::{Action, Reader};
+    let mut reader = Reader::default();
+    for (text, keys, want) in [
+        ("one  two", "0eeyiw", "two"),
+        ("'it\\'s'", "0yi'", "it\\'s"),
+        ("`code`", "0yi`", "code"),
+        ("() (second) (last)", "0yi(", "second"),
+        ("(first\nnext\n)", "gg0yi(", "first\nnext"),
+    ] {
+        let lines: Vec<_> = text.split('\n').map(ratatui::text::Line::from).collect();
+        reader.sync(&lines, &vec![], 4);
+        let action = keys.chars().fold(Action::Pass, |_, c| reader.key(Char(c)));
+        assert!(matches!(action,Action::Copy(ref s) if s==want), "{keys}");
+    }
+    reader.sync(&["".into()], &vec![], 4);
+    for c in "yiwyy".chars() {
+        reader.key(Char(c));
+    }
+    let lines = ["abcdefghijkl".into()];
+    reader.sync(&lines, &vec![], 3);
+    reader.key(Char('V'));
+    assert_eq!(reader.mode(), "VISUAL LINE");
+    reader.key(Char('V'));
+    let mut terminal = Terminal::new(TestBackend::new(3, 1)).unwrap();
+    for c in "Gk0fz".chars() {
+        reader.key(Char(c));
+        terminal
+            .draw(|f| reader.paint(f, f.area(), &lines))
+            .unwrap();
+    }
+}
+
+#[test]
+fn draft_motion_and_empty_panels() {
+    let mut a = app(json!({}));
+    a.paste("one two\nthree\nfour");
+    for c in "khjl$bwkkdddd".chars() {
+        press(&mut a, Char(c));
+    }
+    assert_eq!(a.editor().lines(), &["four"]);
+    for c in " n".chars() {
+        press(&mut a, Char(c));
+    }
+    assert!(screen(&a, 110).contains("Nosubjectsneedinput"));
+    press(&mut a, Esc);
+    a.open("s".into());
+    press(&mut a, Char('L'));
+    assert_eq!(a.current(), "main");
+    a.feed = true;
+    a.focus = Focus::Feed;
+    for k in [Up, Down, Enter, Char(' '), Char('f')] {
+        press(&mut a, k);
+    }
+    assert!(!a.feed);
+    a.focus = Focus::Tree;
+    a.tree_open = true;
+    press(&mut a, Enter);
+    a.data = json!({"subjects":[{"id":"x","title":"First"},{"id":"y","title":"Second"}]});
+    assert!(screen(&a, 140).contains("Second"));
 }

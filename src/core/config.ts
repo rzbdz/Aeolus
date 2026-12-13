@@ -85,6 +85,15 @@ export function config(file = configFile()): Config {
     models: raw.models === undefined ? undefined : loadModels(dir, raw.models),
   };
 }
+export function overlaps(a: string, b: string) {
+  return (
+    a === b ||
+    a === "/" ||
+    b === "/" ||
+    a.startsWith(b + "/") ||
+    b.startsWith(a + "/")
+  );
+}
 export function workspace(dir: string) {
   if (typeof dir !== "string") throw Error("Specify a working directory");
   if (dir.startsWith("~/")) dir = join(homedir(), dir.slice(2));

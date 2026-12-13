@@ -201,3 +201,210 @@ finally:
     await exit;
   }
 });
+
+test("identical tool calls refresh activity only on new evidence", () => {
+  const { db, d, r, close } = fixture();
+  try {
+    const started = Date.now();
+    db.put("attempts", {
+      id: r.attempt!,
+      started,
+      pid: process.pid,
+      birth: "stale",
+    });
+    for (const at of [started, started + 1]) {
+      writeFileSync(
+        base(r) + ".progress",
+        JSON.stringify({ text: "Read", at }),
+      );
+      d.observe(r);
+      assert.equal(db.run(r.id).activityAt, at);
+      const seq = db.seq();
+      d.observe(r);
+      assert.equal(db.seq(), seq);
+    }
+  } finally {
+    close();
+  }
+});
+
+test("a late result survives restart, wins over stale confirmation and is applied once", async () => {
+  const { db, d, r, s, close } = fixture();
+  const input = append(db, r, "late", true);
+  d.observe(r);
+  assert.equal(db.run(r.id).issue, "worker_lost");
+  close();
+  const reopened = new Store();
+  try {
+    const dispatcher = new Dispatcher(reopened, config());
+    const path = "/v1/runs/" + r.id + "/resolve";
+    const resolve = () => dispatcher.action(path, { confirmStopped: true });
+    writeFileSync(
+      base(r) + ".inputs",
+      JSON.stringify({ [input.inputId]: "completed" }),
+    );
+    writeFileSync(
+      base(r) + ".done",
+      JSON.stringify({ result: "late answer", usage: { output_tokens: 5 } }),
+    );
+    assert.throws(
+      () =>
+        dispatcher.action(path, { confirmStopped: true, expectedIssue: null }),
+      /Run changed/,
+    );
+    assert.throws(resolve, /result arrived/);
+    dispatcher.tick();
+    dispatcher.tick();
+    const done = reopened.run(r.id);
+    assert.equal(done.status, "completed");
+    assert.equal(done.result, "late answer");
+    assert.equal(done.issue, undefined);
+    assert.equal(
+      reopened.get<NativeInput>("inputs", input.inputId).status,
+      "completed",
+    );
+    assert.equal(reopened.subject(s.id).turns, 1);
+    assert.deepEqual(done.usage, { output_tokens: 5 });
+    assert.throws(resolve, /State changed/);
+  } finally {
+    reopened.db.exec("DELETE FROM owner");
+    reopened.db.close();
+  }
+});
+
+test("manual resolution refuses live identities and ignores reused PIDs", async () => {
+  const { identity } = await import("../src/core/config.ts");
+  const { db, d, r, close } = fixture();
+  try {
+    d.observe(r);
+    const resolve = () =>
+      d.action("/v1/runs/" + r.id + "/resolve", { confirmStopped: true });
+    const live = { pid: process.pid, birth: identity(process.pid) };
+    db.put("attempts", { id: r.attempt!, ...live });
+    assert.throws(resolve, /still running/);
+    db.put("attempts", { id: r.attempt!, started: 0 });
+    writeFileSync(base(r) + ".pid", JSON.stringify(live));
+    assert.throws(resolve, /still running/);
+    writeFileSync(base(r) + ".pid", JSON.stringify({ ...live, birth: "old" }));
+    resolve();
+    writeFileSync(base(r) + ".done", JSON.stringify({ result: "too late" }));
+    d.tick();
+    assert.equal(db.run(r.id).result, "Confirmed stopped");
+  } finally {
+    close();
+  }
+});
+
+test("rotation bounds intermediate replies and excludes background titles from user instructions", () => {
+  const { db, s, r, close } = fixture();
+  try {
+    db.put("runs", {
+      ...r,
+      status: "completed",
+      ended: Date.now(),
+      result: "final",
+    });
+    db.entry(s.id, "You", "keep this", r.id);
+    db.entry("main", "You", "background notice", r.id);
+    for (let i = 0; i < 100; i++)
+      db.entry(s.id, "Architect", "x".repeat(550), r.id, "command-" + i);
+    rotate(db, s);
+    const seed = JSON.parse(s.seed!);
+    assert.deepEqual(seed.requests, ["keep this"]);
+    assert(seed.earlierReplies.length < 100);
+    assert.deepEqual(seed.earlierReplies.at(-1).commandIds, ["command-99"]);
+    assert.equal(seed.records.at(-1).completedWork, "final");
+    const first = s.seed;
+    rotate(db, s);
+    assert.equal(s.seed, first);
+  } finally {
+    close();
+  }
+});
+
+test("a surviving child group prevents a stale workspace release", async () => {
+  const { db, d, r, close } = fixture();
+  const child = childProcess.spawn("python3", [
+    "-c",
+    `
+import os,sys
+r,w=os.pipe()
+leader=os.fork()
+if not leader:
+ os.setpgid(0,0)
+ os.read(r,1)
+ os._exit(0)
+os.setpgid(leader,leader)
+member=os.fork()
+if not member:
+ os.setpgid(0,leader)
+ sys.stdin.read()
+ os._exit(0)
+os.setpgid(member,leader)
+os.write(w,b'x')
+os.waitpid(leader,0)
+print(leader,flush=True)
+os.waitpid(member,0)
+`,
+  ]);
+  try {
+    const [pid] = await once(child.stdout, "data");
+    d.observe(r);
+    d.observe(r);
+    const path = "/v1/runs/" + r.id + "/resolve";
+    const resolve = () =>
+      d.action(path, { confirmStopped: true, expectedAttempt: r.attempt });
+    assert.throws(
+      () => d.action(path, { confirmStopped: true, expectedAttempt: id() }),
+      /Run changed/,
+    );
+    writeFileSync(base(r) + ".pid", JSON.stringify({ pid: Number(pid) }));
+    assert.throws(resolve, /still running/);
+    const stopped = once(child, "close");
+    child.stdin.end();
+    await stopped;
+    resolve();
+    assert.equal(db.run(r.id).status, "failed");
+  } finally {
+    child.stdin.end();
+    close();
+  }
+});
+
+test("pause an unbroken chain before another handoff and keep large histories rotatable", async () => {
+  const { db, s, d, r, close } = fixture();
+  const { collaboration } = await import("../src/control/delegation.ts");
+  try {
+    d.cfg.executors = { worker: { command: "/bin/false", args: [] } };
+    r.policy = {
+      required: false,
+      targets: { code: "worker" },
+      instructions: "",
+    };
+    r.history = Array.from({ length: 50 }, (_, i) => i + "x".repeat(300));
+    r.consecutiveHandoffs = 10;
+    collaboration.delegate(
+      db,
+      r,
+      { category: "code", task: "one more" },
+      d.cfg,
+    );
+    assert.equal(r.status, "waiting");
+    assert.equal(r.child, undefined);
+    d.action("/v1/runs/" + r.id + "/answer", {
+      text: "finish",
+      questionId: r.questionId,
+    });
+    assert.equal(db.run(r.id).consecutiveHandoffs, 0);
+    db.put("runs", {
+      ...r,
+      ended: Date.now(),
+      status: "completed",
+      result: "final",
+    });
+    rotate(db, s);
+    assert.equal(JSON.parse(s.seed!).records.at(-1).delegations.length, 3);
+  } finally {
+    close();
+  }
+});

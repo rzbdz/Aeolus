@@ -63,3 +63,15 @@ an invalid command returns HTTP 409.
 
 The administrative endpoint `POST /v1/daemon/stop` bypasses command receipts
 and asks the daemon to exit. Detached work can survive the daemon.
+
+## Run diagnostics
+
+A queued run in a snapshot lists the IDs of current conflicting writers in
+`blockedBy`. An empty list means there is no workspace conflict in that
+snapshot. Resolve each ID against `runs` and then `subjects` to locate the
+owner. An uncertain writer retains its reservation until reconciled.
+
+`activityAt` is a Unix timestamp in milliseconds for the latest observed
+attempt start, tool progress, sampled executor output, or result. Repeated
+tool names can advance it. Silence alone cannot prove a process has stopped.
+Older records may lack this field.

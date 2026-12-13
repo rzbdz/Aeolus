@@ -194,10 +194,16 @@ fn receipt(input: &Value) -> String {
     }
 }
 pub fn state(r: &Value) -> &str {
+    if r["status"] == "uncertain" {
+        return "Needs review";
+    }
     if r["cancel"] == true && r["ended"].is_null() {
         return "Cancelling";
     }
     match r["status"].as_str() {
+        Some("queued") if !items(&r["blockedBy"]).is_empty() => "Waiting for workspace",
+        Some("queued") if r["review"].is_string() => "Review queued",
+        Some("running") if r["review"].is_string() => "Reviewing",
         Some("queued") => "Queued",
         Some("running") => "Running",
         Some("delegated") => "Delegating",
@@ -208,12 +214,18 @@ pub fn state(r: &Value) -> &str {
         _ => "Needs review",
     }
 }
-fn elapsed(r: &Value) -> String {
-    let now = SystemTime::now()
+fn now_ms() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64;
+        .as_millis() as u64
+}
+pub fn elapsed(r: &Value) -> String {
+    let now = now_ms();
     let end = r["ended"].as_u64().or_else(|| {
+        if r["status"] == "uncertain" {
+            return r["activityAt"].as_u64();
+        }
         matches!(
             r["status"].as_str(),
             Some("running" | "waiting" | "delegated" | "queued")
@@ -279,10 +291,15 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
     if details {
         for (index, r) in runs.enumerate() {
             starts.push((lines.len(), Message::Run(index)));
-            let role = if r["parent"].is_null() {
-                "Architect"
+            let role = if let Some(parent) = r["parent"].as_str() {
+                format!(
+                    "  ↳ Executor {} · {} · parent {:.8}",
+                    r["executor"].as_str().unwrap_or("?"),
+                    r["category"].as_str().unwrap_or("?"),
+                    parent
+                )
             } else {
-                "Executor"
+                format!("Architect {:.8}", r["id"].as_str().unwrap_or_default())
             };
             let usage = if r["usage"].is_null() {
                 "unknown".into()
@@ -297,6 +314,47 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
                 )
                 .fg(MUTED),
             ));
+            if r["reviewStartedAt"].is_number() {
+                lines.push(Line::from("   Architect review started".fg(MUTED)));
+            }
+            if r["parent"].is_string()
+                && matches!(r["status"].as_str(), Some("failed" | "uncertain"))
+                && let Some(reason) = r["result"].as_str()
+            {
+                lines.push(Line::from(
+                    format!("   {}", reason.lines().next().unwrap_or_default()).fg(DANGER),
+                ));
+            }
+            for blocker in items(&r["blockedBy"]) {
+                if let Some(owner) = items(&app.data["runs"])
+                    .iter()
+                    .find(|other| other["id"] == *blocker)
+                {
+                    let subject = owner["subject"].as_str().unwrap_or_default();
+                    let cwd = items(&app.data["subjects"])
+                        .iter()
+                        .find(|s| s["id"] == subject)
+                        .and_then(|s| s["cwd"].as_str())
+                        .unwrap_or_default();
+                    lines.push(Line::from(
+                        format!(
+                            " Blocked by {} · {} · {} · {:.8}",
+                            app.title(subject),
+                            state(owner),
+                            cwd,
+                            blocker.as_str().unwrap_or_default()
+                        )
+                        .fg(WARN),
+                    ));
+                }
+            }
+            if let Some(at) = r["activityAt"].as_u64()
+                && r["ended"].is_null()
+            {
+                lines.push(Line::from(
+                    format!(" Last activity {}s ago", now_ms().saturating_sub(at) / 1000).fg(MUTED),
+                ));
+            }
             if let Some(p) = r["progress"].as_str() {
                 lines.push(Line::from(format!(" {p}").fg(FG)));
             }
@@ -309,6 +367,9 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
         lines.push(Line::from(
             format!(" ▸ {} · {} · Enter to expand", state(r), elapsed(r)).fg(WARN),
         ));
+    }
+    if app.active(id).is_some_and(|r| r["status"] == "uncertain") {
+        lines.push(Line::from(" Needs review · Space r to inspect".fg(WARN)));
     }
     (lines, starts)
 }

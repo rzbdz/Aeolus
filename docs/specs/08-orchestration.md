@@ -50,3 +50,10 @@ Keep durable artifacts in the project when a report alone is insufficient.
 
 See [workspace coordination](09-workspaces.md) and
 [recovery](01-runtime-and-control.md#recovery) for interrupted attempts.
+
+After ten consecutive handoffs in one run, a further delegation pauses for
+a user decision. Replying starts a new sequence. Repeated tasks still
+require a different goal. The full run history remains available, while
+session handoffs include only the last three task descriptions per record.
+Raw command output is read in chunks so even a single long line has a
+bounded retained tail.
