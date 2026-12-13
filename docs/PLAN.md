@@ -8,6 +8,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 
 - One global conversation with overlapping turns, explicit project targets,
   and follow-ups tied to existing subjects.
+- Private drafts for the console, each subject, and the new subject form.
 - A local daemon, durable history, detached workers, and a terminal client
   that can disconnect while work continues.
 - A native architect adapter with session resume, input receipts, and
@@ -25,7 +26,6 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 | Run several delegated tasks for one parent | The parent hands off one task at a time. |
 | Add a new architect | Implement and register an adapter in the source tree. |
 | Recover an ambiguous external action | Check the process and project state before deciding whether to retry. |
-| Preserve unsent drafts across client restarts | Drafts remain in client memory only. |
 
 ## Possible extensions
 

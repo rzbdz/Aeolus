@@ -10,6 +10,7 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "ratatui-textarea",
+ "serde",
  "serde_json",
  "unicode-segmentation",
  "unicode-width",

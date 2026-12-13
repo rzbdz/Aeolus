@@ -63,7 +63,7 @@ the system and links to the component specifications. See the
 
 - [ ] Show which steps completed before a run was interrupted.
 - [ ] Help users resume unfinished work without repeating completed actions.
-- [ ] Restore unsent drafts in the console and project conversations after a restart.
+- [x] Restore unsent drafts in the console and project conversations after a restart.
 
 ### Architect support
 

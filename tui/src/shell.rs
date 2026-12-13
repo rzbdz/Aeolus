@@ -1,3 +1,4 @@
+mod drafts;
 use crate::daemon;
 use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers as M};
 use ratatui_textarea::{CursorMove, TextArea};
@@ -32,10 +33,13 @@ pub struct Draft {
     pub text: TextArea<'static>,
     // Pin the recipient while typing, even when another client answers a question.
     recipient: Option<(String, Value)>,
+    pub(crate) save_error: Option<String>,
+    saved: Option<Vec<u8>>,
     retry: Option<(String, Value)>,
 }
 #[derive(Default)]
 pub struct App {
+    pub(crate) drafts: Option<std::path::PathBuf>,
     pub clipboard: Option<String>,
     pub data: Value,
     pub online: bool,
@@ -205,6 +209,8 @@ impl App {
             });
         }
         self.dismiss();
+        let fresh =
+            initial || (!self.parked.contains_key(&id) && !self.tabs.iter().any(|t| t.id == id));
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             self.tab = i;
             self.focus(if initial { Focus::Input } else { Focus::Read });
@@ -220,6 +226,9 @@ impl App {
             } else {
                 Focus::Read
             });
+        }
+        if fresh && let Err(e) = self.restore() {
+            self.info = format!("Cannot restore draft · {e}");
         }
         if self.preview.is_none() {
             self.feed_target = None
@@ -315,7 +324,9 @@ impl App {
     }
     fn send(&mut self) -> Result<(), String> {
         if self.editing_dir {
-            self.cwd()?;
+            let target = self.cwd()?;
+            self.directory = TextArea::new(vec![target]);
+            self.autosave();
             self.editing_dir = false;
             self.focus(Focus::Input);
             return Ok(());
@@ -324,30 +335,47 @@ impl App {
             return Ok(());
         }
         if !self.online {
-            return Err("Offline. Draft saved.".into());
+            return Err("Offline. Draft kept.".into());
         }
         if self.current() == "main" && self.data["mainstage"] == false {
             return Err("Console disabled · Press N to start a subject".into());
         }
         let (path, body) = self.request()?;
+        self.save()?;
         let out = daemon::call(&path, Some(body))?;
-        if path == "subjects" {
-            let id = out["subjectId"]
-                .as_str()
-                .ok_or("Missing subject ID. Verify the task before retrying.")?;
+        if out["delivery"] == "rejected" {
+            self.focus(Focus::Input);
+            self.draft_mut().retry = None;
+            self.save()?;
+            return Err("Not delivered".into());
+        }
+        let created = if path == "subjects" {
+            Some(
+                out["subjectId"]
+                    .as_str()
+                    .ok_or("Missing subject ID. Verify the task before retrying.")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        if created.is_some() {
+            self.directory = TextArea::default();
+        }
+        let draft = self.draft_mut();
+        draft.text = TextArea::default();
+        draft.retry = None;
+        draft.recipient = None;
+        let cleanup = self.save();
+        if let Some(id) = created {
             self.preview = None;
             self.focus = self.origin;
-            self.directory = TextArea::default();
-            self.open(id.to_string());
+            self.open(id);
         } else {
             self.focus(Focus::Input);
-            let draft = self.draft_mut();
-            draft.text = TextArea::default();
-            draft.retry = None;
-            draft.recipient = None;
         }
+        cleanup.map_err(|e| format!("Accepted, check draft · {e}"))?;
         self.info = match out["delivery"].as_str() {
-            Some("rejected") => "Not delivered",
             Some("sending") => "",
             _ => "Accepted",
         }
@@ -359,6 +387,7 @@ impl App {
         self.info.clear();
         if self.editing_dir {
             action(&mut self.directory);
+            self.autosave();
             return;
         }
         let target = self.recipient();
@@ -370,6 +399,7 @@ impl App {
         } else {
             draft.recipient.get_or_insert(target);
         }
+        self.autosave();
     }
     pub fn paste(&mut self, s: &str) {
         if self.focus == Focus::Input && self.overlay.is_empty() && self.shortcuts.is_none() {

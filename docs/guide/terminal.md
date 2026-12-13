@@ -52,8 +52,12 @@ for Enter.
 
 Open the subject before pressing `R` to rotate its native session or `X`
 to request cancellation. A rotation requested during active work waits for
-the subject to become idle. Closing a tab leaves its draft in memory, but
-quitting the client discards unsent drafts.
+the subject to become idle. Unsent console, subject and new subject drafts
+are stored as private plaintext files under `$AEOLUS_HOME/drafts`. Reopen
+the same editor to continue. Restarting never submits a draft. If another
+client changed the draft, copy your edits before reopening the client.
+Accepted requests clear the draft. Clear stale answers before replying to a
+different question.
 
 See the [terminal reference](../specs/05-tui.md) for more motions and
 clipboard behavior, or the [CLI guide](cli.md) for scripted operations.

@@ -32,6 +32,11 @@ fn main() -> std::io::Result<()> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || daemon::listen(tx));
         let mut app = shell::App::default();
+        if let Some(socket) = std::env::var_os("AEOLUS_SOCKET")
+            && let Some(state) = std::path::Path::new(&socket).parent()
+        {
+            app.enable_drafts(state);
+        }
         app.open("main".into());
         let mut redraw = true;
         let mut clock = std::time::Instant::now();

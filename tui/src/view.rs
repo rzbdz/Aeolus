@@ -350,7 +350,12 @@ pub fn render(f: &mut Frame, app: &App) {
             } else {
                 "Offline ".fg(DANGER)
             },
-            app.info.clone().fg(FG),
+            app.draft()
+                .save_error
+                .as_ref()
+                .unwrap_or(&app.info)
+                .clone()
+                .fg(FG),
         ]),
         status,
     );
