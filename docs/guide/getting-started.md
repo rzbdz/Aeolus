@@ -4,7 +4,7 @@ Build Aeolus on Linux and use Claude Code or Codex CLI to inspect a project.
 Configure a [fast model](configuration.md#configure-the-main-console) for routing.
 
 > [!WARNING]
-> Aeolus runs Claude Code with `bypassPermissions` and Codex CLI with
+> Project architects run Claude Code with `bypassPermissions` and Codex CLI with
 > `danger-full-access` and approval policy `never`. Both can run commands
 > and modify files accessible to your account without asking first.
 > Choose a trusted checkout. A request to inspect files does not enforce

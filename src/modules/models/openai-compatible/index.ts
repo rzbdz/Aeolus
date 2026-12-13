@@ -9,7 +9,7 @@ export const pi: ModelProvider = {
     const model: Model<"openai-completions"> = {
       api: "openai-completions",
       provider: "aeolus",
-      baseUrl: cfg.baseUrl,
+      baseUrl: cfg.baseUrl!,
       id: cfg.model,
       name: cfg.model,
       reasoning: false,

@@ -1,11 +1,9 @@
 # Console model providers
 
-**Development status.** The model service and Pi endpoint provider are
-implemented. The native configurations below are design examples only.
-Both native providers are disabled following the [transport evaluation](../PROVIDER-EVALUATION.md).
-Use the [configuration guide](../guide/configuration.md#configure-the-main-console)
-for supported settings. Signing in to an architect CLI does not enable
-subscription routing.
+**Development status.** The endpoint and sandboxed local clients are
+available in the development tree. See [configuration](../guide/configuration.md#configure-the-main-console)
+and [evaluation results](../PROVIDER-EVALUATION.md). The v0.1.1 release
+predates the native providers.
 
 ## User goal
 
@@ -22,7 +20,7 @@ and its model identifies the exact requested model. The console uses
 `fast` for direct answers, routing and compaction. `reasoning` remains
 optional and unused. Omitting it must never trigger a lookup or login.
 
-### Codex candidate
+### Codex
 
 ```json
 {
@@ -33,7 +31,7 @@ optional and unused. Omitting it must never trigger a lookup or login.
 }
 ```
 
-### Claude Code candidate
+### Claude Code
 
 ```json
 {
@@ -117,49 +115,62 @@ must settle every affected request exactly once.
 
 ## Native provider requirements
 
-A routing call has no project context. Use a neutral private process
-directory, disable project discovery and exclude ambient instructions,
-plugins, hooks, MCP servers and file, command or network tools. Only the
-provider's own inference and authentication traffic is needed. A read-only
-filesystem alone still allows reading files. Reject any provider setup
-that cannot enforce this boundary before inference.
+The host stores exchanges and summaries in the existing
+`$AEOLUS_HOME/state.sqlite` transaction alongside dispatch receipts.
+Pi Agent Core runs in memory without a personal Pi session. Every native
+turn and summary starts in `$AEOLUS_HOME/fast`. The path is shared, while
+its tmpfs mount is unique to each invocation. The daemon never changes
+its own working directory. No project is selected by this path.
 
-Keep one logical console history in Aeolus. Each concurrent request gets
-an independent ephemeral context. A shared transport may remain warm only
-if calls can run concurrently, responses correlate by request ID and
-cancelling one turn leaves the others intact. Never resume an architect
-thread or persist a routing conversation in the native session picker.
+### Local sandbox
 
-- **Codex.** Evaluate a daemon-owned [App Server](https://developers.openai.com/codex/app-server/)
-  with account model discovery, temporary threads and structured turn
-  output. Compare cold and warm calls. Verify isolation independently of
-  the full-access architect adapter.
-- **Claude Code.** Evaluate the unmodified [CLI](https://code.claude.com/docs/en/cli-reference)
-  with an explicit model, no tools, structured output and disabled session
-  persistence. Measure startup separately from inference. Do not assume
-  that CLI login alone permits third-party subscription routing.
+Bubblewrap starts a private process and mount namespace. The CLI sees
+its usual profile at the original path using a temporary overlay.
+The runtime masks user instruction files, local tool registrations,
+plugins and session directories. It exposes required system files and
+the client executable. It keeps system-level policy visible. The host
+checkout, agent database and personal project tree are outside this view.
+Environment variables are allowlisted. No API key or private session
+material is transferred to the model service. The official CLI handles
+its login. Overlay updates disappear on exit, including token refreshes.
+No secondary client configuration or credential store is provisioned.
 
-The user signs in through the vendor's own client. Aeolus must never
-extract, copy, proxy or store subscription tokens. Confirm the intended
-authentication and billing mode before sending user input. Do not inherit
-an API key as a fallback for a requested subscription. If entitlement,
-billing mode or permitted use cannot be established, leave that integration
-unavailable. Review the [Claude Code credential rules](https://code.claude.com/docs/en/legal-and-compliance)
-and [Codex authentication guide](https://developers.openai.com/codex/auth/)
-before a live trial. A provider may ship independently of the other.
+The client needs network access for its provider. The outer sandbox
+shares the host network namespace and does not enforce an egress
+allowlist. Trust the installed clients and system policy. The console
+uses native controls to disable model access to execution tools. A
+failure to start the sandbox never triggers a direct CLI invocation.
+The deadline covers login checks and generation. Cancellation kills
+the owned process group, including startup helpers.
 
-An exhausted account produces a visible routing error. Architect handoff
-only applies to project runs. Consume existing usage observations when
-the account matches, avoid per-message quota probes and avoid counting
-the same observation twice. Record timings and usage when reported.
-Keep prompts, credentials and transcripts out of diagnostic logs.
+### Client controls
+
+- Codex starts an [App Server](https://developers.openai.com/codex/app-server/)
+  per call. Require ChatGPT login, a matching catalog entry, an
+  ephemeral read-only thread and no inherited instruction sources.
+  Disable environment access, shell, code execution host, agents,
+  hooks, search and plugins. Reject action events, model changes and
+  mismatched turns. Use a structured final answer.
+- Claude Code uses its [safe and restricted modes](https://code.claude.com/docs/en/cli-reference)
+  with an empty tool set, strict MCP settings, no slash commands and
+  no persisted session. A first-party subscription check precedes a
+  single print turn. Verify the returned model and parse a strict JSON
+  envelope. Review [vendor restrictions](https://code.claude.com/docs/en/legal-and-compliance)
+  before using a subscription in an integration.
+
+The native envelope contains a name and string value. A direct result
+carries text. A proposed action carries a JSON argument object encoded
+as a string. Validate it against the same proposal shapes as the endpoint
+provider. Summary calls permit direct text only. Reject invalid output
+without replaying the request. Native context estimates reserve extra
+framing space. Output checks use reported usage, so they cannot guarantee
+a pre-generation token ceiling.
 
 ## Release decision
 
-Run the [provider evaluation](../PROBES.md#console-provider-evaluation)
-before building production adapters. Record a separate decision for each
-candidate. A provider with unresolved permissions, model substitution,
-tool access, persistent routing history or cross-turn leakage cannot ship.
-The existing endpoint path must remain usable independently. Automatic
-model selection, provider failover, new TUI selectors and reasoning-based
-routing are outside this release.
+Repeat the [isolation checks](../PROBES.md#console-provider-evaluation)
+on CLI upgrades. Verify that ambient instructions, project access,
+tool execution and durable sessions remain excluded. This design is for
+an individual invoking their installed client. It does not authorize a
+hosted login service or guarantee provider billing terms. Model failover,
+reasoning-based routing and TUI model selectors remain out of scope.

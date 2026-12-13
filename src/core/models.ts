@@ -6,7 +6,7 @@ export type ModelConfig = {
   provider?: string;
   api?: "openai-completions";
   model: string;
-  baseUrl: string;
+  baseUrl?: string;
   apiKeyEnv?: string;
   contextWindow?: number;
   maxTokens?: number;
@@ -37,23 +37,38 @@ function resolveModel(dir: string, m: ModelConfig): ModelSettings {
   )
     throw Error("Invalid model or API type");
   const provider = m.provider === undefined ? "openai-compatible" : m.provider;
-  if (provider !== "openai-compatible")
-    throw Error(
-      "Unsupported model provider. Use openai-compatible. Native subscription routing is unavailable.",
-    );
-  const url = new URL(m.baseUrl);
-  if (
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    !(
-      url.protocol === "https:" ||
-      (url.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+  if (provider === "codex" || provider === "claude") {
+    if (["baseUrl", "api", "apiKeyEnv"].some((k) => Object.hasOwn(m, k)))
+      throw Error(
+        "Native model providers require CLI login. Remove baseUrl, api and apiKeyEnv.",
+      );
+    const pattern =
+      provider === "codex"
+        ? /^gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)*$/
+        : /^claude-[a-z]+-\d+(?:-\d+)*$/;
+    if (
+      !pattern.test(m.model) ||
+      /(?:^|-)(?:latest|default|preview|auto)$/.test(m.model)
     )
-  )
-    throw Error("Model endpoints require HTTPS or a loopback service");
+      throw Error("Specify a full native model ID from the CLI model list");
+  } else {
+    if (provider !== "openai-compatible")
+      throw Error("Unsupported model provider");
+    if (!m.baseUrl) throw Error("Configure baseUrl for the endpoint provider");
+    const url = new URL(m.baseUrl);
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !(
+        url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      )
+    )
+      throw Error("Model endpoints require HTTPS or a loopback service");
+  }
   const contextWindow = m.contextWindow ?? 16384,
     maxTokens = m.maxTokens ?? 2048;
   const {

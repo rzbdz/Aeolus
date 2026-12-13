@@ -9,9 +9,9 @@ Install one or both native CLIs and authenticate each one you enable.
 | Continue an existing subject directly | The architect CLI associated with that subject |
 | Delegate work to Pi or a command | An executor alias and [delegation rules](delegation.md) |
 
-Console inference requires a Chat Completions endpoint. A subscription
-login can still run a native architect. See the
-[provider evaluation](../PROVIDER-EVALUATION.md) for current limitations.
+The development build supports a Chat Completions endpoint or a
+[sandboxed local CLI](#use-a-local-cli-for-fast-inference). The released
+v0.1.1 build supports the endpoint only.
 
 ## Configure the architect
 
@@ -87,11 +87,56 @@ Create `~/.config/aeolus/config.json`. To keep settings elsewhere, set
 `AEOLUS_CONFIG` to the full path of the JSON file before starting the daemon.
 Use a dedicated directory outside your project checkouts.
 
-Existing configurations need no changes. You can omit `provider` or
-set it to `openai-compatible` in the development build. Keep it omitted
-when sharing a configuration with v0.1.1. Do not set `provider` to a
-native CLI name. The daemon rejects unsupported values at startup.
-Keep the architect name in `architect.adapter`.
+Existing endpoint configurations need no changes. Choose one of the
+following sources for `models.fast`. The architect and executor settings
+are independent. Restart the daemon after a change.
+
+### Use a local CLI for fast inference
+
+For a single local user on Linux, install Bubblewrap at `/usr/bin/bwrap`
+with user namespaces and temporary overlay support. Install the official
+CLI on the daemon's PATH and sign in normally with `codex login` or
+`claude auth login`. Use the default per-user profile. Aeolus checks
+the native account type and never asks for a token. Use only accounts
+and client integrations permitted by your provider and organization.
+Console and project work can share the same subscription allowance.
+
+For a Codex-only installation use:
+
+```json
+{
+  "models": { "fast": { "provider": "codex", "model": "gpt-6-luna" } },
+  "architect": { "adapter": "codex", "enabled": ["codex"] }
+}
+```
+
+For a Claude Code installation use:
+
+```json
+{
+  "models": { "fast": { "provider": "claude", "model": "claude-haiku-5-5" } },
+  "architect": { "adapter": "claude", "enabled": ["claude"] }
+}
+```
+
+Use a full model ID available to the account. Leave out `baseUrl`, `api`
+and `apiKeyEnv` for native providers. No separate role or profile is
+needed. Model availability and billing depend on the account. Check the
+[provider evaluation](../PROVIDER-EVALUATION.md) for tested versions.
+
+Every native call sees the same private `$AEOLUS_HOME/fast` path with
+fresh in-memory scratch space. Only Aeolus keeps the conversation in its
+existing database. CLI sessions cannot be resumed from the personal
+session picker. Project architects and delegated Pi sessions are separate.
+If login expires, sign in again outside the sandbox. If the profile is
+nonstandard, Bubblewrap cannot start or the CLI lacks required flags,
+the request fails without an unsandboxed retry. An endpoint remains an
+explicit configuration choice.
+
+### Use a Chat Completions endpoint
+
+The provider defaults to `openai-compatible`. Omit the field when sharing
+configuration with a v0.1.1 installation.
 
 Replace the endpoint, model ID, and token limits with values supported by
 your provider. The endpoint must support OpenAI Chat Completions and

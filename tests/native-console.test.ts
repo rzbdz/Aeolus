@@ -1,0 +1,340 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  readdirSync,
+  chmodSync,
+  symlinkSync,
+  existsSync,
+} from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { loadModels } from "../src/core/models.ts";
+import { createModelService } from "../src/modules/models/index.ts";
+import { infer, overhead } from "../src/modules/mainstage/inference.ts";
+import { decode } from "../src/modules/models/native/protocol.ts";
+const root = mkdtempSync("/tmp/aeolus-native-");
+after(() => rmSync(root, { recursive: true, force: true }));
+const state = join(root, "state");
+process.env.HOME = root;
+process.env.AEOLUS_HOME = state;
+delete process.env.CODEX_HOME;
+delete process.env.CLAUDE_CONFIG_DIR;
+process.env.PATH = root;
+process.env.ANTHROPIC_API_KEY = "fixture-key";
+process.env.OPENAI_API_KEY = "fixture-key";
+const { sandbox, run } =
+  await import("../src/modules/models/native/sandbox.ts");
+const ids = { claude: "claude-haiku-5-5", codex: "gpt-6-luna" };
+const settings = (provider: keyof typeof ids) =>
+  loadModels(root, { fast: { provider, model: ids[provider] } }).fast;
+const command = (name: string, code: string) =>
+  writeFileSync(join(root, name), "#!/usr/bin/node\n" + code, { mode: 0o700 });
+const available =
+  existsSync("/usr/bin/bwrap") &&
+  existsSync("/usr/bin/node") &&
+  spawnSync("/usr/bin/bwrap", [
+    "--unshare-all",
+    "--share-net",
+    "--ro-bind",
+    "/",
+    "/",
+    "--",
+    "/bin/true",
+  ]).status === 0;
+const skip = available
+  ? false
+  : "Linux user namespaces, bubblewrap and /usr/bin/node required";
+
+test("native roles accept full IDs only, never inherit API endpoints or fall back", () => {
+  for (const [provider, model] of Object.entries(ids)) {
+    for (const name of [
+      provider,
+      "luna",
+      "haiku",
+      "default",
+      "gpt-6-latest",
+      "claude-sonnet-latest",
+      model + " ",
+    ]) {
+      assert.throws(
+        () => loadModels(root, { fast: { provider, model: name } }),
+        /full native model ID/,
+      );
+    }
+    for (const extra of [
+      { apiKeyEnv: "TOKEN" },
+      { baseUrl: "https://example.org" },
+      { api: "openai-completions" as const },
+    ]) {
+      assert.throws(
+        () => loadModels(root, { fast: { provider, model, ...extra } }),
+        /CLI login/,
+      );
+    }
+  }
+  assert.throws(
+    () => loadModels(root, { fast: { model: "incomplete" } }),
+    /baseUrl/,
+  );
+  assert(overhead(settings("codex")) > overhead(settings("claude")));
+});
+function profiles() {
+  for (const client of ["codex", "claude"]) {
+    const dir = join(root, "." + client);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, "sessions"), { recursive: true });
+    writeFileSync(join(dir, "sessions", "old"), "private");
+    writeFileSync(join(dir, "AGENTS.md"), "private");
+    writeFileSync(join(dir, "config.toml"), "private");
+  }
+}
+test("the sandbox rejects unsafe roots and never generates a new CLI profile", () => {
+  delete process.env.PATH;
+  assert.throws(() => sandbox("codex"), /Install/);
+  process.env.PATH = "relative:/missing:" + root;
+  command("codex", "");
+  assert.throws(() => sandbox("codex"), /Sign in/);
+  process.env.CODEX_HOME = state;
+  assert.throws(() => sandbox("codex"), /default/);
+  delete process.env.CODEX_HOME;
+  profiles();
+  const fast = join(state, "fast");
+  mkdirSync(fast, { recursive: true });
+  chmodSync(fast, 0o755);
+  assert.throws(() => sandbox("codex"), /0700/);
+  chmodSync(fast, 0o700);
+  const file = join(root, ".codex", "hooks.json");
+  symlinkSync("config.toml", file);
+  assert.throws(() => sandbox("codex"), /profile entry/);
+  rmSync(file);
+  const dir = join(root, ".codex", "plugins");
+  symlinkSync("sessions", dir);
+  assert.throws(() => sandbox("codex"), /profile directory/);
+  rmSync(dir);
+});
+const check = String.raw`
+const fs=require("node:fs"),assert=require("node:assert/strict");
+const args=process.argv.slice(2);
+const dir=process.env.HOME+"/."+process.argv[1].split("/").pop();
+assert.equal(process.cwd(),process.env.HOME+"/state/fast");
+assert(!process.env.OPENAI_API_KEY&&!process.env.ANTHROPIC_API_KEY);
+assert(!process.env.CODEX_HOME&&!process.env.CLAUDE_CONFIG_DIR);
+assert(!fs.existsSync(process.env.HOME+"/project"));
+assert(!fs.existsSync(dir+"/sessions/old"));
+assert.equal(fs.readFileSync(dir+"/AGENTS.md","utf8"),"");
+assert.equal(fs.readFileSync(dir+"/config.toml","utf8"),"");
+fs.writeFileSync(dir+"/sessions/new","private");
+fs.writeFileSync(dir+"/changes","volatile");
+fs.writeFileSync("scratch","temporary");
+`;
+const claude = String.raw`
+assert(args.includes("--safe-mode")&&args.includes("--restricted")&&args.includes("--strict-mcp-config"));
+assert.equal(args[args.indexOf("--tools")+1],"");
+if(args.includes("auth")){console.log(JSON.stringify({loggedIn:true,authMethod:"claude.ai",apiProvider:"firstParty",subscriptionType:"pro"}));process.exit(0)}
+assert(args.includes("--no-session-persistence"));
+const input=JSON.parse(fs.readFileSync(0,"utf8"));
+const model=args[args.indexOf("--model")+1];
+const result=JSON.stringify({name:"direct",value:input.currentRequest});
+console.log(JSON.stringify({is_error:false,subtype:"success",num_turns:1,modelUsage:{[model]:{}},result,usage:{input_tokens:1,output_tokens:2}}));
+`;
+const codex = String.raw`
+assert(args.includes("app-server")&&args.includes("features.code_mode_host=false"));
+const model="gpt-6-luna";
+const send=x=>console.log(JSON.stringify(x));
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method,params:p}=JSON.parse(line);
+ if(!id)return;
+ const reply=result=>send({id,result});
+ if(id===1){send({method:"ready"});reply({})}
+ if(id===2)reply({account:{type:"chatgpt"}});
+ if(id===3)reply({data:[{model}]});
+ if(id===4){
+ assert(p.ephemeral&&p.sandbox==="read-only"&&p.approvalPolicy==="never"&&!p.environments.length&&!p.allowProviderModelFallback);
+ reply({...p,instructionSources:[],thread:{id:"s",ephemeral:true},sandbox:{type:"readOnly"}});
+ }
+ if(id===5){
+ assert(p.outputSchema&&!p.environments.length);
+ reply({turn:{id:"r"}});
+ const notify=(method,params)=>send({method,params:{threadId:"s",turnId:"r",...params}});
+ const text=JSON.parse(p.input[0].text).currentRequest;
+ notify("thread/tokenUsage/updated",{tokenUsage:{total:{inputTokens:5,outputTokens:2}}});
+ notify("item/started",{item:{type:"userMessage"}});
+ notify("item/completed",{item:{type:"agentMessage",text:JSON.stringify({name:"direct",value:text})}});
+ notify("turn/completed",{turn:{id:"r",status:"completed"}});
+ }
+});
+`;
+test(
+  "both clients share one Fast path while parallel scratch files, history and settings stay isolated",
+  { skip },
+  async () => {
+    profiles();
+    writeFileSync(join(root, "project"), "private");
+    command("claude", check + claude);
+    command("codex", check + codex);
+    const service = createModelService();
+    const results = await Promise.all([
+      infer(service, settings("claude"), "a", "first"),
+      infer(service, settings("codex"), "b", "second"),
+      infer(service, settings("codex"), "summary"),
+    ]);
+    assert.deepEqual(
+      results.map((x) => x.name === "direct" && x.text),
+      ["a", "b", "summary"],
+    );
+    assert.equal(service.totals.input, 11);
+    assert.deepEqual(readdirSync(join(state, "fast")), []);
+    for (const client of ["codex", "claude"]) {
+      const dir = join(root, "." + client);
+      assert.deepEqual(readdirSync(join(dir, "sessions")), ["old"]);
+      assert(!existsSync(join(dir, "changes")));
+      assert.equal(readFileSync(join(dir, "config.toml"), "utf8"), "private");
+    }
+  },
+);
+
+test("invalid native JSON, invented actions and proposals in summaries fail closed", () => {
+  const request = {
+    kind: "turn" as const,
+    id: "request",
+    deadline: Date.now() + 1000,
+    signal: new AbortController().signal,
+    history: "",
+    system: "",
+    text: "task",
+    tools: [{ name: "subject_list", parameters: {}, description: "List" }],
+  };
+  assert.deepEqual(
+    decode(request, JSON.stringify({ name: "subject_list", value: "{}" })),
+    { call: { name: "subject_list", arguments: {} } },
+  );
+  for (const raw of [
+    "not JSON",
+    "{}",
+    '{"name":"direct","value":"  "}',
+    '{"name":"subject_list","value":"{"}',
+    '{"name":"bash","value":"{}"}',
+  ])
+    assert.throws(() => decode(request, raw));
+  assert.throws(
+    () =>
+      decode(
+        { ...request, kind: "summary", tools: [] },
+        '{"name":"subject_list","value":"{}"}',
+      ),
+    /Unexpected/,
+  );
+});
+test(
+  "native adapters reject login, model, isolation and tool failures without fallback",
+  { skip },
+  async () => {
+    profiles();
+    const service = createModelService();
+    for (const [original, change, pattern] of [
+      ['type:"chatgpt"', 'type:"apiKey"', /ChatGPT/],
+      ["data:[{model}]", "data:[]", /model list/],
+      ['type:"readOnly"', 'type:"workspaceWrite"', /isolated/],
+      ['turn:{id:"r"}', "turn:{}", /Invalid Codex/],
+      ['type:"userMessage"', 'type:"commandExecution"', /unexpected action/],
+      ['status:"completed"', 'status:"failed"', /Invalid Codex/],
+      ["outputTokens:2", "outputTokens:9999", /output exceeds/],
+      [
+        'notify("item/started"',
+        'send({id:6,result:{}});notify("item/started"',
+        /Invalid Codex/,
+      ],
+      [
+        'notify("item/started"',
+        'send({id:9,result:{}});notify("item/started"',
+        /Invalid Codex/,
+      ],
+      [
+        'notify("item/started"',
+        'send({method:"model/rerouted"});notify("item/started"',
+        /Invalid Codex/,
+      ],
+      [
+        'type:"agentMessage",text:JSON.stringify({name:"direct",value:text})',
+        'type:"agentMessage",text:5',
+        /Invalid Codex/,
+      ],
+    ] as const) {
+      command("codex", check + codex.replace(original, change));
+      await assert.rejects(
+        infer(service, settings("codex"), "test", "turn"),
+        pattern,
+      );
+    }
+    for (const [original, change, pattern] of [
+      ["loggedIn:true", "loggedIn:false", /Sign in/],
+      [
+        "modelUsage:{[model]:{}}",
+        "modelUsage:{different:{}}",
+        /requested model/,
+      ],
+      ["modelUsage:{[model]:{}}", "other:{}", /requested model/],
+      ["output_tokens:2", "output_tokens:9999", /output exceeds/],
+    ] as const) {
+      command("claude", check + claude.replace(original, change));
+      await assert.rejects(
+        infer(service, settings("claude"), "test", "turn"),
+        pattern,
+      );
+    }
+  },
+);
+test(
+  "oversized responses, early exit and cancellation cannot hang a native client",
+  { skip },
+  async () => {
+    profiles();
+    const controller = new AbortController();
+    const launch = () =>
+      run("codex", [], controller.signal, {
+        start: "",
+        receive() {
+          return undefined;
+        },
+      });
+    command("codex", "process.exit(1)");
+    await assert.rejects(launch(), /Native console failed/);
+    command("codex", "process.stdout.write('a'.repeat(4194305))");
+    await assert.rejects(launch(), /large/);
+    command("codex", "setInterval(()=>{},1000)");
+    const active = launch();
+    controller.abort();
+    await assert.rejects(active);
+  },
+);
+test(
+  "a lost process group still closes the client during cancellation",
+  { skip },
+  async (t) => {
+    profiles();
+    const kill = process.kill;
+    t.mock.method(
+      process,
+      "kill",
+      function (pid: number, signal: NodeJS.Signals) {
+        kill(pid, signal);
+        throw Error("Process group exited");
+      },
+    );
+    const controller = new AbortController();
+    command("codex", "setInterval(()=>{},1000)");
+    const task = run("codex", [], controller.signal, {
+      start: "",
+      receive() {
+        return undefined;
+      },
+    });
+    controller.abort();
+    await assert.rejects(task);
+  },
+);

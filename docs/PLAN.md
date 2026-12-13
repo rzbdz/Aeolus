@@ -37,15 +37,13 @@ inference from project work. The following tracks have different outcomes.
 | Step | Result |
 | --- | --- |
 | Authentication and billing review | Checked native login paths and reviewed subscription rules. |
-| Isolated proofs of concept | [Both native candidates remain blocked](PROVIDER-EVALUATION.md). Live comparison is pending. |
-| Service and contract | Added provider selection, independent cancellation, a shared deadline policy and usage counters. |
-| Endpoint migration | Both console turns and compaction use the Pi provider. Legacy configuration remains valid. |
-| Native adapters | No candidate has passed admission. Keep subscription routing disabled. |
-| Compatibility and documentation | Test old and explicit endpoint settings, response validation, timeout, concurrent calls and service teardown. |
+| Isolated proofs of concept | [Local sandbox observations](PROVIDER-EVALUATION.md) cover both clients. |
+| Service and contract | Provider selection, per-call cancellation, deadlines and aggregate usage. |
+| Endpoint migration | Console turns and compaction use the same service. Legacy configuration remains valid. |
+| Native adapters | Opt-in local client invocations with shared sign-in and disposable process state. |
+| Compatibility and documentation | Check configuration, login failures, isolation, timeout, concurrent calls and teardown. |
 
-Reopen a native candidate only after its isolation and authorization
-questions are resolved. Use the [evaluation plan](PROBES.md#console-provider-evaluation)
-before enabling it.
+A broader live comparison still requires [explicit approval](PROBES.md#console-provider-evaluation).
 
 ## Possible extensions
 
