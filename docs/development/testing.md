@@ -28,6 +28,32 @@ and behavior check, not a subscription call.
 4. Recheck after fixes. Compare failures with a clean baseline if the cause
    is uncertain. Do not silently exclude unstable tests or weaken assertions.
 
+## Continuous integration
+
+[CI](../../.github/workflows/ci.yml) runs on pull requests, pushes to main
+and manual dispatch. Runtime checks types, the Cordis lifecycle and Node
+coverage. Terminal runs Rust formatting, Clippy and tests, builds the debug
+binary and drives it through a PTY and tmux. Both install the daemon's
+dependencies from the lockfile. Neither suite needs a model login.
+
+For a local workflow check, use a disposable checkout containing only the
+intended files. Install actionlint, Docker and act. Map ubuntu-latest to
+a runner image with Node, npm, Git, Python 3.11+, a C toolchain, rustup
+and sudo. Run these commands from the checkout root.
+
+```sh
+actionlint .github/workflows/ci.yml
+act push -W .github/workflows/ci.yml --container-daemon-socket - \
+  -P "ubuntu-latest=${RUNNER_IMAGE:?Set the local runner image}"
+```
+
+For an image built locally, add `--pull=false`. Append `--matrix suite:Runtime`
+or `--matrix suite:Terminal` to isolate a failure. Check the test summary for
+skipped cases. When a container disallows user namespaces, run
+`node --test tests/native-console.test.ts` separately on a Linux host with
+Bubblewrap, user namespaces and /usr/bin/node. Verify the sandbox cases ran.
+Keep live inference outside CI.
+
 ## Evidence to record
 
 - Report commands, selected cases, counts, skips, environment limitations
