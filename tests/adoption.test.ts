@@ -34,6 +34,7 @@ function synthetic(t: TestContext) {
   const f = consoleFixture(
     t,
     (req, exchangeId) => {
+      if (req.kind === "title") return { text: "Original task" };
       if (req.text === "Continue") {
         const { focus } = JSON.parse(req.history.split("\n").at(-1)!);
         return call("dispatch_to_subject", { exchangeId, subjectId: focus });
@@ -430,4 +431,18 @@ test("the first native resume refuses a changed profile or incompatible instruct
   } finally {
     process.env.PATH = path;
   }
+});
+
+test("an adopted request without a report defers automatic naming", async (t) => {
+  const { f, find, all } = synthetic(t);
+  all.pop();
+  all[0].messages!.pop();
+  await find();
+  const item = f.db.snapshot().inbox[0];
+  const adopted = await f.done(
+    f.answer(item, { decision: "approve" }).exchangeId!,
+  );
+  assert.equal(f.db.subject(adopted.subject!).naming, "awaiting");
+  f.stage.tick();
+  assert.equal(f.requests.filter((r) => r.kind === "title").length, 0);
 });

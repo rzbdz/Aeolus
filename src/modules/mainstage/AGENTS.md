@@ -14,6 +14,7 @@ the project's final result.
 - Only a bound user reply or literal control command may answer an architect or authorize a decision. A model can propose the recipient.
 - Bind console follow-ups to their original question even after other turns complete. Keep internal decision payloads out of inference.
 - Retain full reports in the ledger. Pass bounded conclusions, direct replies and relevant references to inference.
+- Keep title generation independent of routing. Use bounded visible evidence and discard late suggestions after a manual change.
 - Share in-flight compaction. Advance the settled prefix and late-event cursor only on a valid summary and matching version.
 - Mark interrupted inference on restart without silently resending it.
 

@@ -137,6 +137,7 @@ export function attach(
   available(db, c);
   const subject: Subject = {
     id: id(),
+    naming: messages.some((m) => m.role === "assistant") ? "ready" : "awaiting",
     title: c.title || c.adapter + " session",
     key: c.key,
     cwd: c.cwd,

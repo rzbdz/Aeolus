@@ -89,7 +89,9 @@ async function fixture(
           exchangeId,
           JSON.parse(b.messages[1].content.split("\n").at(-1)),
         )
-      : summary;
+      : b.messages[0].content.startsWith("Write a concise conversation title")
+        ? "Project investigation"
+        : summary;
     const delta =
       typeof result === "string"
         ? {
@@ -530,9 +532,13 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
       .length,
     1,
   );
+  await until((s) => s.subjects[0].naming === "generated");
   await restart();
   for (let i = 0; i < 2; i++)
-    assert.equal((await wait("status")).answer, "review · completed");
+    assert.equal(
+      (await wait("status")).answer,
+      "Project investigation · completed",
+    );
   assert.equal((await api()).runs.length, 1);
   assert.equal((await wait(correction)).subject, b.subject);
   await until((s) => s.runs[1]?.status === "completed");
@@ -548,7 +554,15 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
   );
   await until((s) => s.runs[2]?.status === "completed");
   assert.equal((await api()).runs.length, 3);
-  assert.equal(loop.requests.length, 5);
+  assert.equal(loop.requests.filter((r) => r.tools?.length).length, 5);
+  const titles = loop.requests.filter((r) => !r.tools?.length);
+  assert.equal(titles.length, 1);
+  assert.equal(titles[0].max_tokens, 128);
+  assert.equal(titles[0].messages.length, 2);
+  assert.match(
+    titles[0].messages[1].content[0].text,
+    /inspect current project/,
+  );
   assert(!JSON.stringify(loop.requests[0]).includes(dir));
 });
 

@@ -1,19 +1,10 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, type Stats } from "node:fs";
 import { isAbsolute, relative } from "node:path";
-import { excerpt } from "../../contracts/work.ts";
 
 export const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export function digest(text: string) {
   return createHash("sha256").update(text).digest("hex");
-}
-export function label(value: unknown) {
-  return typeof value === "string"
-    ? excerpt(value, 120)
-        .replace(/[\s\p{Cf}]+/gu, " ")
-        .trim()
-        .slice(0, 80)
-    : "";
 }
 
 // Never follow a native path outside the configured local history store.

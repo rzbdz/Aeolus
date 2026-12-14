@@ -10,17 +10,10 @@ import type {
   SessionScope,
   VisibleMessage,
 } from "../../../contracts/session.ts";
-import { excerpt } from "../../../contracts/work.ts";
+import { displayTitle, excerpt } from "../../../contracts/work.ts";
 import { home } from "../../../core/config.ts";
 import { locatePanes, lookupEnv, terminal } from "../terminal.ts";
-import {
-  content,
-  digest,
-  identity,
-  label,
-  nativeId,
-  revision,
-} from "../history.ts";
+import { content, digest, identity, nativeId, revision } from "../history.ts";
 
 const profile = () =>
   resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
@@ -74,7 +67,7 @@ export function visible(raw: string, cwd: string, id: string) {
     }
     if (e?.sessionId !== id || e.isSidechain || e.isMeta || e.isCompactSummary)
       continue;
-    if (e.type === "custom-title") title = label(e.customTitle);
+    if (e.type === "custom-title") title = displayTitle(e.customTitle);
     if (
       e.cwd !== cwd ||
       !["user", "assistant"].includes(e.type) ||
@@ -122,7 +115,7 @@ async function inspect(
       id,
       revision: meta.revision,
       updatedAt: meta.updatedAt,
-      title: title || label(messages[0].text),
+      title: title || displayTitle(messages[0].text),
       messages: selected ? messages.slice(-6) : undefined,
     };
   } finally {
@@ -171,7 +164,7 @@ export const sessions: SessionAccess = {
         client?.kind === "interactive" && client.cwd === scope.cwd
           ? {
               id,
-              title: label(client.name),
+              title: displayTitle(client.name),
               revision: meta.revision,
               updatedAt: meta.updatedAt,
             }

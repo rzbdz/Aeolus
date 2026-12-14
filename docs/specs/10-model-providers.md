@@ -97,7 +97,7 @@ architect session ID, executor configuration or dispatch capability.
 
 A request carries a unique ID, system instructions, bounded input, output
 contract, limits, deadline and cancellation signal. Each call yields one
-result or one error. The two output contracts are:
+result or one error. The output contract depends on the request.
 
 - **Console turn.** Return a nonempty direct answer or exactly one proposal
   from the [routing rules](03-mainstage.md#routing-rules). Pi may encode
@@ -106,6 +106,11 @@ result or one error. The two output contracts are:
 - **Compaction.** Return only summary text for the settled prefix. Reject
   proposals, empty results and truncated output. Keep the previous summary
   and cursor on failure.
+- **Title.** Return a short single line without proposals or markup.
+  Use a separate tool-free request with the first visible goal and latest
+  visible report, each clipped to 480 characters plus an excerpt marker.
+  Cap endpoint output at 128 tokens or the configured maximum, whichever
+  is smaller. Validate the 80-character title locally for every provider.
 
 Retain the 60-second inference deadline including cold startup. Never
 retry an ambiguous call automatically. A timeout, cancellation, process
@@ -118,7 +123,7 @@ must settle every affected request exactly once.
 The host stores exchanges and summaries in the existing
 `$AEOLUS_HOME/state.sqlite` transaction alongside dispatch receipts.
 Pi Agent Core runs in memory without a personal Pi session. Every native
-turn and summary starts in `$AEOLUS_HOME/fast`. The path is shared, while
+turn, summary and title starts in `$AEOLUS_HOME/fast`. The path is shared, while
 its tmpfs mount is unique to each invocation. The daemon never changes
 its own working directory. No project is selected by this path.
 
@@ -161,7 +166,7 @@ the owned process group, including startup helpers.
 The native envelope contains a name and string value. A direct result
 carries text. A proposed action carries a JSON argument object encoded
 as a string. Validate it against the same proposal shapes as the endpoint
-provider. Summary calls permit direct text only. Reject invalid output
+provider. Summary and title calls permit direct text only. Reject invalid output
 without replaying the request. Native context estimates reserve extra
 framing space. Output checks use reported usage, so they cannot guarantee
 a pre-generation token ceiling.

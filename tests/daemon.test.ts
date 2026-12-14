@@ -342,8 +342,14 @@ test("a full project report survives restart while Pi receives only its conclusi
       snapshot.entries.some((e: any) => e.subject === id && e.text === report),
     );
   }
-  assert.equal(service.requests.length, 2);
-  const messages = JSON.stringify(service.requests[1].messages);
+  const routes = service.requests.filter((request) => request.tools?.length);
+  assert.equal(routes.length, 2);
+  for (const request of service.requests.filter((r) => !r.tools?.length)) {
+    assert.match(request.messages[0].content, /conversation title/);
+    assert.equal(request.messages.length, 2);
+    assert(!JSON.stringify(request.messages).includes("end of review"));
+  }
+  const messages = JSON.stringify(routes[1].messages);
   assert.match(messages, /Two fixes recommended/);
   assert.doesNotMatch(messages, /Full review|xxxxx|end of review/);
 });

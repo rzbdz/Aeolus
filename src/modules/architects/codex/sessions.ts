@@ -6,8 +6,8 @@ import type {
   SessionScope,
   VisibleMessage,
 } from "../../../contracts/session.ts";
-import { excerpt } from "../../../contracts/work.ts";
-import { content, digest, identity, label, nativeId } from "../history.ts";
+import { displayTitle, excerpt } from "../../../contracts/work.ts";
+import { content, digest, identity, nativeId } from "../history.ts";
 import { query } from "../probe.ts";
 import { locatePanes, lookupEnv, terminal } from "../terminal.ts";
 import { writers } from "./writers.ts";
@@ -133,7 +133,7 @@ export const sessions: SessionAccess = {
       }
       found.push({
         id: thread.id,
-        title: label(thread.name) || label(thread.preview),
+        title: displayTitle(thread.name) || displayTitle(thread.preview),
         updatedAt: meta.updatedAt,
         revision: meta.revision,
         activity:

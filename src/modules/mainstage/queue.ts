@@ -1,6 +1,7 @@
 import type { SessionJob } from "../../contracts/session.ts";
 import { Architects } from "../architects/index.ts";
 import { attach, loadSelected, discover } from "../sessions/external.ts";
+import { Titles } from "./titles.ts";
 import { confirmSession, discovered, selectSession } from "./management.ts";
 import { answerText } from "../../contracts/question.ts";
 import { publish, withdraw, type Notice } from "../../core/inbox.ts";
@@ -27,6 +28,7 @@ export class MainStage {
   action: Action;
   history: History;
   private readonly lifetime = new AbortController();
+  private readonly titles: Titles;
   private readonly architects: Architects;
   private readonly models: ReturnType<typeof createModelService>;
   constructor(
@@ -42,6 +44,7 @@ export class MainStage {
     this.models = models;
     this.architects = architects;
     this.history = new History(db, models);
+    this.titles = new Titles(db, models, this.lifetime.signal);
     db.tx(() => {
       // Original per-directory summaries overlap; rebuild from the raw ledger.
       // Preserve subject links but never import launch paths or profile names.
@@ -163,6 +166,7 @@ export class MainStage {
           this.merge(x.id, { kind: "failed", answer: String(error) });
         });
     }
+    this.titles.tick(this.cfg.models?.fast);
   }
   private async prepare(x: Exchange): Promise<Plan> {
     const signal = this.lifetime.signal;

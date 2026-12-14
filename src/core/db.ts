@@ -7,6 +7,8 @@ import { home, id, identity, overlaps } from "./config.ts";
 export type Subject = {
   id: string;
   title: string;
+  naming?: "awaiting" | "ready" | "running" | "generated" | "manual" | "failed";
+  titleRevision?: string;
   cwd: string;
   key: string;
   rotatePending?: boolean;
@@ -365,6 +367,8 @@ export class Store {
     const subjects = this.all<Subject>("subjects");
     const keys = new Map(subjects.map((s) => [s.id, s.key]));
     const runs = this.all<Run>("runs");
+    const titles = new Map(subjects.map((s) => [s.id, s.title]));
+    const labels = new Map(runs.map((r) => [r.id, titles.get(r.subject)]));
     const writers = runs.filter(
       (r) => r.status === "running" || r.status === "uncertain",
     );
@@ -382,7 +386,11 @@ export class Store {
           .map((w) => w.id);
         return { ...run, blockedBy };
       }),
-      entries: this.all<Entry>("entries"),
+      entries: this.all<Entry>("entries").map((e) => {
+        if (e.subject === "main" && e.run && labels.has(e.run))
+          e.role = labels.get(e.run)!;
+        return e;
+      }),
       events: this.db
         .prepare("SELECT * FROM events ORDER BY seq DESC LIMIT 30")
         .all(),

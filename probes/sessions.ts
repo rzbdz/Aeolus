@@ -106,6 +106,8 @@ supports_websockets=false
             "openai-compatible",
             async () => ({
               async infer({ model }, request) {
+                if (request.kind === "title")
+                  return { model, output: { text: "Parser investigation" } };
                 const exchangeId = /exchangeId=([\w-]+)/.exec(
                   request.system,
                 )![1];

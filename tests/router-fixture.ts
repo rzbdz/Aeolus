@@ -42,9 +42,12 @@ export async function router() {
       },
     };
     res.writeHead(200, { "content-type": "text/event-stream" });
+    const answer = exchangeId
+      ? { tool_calls: [tool] }
+      : { content: "Inspect project" };
     for (const [delta, finish_reason] of [
-      [{ role: "assistant", tool_calls: [tool] }, null],
-      [{}, "tool_calls"],
+      [{ role: "assistant", ...answer }, null],
+      [{}, exchangeId ? "tool_calls" : "stop"],
     ]) {
       res.write(
         "data: " +

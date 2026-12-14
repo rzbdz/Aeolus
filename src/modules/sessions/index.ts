@@ -65,6 +65,10 @@ export function finish(
       r.question = r.questionId = undefined;
     }
   }
+  if (status === "completed" && !r.parent && message.trim()) {
+    const s = db.subject(r.subject);
+    if (s.naming === "awaiting") db.put("subjects", { ...s, naming: "ready" });
+  }
   db.put("runs", r);
   const role = r.parent
     ? "Execution result"

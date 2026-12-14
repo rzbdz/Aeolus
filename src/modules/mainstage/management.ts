@@ -41,6 +41,7 @@ export function confirmSession(c: Candidate, refreshed = false): Plan {
         ? "Close the other client before confirming. Aeolus will check again."
         : "Close any other client using this session first.",
       "Aeolus will resume this session on your next message. No work starts now.",
+      "The fast model will receive a short excerpt to suggest a title.",
     ].join("\n"),
   };
 }

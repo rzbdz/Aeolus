@@ -1,3 +1,4 @@
+import { displayTitle } from "../contracts/work.ts";
 import { answerText } from "../contracts/question.ts";
 import type { Notice } from "../core/inbox.ts";
 import { markRead, publish, withdraw } from "../core/inbox.ts";
@@ -168,10 +169,11 @@ export class Dispatcher {
         const adapter = this.cfg.architect.adapter;
         s = {
           id: id(),
-          title: (
-            (typeof b.title === "string" && b.title.trim()) ||
-            text
-          ).slice(0, 80),
+          naming: "awaiting",
+          title:
+            displayTitle(
+              (typeof b.title === "string" && b.title.trim()) || text,
+            ) || "New conversation",
           ...workspace(String(b.cwd ?? "")),
           adapter,
           model: this.cfg.architect.model ?? null,
