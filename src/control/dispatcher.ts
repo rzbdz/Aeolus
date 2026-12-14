@@ -19,6 +19,7 @@ import {
   type Spec,
 } from "../modules/architects/index.ts";
 import { append, base, read, reconcile } from "./inputs.ts";
+import { record, ingest, delivery } from "../modules/sessions/work.ts";
 import type * as Sessions from "../modules/sessions/index.ts";
 import type * as Recovery from "../modules/recovery/index.ts";
 
@@ -26,6 +27,8 @@ type Attempt = {
   id: string;
   run: string;
   nativeSession?: string;
+  offset?: number;
+  request?: string;
   pid?: number;
   birth?: string;
   started: number;
@@ -384,10 +387,28 @@ export class Dispatcher {
       r.status = "running";
       r.attempt = a.id;
       r.session = s.session;
+      if (!r.parent && (r.answer || (!r.review && !r.handoff?.attempt))) {
+        a.request = r.answer ? "answer:" + a.id : "request:" + r.id;
+        record(this.db, r, {
+          source: a.request,
+          origin: "user",
+          kind: r.answer ? "answer" : "request",
+          text: r.answer ?? r.text,
+          outcome: "pending",
+        });
+      }
       r.progress = undefined;
       if (r.review && r.child) {
         const child = this.db.run(r.child);
         child.reviewStartedAt = a.started;
+        record(this.db, r, {
+          kind: "review",
+          origin: "daemon",
+          operation: child.id,
+          source: a.id + ":review",
+          outcome: "started",
+          text: "Review executor report",
+        });
         this.db.put("runs", child);
         this.db.event("delegation.review_started", child.id);
       }
@@ -412,6 +433,28 @@ export class Dispatcher {
     const lost =
       !out && !this.recovery.alive(a) && Date.now() - a.started > 2000;
     this.db.tx(() => {
+      const s = this.db.subject(r.subject);
+      if (!r.parent) {
+        const offset = ingest(
+          this.db,
+          r,
+          path + ".work",
+          s.adapter,
+          a.offset ?? 0,
+          !!out || lost,
+        );
+        if (offset !== (a.offset ?? 0)) {
+          a.offset = offset;
+          this.db.put("attempts", a);
+        }
+        if (a.request) {
+          const receipt = read<Record<string, string>>(path + ".inputs")?.[
+            a.id
+          ];
+          if (receipt || out || lost)
+            delivery(this.db, r.subject, a.request, receipt ?? "unknown");
+        }
+      }
       const unresolved = reconcile(this.db, r, !!out, lost);
       const session = read<string>(path + ".session");
       if (session && !a.nativeSession) {
@@ -461,7 +504,6 @@ export class Dispatcher {
         }
         r.usage = totals;
       }
-      const s = this.db.subject(r.subject);
       if (
         !r.parent &&
         s.resume &&
@@ -480,6 +522,13 @@ export class Dispatcher {
       )
         return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       for (const reply of out.replies ?? []) {
+        record(this.db, r, {
+          source: a.id + ":reply:" + reply.commandIds.join(","),
+          kind: "report",
+          origin: s.adapter,
+          text: reply.text,
+          outcome: "reported",
+        });
         this.db.entry(
           s.id,
           "Architect",
@@ -520,6 +569,13 @@ export class Dispatcher {
             this.db.entry(r.subject, "You", r.answer, r.id, undefined, [a.id]);
             r.answer = undefined;
           }
+          record(this.db, r, {
+            source: a.id + ":quota",
+            kind: "interruption",
+            origin: s.adapter,
+            text: "Quota exhausted. Verify prior effects.",
+            outcome: "exhausted",
+          });
           r.handoffPending = true;
           r.status = "queued";
           this.db.put("runs", r);

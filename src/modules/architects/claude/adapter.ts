@@ -1,3 +1,4 @@
+import { observations } from "../observations.ts";
 import { stdio } from "../../delegation/bridge.ts";
 import { claudeQuota } from "./quota.ts";
 import type { ArchitectAdapter } from "../../../contracts/architect.ts";
@@ -34,6 +35,7 @@ export const claude: ArchitectAdapter = {
         JSON.stringify({ mcpServers: { aeolus: stdio(spec.tool) } }),
       );
     if (spec.model) args.push("--model", spec.model);
+    const work = observations();
     const seen = new Set<string>();
     const totals: Record<string, number> = {};
     let context: number | undefined;
@@ -41,6 +43,9 @@ export const claude: ArchitectAdapter = {
       bin: "claude",
       args,
       cancel: "SIGTERM",
+      bind(_, notify) {
+        work.bind(notify);
+      },
       input(uuid, content) {
         return (
           JSON.stringify({
@@ -72,6 +77,24 @@ export const claude: ArchitectAdapter = {
           ["queued", "started", "completed", "rejected"].includes(e.state)
         )
           return { type: "receipt", id: e.command_uuid, state: e.state };
+        if (!e.parent_tool_use_id && Array.isArray(e.message?.content)) {
+          for (const part of e.message.content) {
+            if (e.type === "assistant" && part?.type === "text")
+              work.statement("finding", e.uuid ?? e.message.id, part.text);
+            if (
+              e.type === "assistant" &&
+              part?.type === "tool_use" &&
+              typeof part.name === "string"
+            )
+              work.tool(part.id, "started", part.name, part.input?.file_path);
+            if (e.type === "user" && part?.type === "tool_result")
+              work.tool(
+                part.tool_use_id,
+                part.is_error ? "failed" : "succeeded",
+                "Tool result",
+              );
+          }
+        }
         if (e.type === "assistant" && !e.parent_tool_use_id) {
           const u = e.message?.usage;
           if (Number.isFinite(u?.input_tokens))

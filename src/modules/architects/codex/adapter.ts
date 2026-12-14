@@ -1,3 +1,4 @@
+import { observations } from "../observations.ts";
 import { stdio } from "../../delegation/bridge.ts";
 import { codexQuota } from "./quota.ts";
 import { createHash } from "node:crypto";
@@ -28,6 +29,7 @@ export const codex: ArchitectAdapter = {
       turn = "",
       message = "";
     let usage: Outcome["usage"], context: number | undefined;
+    const work = observations();
     const totals = { ...spec.previousUsage };
     const consumed = new Set<string>(),
       awaiting = new Set<string>(),
@@ -75,6 +77,7 @@ export const codex: ArchitectAdapter = {
       bind(send, notify) {
         write = send;
         emit = notify;
+        work.bind(notify);
       },
       input(id, prompt) {
         if (id === spec.commandId) return initialize();
@@ -205,6 +208,61 @@ export const codex: ArchitectAdapter = {
           });
         }
         if (p.turnId !== turn) return;
+        const item = p.item;
+        if (e.method === "turn/plan/updated" && Array.isArray(p.plan))
+          work.statement(
+            "plan",
+            turn,
+            p.plan
+              .map((step: any) => step?.step)
+              .filter((step: unknown) => typeof step === "string")
+              .join("\n"),
+          );
+        if (
+          e.method === "item/completed" &&
+          ["agentMessage", "plan"].includes(item?.type)
+        )
+          work.statement(
+            item.type === "plan" ? "plan" : "finding",
+            item.id,
+            item.text,
+          );
+        if (
+          ["item/started", "item/completed"].includes(e.method) &&
+          [
+            "commandExecution",
+            "fileChange",
+            "mcpToolCall",
+            "webSearch",
+            "dynamicToolCall",
+            "collabAgentToolCall",
+          ].includes(item?.type)
+        ) {
+          const code = Number.isSafeInteger(item.exitCode)
+            ? item.exitCode
+            : undefined;
+          const state =
+            e.method === "item/started"
+              ? "started"
+              : ["failed", "declined", "cancelled"].includes(item.status) ||
+                  (code !== undefined && code !== 0)
+                ? "failed"
+                : item.status === "completed" || code === 0
+                  ? "succeeded"
+                  : "unknown";
+          const paths = Array.isArray(item.changes)
+            ? item.changes
+                .map((c: any) => c?.path)
+                .filter((path: unknown) => typeof path === "string")
+                .join(", ")
+            : undefined;
+          work.tool(
+            item.id,
+            state,
+            item.type + (code === undefined ? "" : " exit " + code),
+            paths,
+          );
+        }
         if (e.method === "item/completed" && p.item?.type === "userMessage") {
           consumed.add(p.item.clientId);
           // Earlier instructions cannot authorize work after the user steers.

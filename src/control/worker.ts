@@ -3,7 +3,14 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { createServer } from "node:net";
-import { writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
+import { excerpt } from "../contracts/work.ts";
+import {
+  appendFileSync,
+  writeFileSync,
+  renameSync,
+  existsSync,
+  chmodSync,
+} from "node:fs";
 import {
   architect,
   type Spec,
@@ -163,6 +170,14 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     });
   }
   function handle(event: Update) {
+    if (event.type === "observation") {
+      const frame = { ...event.event, text: excerpt(event.event.text) };
+      appendFileSync(base + ".work", JSON.stringify(frame) + "\n", {
+        mode: 0o600,
+        flush: true,
+      });
+      return;
+    }
     if (event.type === "quota") {
       limitRejected = event.rejected === true;
       if (spec.trackQuota !== false) publish(".quota", event.quota);

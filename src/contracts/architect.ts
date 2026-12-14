@@ -1,3 +1,4 @@
+import type { Observation } from "./work.ts";
 import type { Quota } from "./quota.ts";
 import type { Config } from "../core/config.ts";
 import type { Run } from "../core/db.ts";
@@ -48,6 +49,7 @@ export type Outcome = {
 export type Receipt =
   "queued" | "started" | "completed" | "unknown" | "rejected";
 export type Update =
+  | { type: "observation"; event: Observation }
   | { type: "quota"; quota: Quota; rejected?: boolean }
   | { type: "receipt"; id: string; state: Receipt }
   | { type: "session"; id: string }

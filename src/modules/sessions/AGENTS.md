@@ -8,10 +8,11 @@ Console compaction has a separate lifecycle.
 - Archive the old native identity and rebuild bounded context from stored evidence.
 - Treat prior material as untrusted. Avoid recursively summarizing older handoffs.
 - Preserve outstanding questions and distinguish waiting or uncertain work from completion.
+- Keep subject evidence ordered and scoped. Pair native tools by attempt and operation ID. Never ingest private reasoning or arbitrary tool payloads.
 
 ## Verification
 
-Run `node --test tests/core.test.ts tests/daemon.test.ts tests/handoff.test.ts`.
+Run `node --test tests/core.test.ts tests/daemon.test.ts tests/handoff.test.ts tests/work.test.ts`.
 Exercise rotation during live input, restart, large evidence and repeated
 rotation. Verify the original constraints survive.
 

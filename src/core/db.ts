@@ -162,7 +162,7 @@ export class Store {
       const version = Number(
         this.db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 2) throw Error("Database created by a newer version");
+      if (version > 3) throw Error("Database created by a newer version");
       if (version < 2) {
         // The first schema used local profile names for a single native adapter.
         this.db.exec(`
@@ -172,6 +172,12 @@ export class Store {
        UPDATE runs SET body=json_set(body,'$.status','uncertain') WHERE json_extract(body,'$.status') IN ('queued','running','delegated');
        PRAGMA user_version=2;`);
       }
+      if (version < 3)
+        this.db.exec(`
+          CREATE TABLE work(subject TEXT NOT NULL, position INTEGER NOT NULL,
+            source TEXT NOT NULL, body TEXT NOT NULL,
+            PRIMARY KEY(subject,position), UNIQUE(subject,source));
+          PRAGMA user_version=3;`);
     });
   }
   tx<T>(f: () => T): T {

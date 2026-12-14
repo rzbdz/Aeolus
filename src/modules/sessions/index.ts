@@ -1,3 +1,4 @@
+import { record } from "./work.ts";
 import { id, type Config } from "../../core/config.ts";
 import type { Run, Store, Subject, Entry, NativeInput } from "../../core/db.ts";
 
@@ -10,6 +11,24 @@ export function finish(
   summary?: string,
 ) {
   r.status = status;
+  record(db, r, {
+    kind: r.parent
+      ? "job"
+      : status === "waiting"
+        ? "question"
+        : status === "completed"
+          ? "report"
+          : "interruption",
+    origin: r.parent
+      ? "executor"
+      : status === "completed" || status === "waiting"
+        ? db.subject(r.subject).adapter
+        : "daemon",
+    operation: r.parent ? r.id : undefined,
+    source: (r.attempt ?? r.id) + ":" + status,
+    outcome: status === "completed" && !r.parent ? "reported" : status,
+    text: message,
+  });
   if (r.handoffPending) {
     const source = db.subject(r.subject);
     if (!source.resume) {

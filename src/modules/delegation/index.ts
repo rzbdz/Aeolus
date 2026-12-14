@@ -3,6 +3,7 @@ import type { Run, Store } from "../../core/db.ts";
 import { home, id, type Config } from "../../core/config.ts";
 import { preparePolicy } from "./policy.ts";
 import type { Outcome } from "../../contracts/architect.ts";
+import { record } from "../sessions/work.ts";
 import { finish } from "../sessions/index.ts";
 
 export const collaboration = {
@@ -83,6 +84,14 @@ export const collaboration = {
     parent.child = child.id;
     db.put("runs", parent);
     db.put("runs", child);
+    record(db, child, {
+      kind: "job",
+      origin: "daemon",
+      operation: child.id,
+      source: "job:" + child.id,
+      outcome: "queued",
+      text: task.task,
+    });
     db.entry(parent.subject, "Delegated task", task.task, child.id);
     db.event("delegation.accepted", parent.id);
   },
