@@ -184,6 +184,9 @@ async function attempt(resume: boolean) {
     }
   }
   assert(events.some((e) => e.subtype === "init"));
+  assert(
+    results.every((e) => e.usage.input_tokens > 0 && e.usage.output_tokens > 0),
+  );
   for (const id of ids)
     assert.deepEqual(
       events.filter((e) => e.command_uuid === id).map((e) => e.state),
@@ -210,7 +213,24 @@ async function attempt(resume: boolean) {
     );
     assert.deepEqual(results[0].user_message_uuids, ids);
     assert(
-      events.some((e) => e.tool_use_result?.file?.content === projectRule),
+      events.some(
+        (e) =>
+          e.type === "user" &&
+          e.tool_use_result?.file?.content === projectRule &&
+          e.message.content.some(
+            (p: any) =>
+              p.type === "tool_result" && p.tool_use_id === "toolu_01",
+          ),
+      ),
+    );
+    assert(
+      events.some(
+        (e) =>
+          e.type === "assistant" &&
+          e.message.content.some(
+            (p: any) => p.type === "tool_use" && p.id === "toolu_01",
+          ),
+      ),
     );
   }
 }
