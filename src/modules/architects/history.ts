@@ -28,6 +28,10 @@ export function identity(root: string, path: string) {
     return;
   return {
     revision: revision(stat),
+    backing: {
+      id: digest([stat.dev, stat.ino, stat.birthtimeMs].join("/")),
+      size: stat.size,
+    },
     size: stat.size,
     updatedAt: Math.floor(stat.mtimeMs),
   };

@@ -1,13 +1,25 @@
 import type { Config } from "../core/config.ts";
 
 export type VisibleMessage = { role: "user" | "assistant"; text: string };
+export type Activity = { status: "open" | "busy"; terminal?: string };
+export class SessionOccupied extends Error {
+  readonly activity: Activity;
+  constructor(activity: Activity) {
+    super(
+      "Session still " + activity.status + ". Close the other client first.",
+    );
+    this.activity = activity;
+  }
+}
 export type NativeSession = {
   id: string;
   title: string;
   updatedAt: number; // Unix milliseconds
   revision: string;
+  // A local file can grow when the original client exits.
+  backing?: { id: string; size: number };
   // A local observation, never permission to resume or remove a session.
-  activity?: { status: "open" | "busy"; terminal?: string };
+  activity?: Activity;
   // Hydrate only the selected conversation, after consent.
   messages?: VisibleMessage[];
 };

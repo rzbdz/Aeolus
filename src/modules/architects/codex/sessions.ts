@@ -9,14 +9,18 @@ import type {
 import { displayTitle, excerpt } from "../../../contracts/work.ts";
 import { content, digest, identity, nativeId } from "../history.ts";
 import { query } from "../probe.ts";
-import { locatePanes, lookupEnv, terminal } from "../terminal.ts";
+import {
+  locatePanes,
+  lookupEnv,
+  rejectOccupied,
+  terminal,
+} from "../terminal.ts";
 import { writers } from "./writers.ts";
 import { initialized, initialize, request } from "./protocol.ts";
 
 const profile = () =>
   resolve(process.env.CODEX_HOME || join(homedir(), ".codex"));
 const sources = ["cli", "vscode", "exec", "appServer"];
-const occupied = "Codex is busy. Close the client and search again.";
 
 export async function rpc(scope: SessionScope, method: string, params: object) {
   const result = await query<{ value?: any }>(
@@ -124,18 +128,16 @@ export const sessions: SessionAccess = {
       const pid = open.get(thread.path);
       let messages: VisibleMessage[] | undefined;
       if (session) {
-        if (busy) throw Error(occupied);
-        if (pid !== undefined)
-          throw Error(
-            "Codex session still open. Close the client and search again.",
-          );
+        if (busy || pid !== undefined)
+          return rejectOccupied(scope, env, busy ? "busy" : "open", pid);
         const turns = await rpc(scope, "thread/turns/list", {
           threadId: session,
           limit: 4,
           sortDirection: "desc",
           itemsView: "summary",
         });
-        if (turns.data?.[0]?.status === "inProgress") throw Error(occupied);
+        if (turns.data?.[0]?.status === "inProgress")
+          return rejectOccupied(scope, env, "busy");
         messages = visible(turns.data);
         if (
           !messages?.length ||
@@ -148,6 +150,7 @@ export const sessions: SessionAccess = {
         title: displayTitle(thread.name) || displayTitle(thread.preview),
         updatedAt: meta.updatedAt,
         revision: meta.revision,
+        backing: meta.backing,
         activity:
           busy || pid !== undefined
             ? {

@@ -177,6 +177,20 @@ test("Claude discovery checks exact paths and busy IDs and limits evidence to vi
     [],
   );
 });
+test("the local file identity survives append and changes on replacement", () => {
+  const file = join(root, "transcript");
+  writeFileSync(file, "first");
+  const before = identity(root, file)!;
+  fs.appendFileSync(file, " second");
+  const grown = identity(root, file)!;
+  assert.equal(grown.backing.id, before.backing.id);
+  assert(grown.backing.size > before.backing.size);
+  assert.notEqual(grown.revision, before.revision);
+  renameSync(file, file + ".old");
+  writeFileSync(file, "first second");
+  assert.notEqual(identity(root, file)!.backing.id, before.backing.id);
+});
+
 test("an open interactive client supplies its own label and a verified terminal until it exits", async (t) => {
   const work = join(root, "open");
   const dir = join(profile, "projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
@@ -230,6 +244,10 @@ test("an open interactive client supplies its own label and a verified terminal 
       (await claude.find(current))[0].activity!.terminal,
       "sample:2.1",
     );
+    stub("tmux", 'console.log("/dev/pts/42\\tsample:4.3")');
+    await assert.rejects(claude.find(current, id), {
+      activity: { status: "open", terminal: "sample:4.3" },
+    });
     stub(
       "tmux",
       'console.log("/dev/pts/42\\tone:2.1\\n/dev/pts/42\\ttwo:1.2\\n/dev/pts/43\\tother:1.1")',

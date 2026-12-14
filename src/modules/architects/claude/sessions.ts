@@ -12,7 +12,12 @@ import type {
 } from "../../../contracts/session.ts";
 import { displayTitle, excerpt } from "../../../contracts/work.ts";
 import { home } from "../../../core/config.ts";
-import { locatePanes, lookupEnv, terminal } from "../terminal.ts";
+import {
+  locatePanes,
+  lookupEnv,
+  rejectOccupied,
+  terminal,
+} from "../terminal.ts";
 import { content, digest, identity, nativeId, revision } from "../history.ts";
 
 const profile = () =>
@@ -114,6 +119,7 @@ async function inspect(
     return {
       id,
       revision: meta.revision,
+      backing: meta.backing,
       updatedAt: meta.updatedAt,
       title: title || displayTitle(messages[0].text),
       messages: selected ? messages.slice(-6) : undefined,
@@ -155,12 +161,14 @@ export const sessions: SessionAccess = {
       throw e;
     }
     const { clients, env } = await active(scope);
-    if (session && clients.has(session)) {
-      const state = clients.get(session)!.status === "busy" ? "busy" : "open";
-      throw Error(
-        "Claude is still " + state + ". Close the client and search again.",
+    const current = session && clients.get(session);
+    if (current)
+      return rejectOccupied(
+        scope,
+        env,
+        current.status === "busy" ? "busy" : "open",
+        current.pid,
       );
-    }
     const candidates = entries
       .flatMap((name) => {
         if (!name.endsWith(".jsonl")) return [];
@@ -183,6 +191,7 @@ export const sessions: SessionAccess = {
               id,
               title: displayTitle(client.name),
               revision: meta.revision,
+              backing: meta.backing,
               updatedAt: meta.updatedAt,
             }
           : await inspect(scope, id, meta, session !== undefined);

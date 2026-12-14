@@ -1,4 +1,8 @@
-import type { Candidate, VisibleMessage } from "../../contracts/session.ts";
+import {
+  SessionOccupied,
+  type Candidate,
+  type VisibleMessage,
+} from "../../contracts/session.ts";
 import { id, workspace, overlaps, type Config } from "../../core/config.ts";
 import type { Binding, Store, Subject } from "../../core/db.ts";
 import type { Architects } from "../architects/index.ts";
@@ -50,7 +54,7 @@ export async function discover(
       const profile = access.profile();
       const list = await access.find({ cwd, cfg, signal });
       return list.map(
-        ({ id, title, revision, updatedAt, activity }): Candidate => ({
+        ({ id, title, revision, updatedAt, activity, backing }): Candidate => ({
           adapter: client.id,
           profile,
           id,
@@ -58,6 +62,7 @@ export async function discover(
           revision,
           updatedAt,
           activity,
+          backing,
           cwd,
           key,
         }),
@@ -99,8 +104,7 @@ export async function loadSelected(
   const list = await access.find({ cfg, cwd, signal }, id);
   signal.throwIfAborted();
   const selected = list.length === 1 && list[0].id === id ? list[0] : undefined;
-  if (selected?.activity)
-    throw Error("Session still open. Close the other client and search again.");
+  if (selected?.activity) throw new SessionOccupied(selected.activity);
   if (
     !selected?.messages?.length ||
     !selected.revision ||

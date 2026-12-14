@@ -66,9 +66,10 @@ already bound sessions. Keep candidates outside the subject catalog.
 
 Show the directory, architect and distinguishing information. Include
 open sessions and mark a busy client separately from an idle one. Show
-the terminal or tmux pane when it can be identified. Keep these details
-local to the search. A user can review an open session and close the
-other client before confirming. Aeolus never closes it for them.
+the terminal or tmux pane when it can be identified. Recheck its location
+if the client is still open. Keep these details local to the search.
+A user can review an open session and close the other client before
+confirming. Aeolus never closes it for them.
 
 Even a single candidate requires consent. On confirmation, check client
 activity again along with native identity, profile, revision, workspace

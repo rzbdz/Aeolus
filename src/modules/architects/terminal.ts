@@ -1,7 +1,11 @@
 import { execFile } from "node:child_process";
 import { readlinkSync, statSync } from "node:fs";
 import { promisify } from "node:util";
-import type { NativeSession } from "../../contracts/session.ts";
+import {
+  SessionOccupied,
+  type Activity,
+  type SessionScope,
+} from "../../contracts/session.ts";
 import { home, type Config } from "../../core/config.ts";
 
 export function lookupEnv(cfg: Config) {
@@ -31,7 +35,7 @@ export function terminal(pid: number | undefined, cwd: string) {
 // One optional, bounded query per search. Ask only for the identified
 // terminals and keep the TTY when different panes share the same device.
 export async function locatePanes(
-  sessions: NativeSession[],
+  sessions: { activity?: Activity }[],
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ) {
@@ -79,4 +83,17 @@ export async function locatePanes(
     // The client may be running outside tmux or on another socket.
     signal.throwIfAborted();
   }
+}
+
+// A client may have moved since discovery. Never tell the user to close
+// the old terminal when rechecking a specific native identity.
+export async function rejectOccupied(
+  scope: SessionScope,
+  env: NodeJS.ProcessEnv,
+  status: Activity["status"],
+  pid?: number,
+): Promise<never> {
+  const activity = { status, terminal: terminal(pid, scope.cwd) };
+  await locatePanes([{ activity }], env, scope.signal);
+  throw new SessionOccupied(activity);
 }
