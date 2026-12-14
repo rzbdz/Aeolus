@@ -53,6 +53,15 @@ function pathEvidence(text: string, cwd?: string) {
   return !marker.test(before) && !marker.test(after);
 }
 
+function namesWorkspace(text: string, cwd: string) {
+  const home = homedir();
+  return (
+    pathEvidence(text, cwd) ||
+    (cwd.startsWith(home + "/") &&
+      pathEvidence(text, "~" + cwd.slice(home.length)))
+  );
+}
+
 // A path somewhere in a new question is not permission to run an old task.
 function directoryReply(text: string, cwd?: string) {
   return (
@@ -87,6 +96,7 @@ export class Router {
   active: Run[];
   questions: Run[];
   focus?: Topic;
+  private readonly recent: Topic[];
   matches: Topic[];
   named: Topic[];
   last?: Exchange;
@@ -110,10 +120,17 @@ export class Router {
         ? p.id === x.respondingTo
         : p.status === "done" && p.kind !== "status",
     );
-    const focus = this.previous.findLast(
-      (p) => p.subject && ["dispatch", "answer", "managed"].includes(p.kind!),
-    );
-    this.focus = this.topics.find((t) => t.id === focus?.subject);
+    const byId = new Map(this.topics.map((t) => [t.id, t]));
+    const recent = new Set<Topic>();
+    for (let i = this.previous.length - 1; i >= 0 && recent.size < 8; i--) {
+      const p = this.previous[i];
+      if (p.subject && ["dispatch", "answer", "managed"].includes(p.kind!)) {
+        const t = byId.get(p.subject);
+        if (t) recent.add(t);
+      }
+    }
+    this.recent = [...recent];
+    this.focus = this.recent[0];
     this.text = x.text.trim();
     // Bind an addressed answer to the user's earlier words. Neither model
     // questions nor unrelated intervening turns can supply a path or ID.
@@ -138,16 +155,15 @@ export class Router {
     // A literal workspace match can suggest an existing subject. It never
     // supplies a new path or authorizes a dispatch by itself.
     const home = homedir() + "/";
-    const candidates = (
-      this.matches.length
-        ? this.matches
-        : this.topics.filter(
-            (t) =>
-              this.evidence.includes(t.cwd) ||
-              (t.cwd.startsWith(home) &&
-                this.evidence.includes("~/" + t.cwd.slice(home.length))),
-          )
-    ).slice(0, 8);
+    const explicit = this.matches.length
+      ? this.matches
+      : this.topics.filter(
+          (t) =>
+            this.evidence.includes(t.cwd) ||
+            (t.cwd.startsWith(home) &&
+              this.evidence.includes("~/" + t.cwd.slice(home.length))),
+        );
+    const candidates = explicit.slice(0, 8);
     const visible = this.questions
       .filter(
         (r) =>
@@ -180,6 +196,10 @@ export class Router {
         question: current.answer!.slice(0, 240),
       },
       focus: this.focus?.id,
+      recentSubjectIds:
+        !candidates.length && this.recent.length > 1
+          ? this.recent.map((t) => t.id)
+          : undefined,
       candidates: candidates.map((t) => ({
         subjectId: t.id,
         title: t.title.slice(0, 80),
@@ -345,12 +365,7 @@ export class Router {
             ? this.db.all<Subject>("subjects").filter((t) => t.detached)
             : this.topics;
         const labels = topics.filter((t) => word(text, t.title));
-        const paths = topics.filter(
-          (t) =>
-            pathEvidence(text, t.cwd) ||
-            (t.cwd.startsWith(homedir() + "/") &&
-              pathEvidence(text, "~" + t.cwd.slice(homedir().length))),
-        );
+        const paths = topics.filter((t) => namesWorkspace(text, t.cwd));
         const ids = topics.filter((t) => word(text, t.id));
         const identified = ids.length ? ids : labels;
         const hasPath = !pathEvidence(text);
@@ -480,15 +495,23 @@ export class Router {
           return this.ask("subject");
         if (prior?.candidates && !prior.candidates.includes(subjectId!))
           return this.ask("subject");
-        if (this.named.some((t) => t.id !== subjectId))
+        const selectedId = subjectId ?? newTopic?.sameProjectAs;
+        if (this.named.some((t) => t.id !== selectedId))
           return this.ask("subject");
+        const offered = this.matches.length
+          ? this.matches.slice(0, 8).concat(this.recent.slice(0, 1))
+          : this.recent;
+        const evidence =
+          prior && !resolvingProject
+            ? prior.text + "\n" + x.text
+            : this.evidence;
+        const explicit = target && namesWorkspace(evidence, target.cwd);
         if (
           subjectId &&
           (!target ||
             !(
-              target === this.focus ||
-              this.matches.includes(target) ||
-              proposal.cwd ||
+              offered.includes(target) ||
+              explicit ||
               (prior && (prior.subject || prior.candidates))
             ))
         )
@@ -497,39 +520,36 @@ export class Router {
           return ask();
         const cwd = newTopic?.cwd ?? proposal.cwd;
         if (resolvingProject && !directoryReply(this.text, cwd)) return ask();
-        const evidence =
-          prior && !resolvingProject
-            ? prior.text + "\n" + x.text
-            : this.evidence;
-        if (!pathEvidence(evidence, cwd)) return ask();
+        // For an existing binding the model may omit an explicit path
+        // or repeat a known directory the user omitted. Never substitute
+        // another workspace or infer a new one from model output.
+        if (
+          !(explicit && !cwd) &&
+          !pathEvidence(evidence, cwd) &&
+          !(
+            target &&
+            offered.includes(target) &&
+            cwd === target.cwd &&
+            pathEvidence(evidence)
+          )
+        )
+          return ask();
         let directory: string | undefined;
         if (newTopic?.sameProjectAs) {
-          // Only an unambiguous previously routed project can be inherited.
-          const projects = new Set(
-            this.previous.flatMap((p) =>
-              p.kind === "dispatch" && p.subject
-                ? this.topics
-                    .filter((t) => t.id === p.subject)
-                    .map((t) => t.cwd)
-                : [],
-            ),
-          );
-          if (
-            cwd ||
-            projects.size !== 1 ||
-            this.focus?.id !== newTopic.sameProjectAs ||
-            replyTo
-          )
-            return ask();
-          directory = this.focus.cwd;
+          // The referenced subject owns its directory even if other
+          // projects have appeared in the same console.
+          const anchor = offered.find((t) => t.id === newTopic.sameProjectAs);
+          if (!anchor || cwd || replyTo) return ask();
+          directory = anchor.cwd;
         } else if (!cwd && (!target || resolvingProject)) return ask();
-        if (cwd) {
+        const path = cwd ?? (explicit ? target.cwd : undefined);
+        if (path) {
           try {
-            directory = workspace(cwd).cwd;
+            directory = workspace(path).cwd;
           } catch {
             return {
               ...ask(),
-              answer: `Cannot use directory ${cwd}. Check the path and permissions. Reply with only the directory. Quote paths containing spaces.`,
+              answer: `Cannot use directory ${path}. Check the path and permissions. Reply with only the directory. Quote paths containing spaces.`,
             };
           }
           if (target && directory !== target.cwd) return ask();

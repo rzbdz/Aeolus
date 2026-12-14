@@ -1286,7 +1286,7 @@ test("the model cannot redirect an explicit subject or silently omit a conflicti
   assert.equal(f.actions.length, 3);
 });
 
-test("only an unambiguous focused project can supply a directory for a separate task", async (t) => {
+test("a separate task can reference its own project across multiple workspaces", async (t) => {
   const f = await fixture(t, async (text, exchangeId, h) => {
     if (text === "first " + project) return create(exchangeId);
     if (text === "inspect /tmp") return create(exchangeId, "different", "/tmp");
@@ -1306,9 +1306,54 @@ test("only an unambiguous focused project can supply a directory for a separate 
   const next = await f.ask("another task here");
   assert.notEqual(first.subject, next.subject);
   assert.equal(f.db.subject(next.subject!).cwd, project);
-  await f.ask("inspect /tmp");
-  assert.equal((await f.ask("same project")).clarify, "project");
-  assert.equal(f.actions.length, 3);
+  const different = await f.ask("inspect /tmp");
+  const another = await f.ask("Another task in that same project");
+  assert.notEqual(another.subject, different.subject);
+  assert.equal(f.db.subject(another.subject!).cwd, "/tmp");
+  assert.equal(f.actions.length, 4);
+});
+
+test("a follow-up can return to earlier work by meaning after a detour without repeating its path or title", async (t) => {
+  let parser: string;
+  const f = await fixture(t, async (text, key) => {
+    if (text.startsWith("Review"))
+      return create(key, "Format support", project);
+    if (text.startsWith("Trace"))
+      return create(key, "Startup sequence", "/tmp");
+    if (text === "What does EOF mean?") return "End of file.";
+    if (text.startsWith("Separately"))
+      return {
+        name: "dispatch_to_subject",
+        args: {
+          exchangeId: key,
+          newTopic: { title: "More tests", sameProjectAs: parser },
+        },
+      };
+    return resume(key, parser, text.startsWith("Still") ? project : undefined);
+  });
+  const first = await f.ask("Review empty inputs in " + project);
+  parser = first.subject!;
+  await f.ask("Trace initialization in /tmp");
+  await f.ask("What does EOF mean?");
+  const reply =
+    "Didn't we handle the empty file earlier? Why does the reader fail again?";
+  const follow = await f.ask(reply);
+  assert.equal(follow.subject, parser);
+  assert.equal(f.actions.at(-1)!.body.text, reply);
+  assert.equal(
+    (await f.ask("Still broken after reloading, check again.")).subject,
+    parser,
+  );
+  await f.ask("Trace another issue in /tmp");
+  const explicit = await f.ask("Check the reader again in " + project);
+  assert.equal(explicit.subject, parser);
+  assert.equal(f.actions.at(-1)!.body.text, explicit.text);
+  await f.ask("Trace the new issue in /tmp");
+  const separate = await f.ask(
+    "Separately, add edge cases in that reader project.",
+  );
+  assert.notEqual(separate.subject, parser);
+  assert.equal(f.db.subject(separate.subject!).cwd, project);
 });
 
 test("a clarification authorizes only its listed subject and cannot change project bindings", async (t) => {

@@ -9,7 +9,7 @@ the project's final result.
 - Use the fast role. Keep the console independent of its launch directory.
 - Let the model identify paths and intent. Validate proposed paths against user text and the filesystem. Avoid language-specific suffix lists.
 - Require a standalone directory to release a pending project clarification. Exclude rejected replies from the instructions sent to an architect.
-- Prefer a matching subject for follow-ups. Resolve conflicts and missing targets before starting work.
+- Let the model relate follow-ups to recent subjects by meaning. Validate its choice against the snapshot. Keep unrelated titles, pending questions and external session metadata out of routing history.
 - Route corrections about project results to the matching subject, including after completion. Keep status queries read-only and omit report bodies.
 - Only a bound user reply or literal control command may answer an architect or authorize a decision. A model can propose the recipient.
 - Bind console follow-ups to their original question even after other turns complete. Keep internal decision payloads out of inference.

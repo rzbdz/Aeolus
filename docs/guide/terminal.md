@@ -17,8 +17,10 @@ Review "~/projects/example app" and explain how it loads settings.
 ```
 
 You can send a second request while the first is running. The console keeps
-each reply with its request. For a follow-up, open the relevant subject to
-avoid ambiguity when several tasks share a directory.
+each reply with its request. You can refer to an earlier task in your own
+words, even after discussing another project. For example, ask "Why does
+that parser still reject empty files?" You can omit the path. Open the
+subject to choose the recipient yourself when several tasks sound alike.
 
 When asked for a missing project, reply with just the directory to continue
 the original request. Quote a path containing spaces. A separate question

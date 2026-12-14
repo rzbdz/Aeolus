@@ -4,8 +4,8 @@ The main console holds one conversation across projects. It has no working
 directory. Starting Aeolus inside a checkout does not select that checkout.
 Use an absolute path or a path beginning with `~/` for new work. Quote paths
 containing spaces. For example, ask `Review "~/projects/example app" for
-startup failures`. After dispatch, use the subject ID to distinguish related
-tasks in the same directory.
+startup failures`. Follow-ups can refer to earlier tasks without repeating
+the path. A subject ID disambiguates related tasks in the same directory.
 
 The console can resume a subject through its existing Aeolus binding.
 For a request to use a separate native conversation, use
@@ -69,9 +69,12 @@ literal evidence, conflicting paths, [workspace eligibility](09-workspaces.md)
 and the existing subject's bound directory. A missing directory for new
 work prompts for clarification. A path suggested only in model output
 cannot select a project. For an explicit request to start another task in
-the same project, `newTopic.sameProjectAs` can reference the focused
-subject when all previous dispatches share one directory. A clarification
-about a missing directory requires an explicit path.
+the same project, `newTopic.sameProjectAs` references an offered subject.
+The daemon uses its bound directory even if the conversation spans several
+projects. Ask for clarification when the reference is ambiguous.
+
+To resolve conversational references, offer the most recent distinct
+subjects in user message order.
 
 A reply to a project or subject clarification carries its exchange ID in
 `replyTo`. To supply a missing directory for earlier work, the reply must
@@ -106,8 +109,9 @@ the same smaller view of that transcript.
   only metadata. No extra model call is needed to process a result.
 - Exclude intermediate replies, direct conversations inside a subject and
   native session histories. Routing hints carry the focused ID,
-  a pending clarification reference, up to eight candidate IDs and titles,
-  and up to four relevant questions clipped to 240 UTF-16 code units each.
+  a pending clarification reference, up to eight matching candidate IDs
+  and titles or eight recent subject IDs, and up to four relevant questions
+  clipped to 240 UTF-16 code units each.
 
 The context compiler can summarize a settled prefix of the conversation.
 It keeps recent exchanges and stops before unfinished work. Summary progress
