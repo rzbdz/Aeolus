@@ -11,7 +11,8 @@ the project's final result.
 - Require a standalone directory to release a pending project clarification. Exclude rejected replies from the instructions sent to an architect.
 - Prefer a matching subject for follow-ups. Resolve conflicts and missing targets before starting work.
 - Route corrections about project results to the matching subject, including after completion. Keep status queries read-only and omit report bodies.
-- Keep explicit answer and cancellation commands separate from model suggestions.
+- Only a bound user reply or literal control command may answer an architect or authorize a decision. A model can propose the recipient.
+- Bind console follow-ups to their original question even after other turns complete. Keep internal decision payloads out of inference.
 - Retain full reports in the ledger. Pass bounded conclusions, direct replies and relevant references to inference.
 - Share in-flight compaction. Advance the settled prefix and late-event cursor only on a valid summary and matching version.
 - Mark interrupted inference on restart without silently resending it.

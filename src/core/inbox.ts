@@ -2,7 +2,11 @@ import type { Form } from "../contracts/question.ts";
 import type { Run, Store } from "./db.ts";
 import { id } from "./config.ts";
 
+// Private data for one addressed decision. Never accept it from a client.
+export type Decision = { type: "send"; target: string };
+
 export type Notice = {
+  action?: Decision;
   id: string;
   source: string;
   subject: string;
@@ -17,7 +21,10 @@ export type Notice = {
 // The item ID identifies a specific transcript entry. A later question on
 // the same run replaces its predecessor without reusing its reply address.
 export function publish(db: Store, item: Omit<Notice, "at">) {
-  db.db.prepare("INSERT OR REPLACE INTO inbox VALUES(?,?,?)").run(
+  // A new question for an existing run also retires all previews addressed
+  // to its preceding message.
+  withdraw(db, item.source);
+  db.db.prepare("INSERT INTO inbox VALUES(?,?,?)").run(
     item.id,
     item.source,
     JSON.stringify({
@@ -33,7 +40,16 @@ export function withdraw(db: Store, source: string) {
   const row = db.db
     .prepare("DELETE FROM inbox WHERE source=? RETURNING id")
     .get(source);
-  if (row) db.event("inbox.removed", String(row.id));
+  if (!row) return;
+  db.event("inbox.removed", String(row.id));
+  // Answering the original question invalidates previews in every client.
+  for (const dependent of db.db
+    .prepare(
+      `DELETE FROM inbox WHERE json_extract(body,'$.action.target')=? RETURNING id`,
+    )
+    .all(row.id)) {
+    db.event("inbox.removed", String(dependent.id));
+  }
 }
 
 export function markRead(db: Store, key: string) {

@@ -1,4 +1,5 @@
-import type { Notice } from "../../core/inbox.ts";
+import { parseQuestion, type Form } from "../../contracts/question.ts";
+import type { Notice, Decision } from "../../core/inbox.ts";
 import { homedir } from "node:os";
 import type { Store, Run, Subject } from "../../core/db.ts";
 import type { Exchange, Proposal } from "./types.ts";
@@ -17,6 +18,9 @@ export type Plan = Pick<
   | "clarify"
   | "candidates"
 > & {
+  consumes?: string;
+  form?: Form;
+  action?: Decision;
   cwd?: string;
   title?: string;
   refs?: string[];
@@ -80,12 +84,17 @@ export class Router {
   named: Topic[];
   last?: Exchange;
   text: string;
+  private readonly linked: Exchange[];
+  private readonly evidence: string;
+  private offered = new Set<string>();
   constructor(db: Store, x: Exchange) {
     this.db = db;
     this.x = x;
     this.previous = db.all<Exchange>("exchanges").filter((p) => p.seq < x.seq);
-    this.last = this.previous.findLast(
-      (p) => p.status === "done" && p.kind !== "status",
+    this.last = this.previous.findLast((p) =>
+      x.respondingTo
+        ? p.id === x.respondingTo
+        : p.status === "done" && p.kind !== "status",
     );
     const focus = this.previous.findLast(
       (p) => p.subject && ["dispatch", "answer"].includes(p.kind!),
@@ -93,15 +102,22 @@ export class Router {
     this.topics = db.all<Topic>("subjects");
     this.focus = this.topics.find((t) => t.id === focus?.subject);
     this.text = x.text.trim();
+    // Bind an addressed answer to the user's earlier words. Neither model
+    // questions nor unrelated intervening turns can supply a path or ID.
+    const sources = new Set(
+      x.respondingTo && this.last?.kind === "ask" ? this.last.sources : [],
+    );
+    this.linked = this.previous.filter((p) => sources.has(p.id));
+    this.evidence = [...this.linked, x].map((p) => p.text).join("\n");
     this.active = db.active();
     this.questions = this.active.filter((r) => r.status === "waiting");
     // Literal identifiers and labels narrow the snapshot, never select an action.
-    this.named = this.topics.filter((t) => word(this.text, t.id));
+    this.named = this.topics.filter((t) => word(this.evidence, t.id));
     this.matches = this.named.length
       ? this.named
       : this.topics.filter((t) =>
           [t.title, ...Object.values(t.clues ?? {}).flat()].some((label) =>
-            word(this.text, label),
+            word(this.evidence, label),
           ),
         );
   }
@@ -114,12 +130,42 @@ export class Router {
         ? this.matches
         : this.topics.filter(
             (t) =>
-              this.text.includes(t.cwd) ||
+              this.evidence.includes(t.cwd) ||
               (t.cwd.startsWith(home) &&
-                this.text.includes("~/" + t.cwd.slice(home.length))),
+                this.evidence.includes("~/" + t.cwd.slice(home.length))),
           )
     ).slice(0, 8);
+    const visible = this.questions
+      .filter(
+        (r) =>
+          r.subject === this.focus?.id ||
+          candidates.some((t) => t.id === r.subject) ||
+          word(this.text, questionKey(r)),
+      )
+      .slice(0, 4);
+    const current =
+      this.last?.kind === "ask" &&
+      !this.x.respondingTo &&
+      this.db.all<Notice>("inbox").some((i) => i.source === this.last!.id)
+        ? this.last
+        : undefined;
+    this.offered = new Set(visible.map(questionKey));
+    if (current) this.offered.add(current.id);
     return JSON.stringify({
+      reply:
+        this.x.respondingTo && this.last
+          ? {
+              request: (this.linked.length
+                ? this.linked.map((p) => p.text).join("\n")
+                : this.last.text
+              ).slice(0, 640),
+              question: this.last.answer?.slice(0, 640),
+            }
+          : undefined,
+      consoleQuestion: current && {
+        questionId: current.id,
+        question: current.answer!.slice(0, 240),
+      },
       focus: this.focus?.id,
       candidates: candidates.map((t) => ({
         subjectId: t.id,
@@ -133,24 +179,16 @@ export class Router {
               subjectId: this.last.subject,
             }
           : undefined,
-      questions: this.questions
-        .filter(
-          (r) =>
-            r.subject === this.focus?.id ||
-            candidates.some((t) => t.id === r.subject) ||
-            word(this.text, questionKey(r)),
-        )
-        .slice(0, 4)
-        .map((r) => ({
-          questionId: questionKey(r),
-          subject: r.subject,
-          question: r.question?.slice(0, 240),
-        })),
+      questions: visible.map((r) => ({
+        questionId: questionKey(r),
+        subject: r.subject,
+        question: r.question?.slice(0, 240),
+      })),
     });
   }
   ask(
     clarify: "project" | "subject" | "dependency" | "question",
-    sources = [this.x.id],
+    sources = [...this.linked.map((p) => p.id), this.x.id],
     prior?: string,
   ): Plan {
     const choices = this.matches.length ? this.matches : this.topics;
@@ -212,6 +250,30 @@ export class Router {
   // These are literal user commands. A model proposal cannot authorize
   // cancellation or supply the user's answer to a waiting architect.
   command(): Plan | undefined {
+    if (this.x.respondingTo) {
+      const p = this.last!;
+      if (p.clarify === "subject") {
+        return this.resolve({
+          name: "dispatch_to_subject",
+          exchangeId: this.x.id,
+          subjectId: this.text,
+          replyTo: p.id,
+        });
+      }
+      if (p.clarify === "project") {
+        const cwd = this.text.replace(/^["'`“]|["'`”]$/gu, "");
+        return this.resolve({
+          name: "dispatch_to_subject",
+          exchangeId: this.x.id,
+          replyTo: p.id,
+          cwd,
+          ...(p.subject
+            ? { subjectId: p.subject }
+            : { newTopic: { title: p.text.slice(0, 80) } }),
+        });
+      }
+      return;
+    }
     const [verb, key, ...body] = this.text.split(/\s+/);
     if (
       !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
@@ -250,8 +312,42 @@ export class Router {
         return this.inspect(proposal.subjectId);
       case "inbox_list":
         return this.inspect(undefined, true);
-      case "answer_question":
-        return this.ask("question");
+      case "ask_user": {
+        const { name, exchangeId, ...question } = proposal;
+        const parsed = parseQuestion(question);
+        if (!parsed) throw Error("Invalid console question");
+        return { kind: "ask", answer: parsed.question, form: parsed.form };
+      }
+      case "answer_question": {
+        const target = proposal.questionId;
+        if (!target || !this.offered.has(target)) return this.ask("question");
+        const item = this.db
+          .all<Notice>("inbox")
+          .find((i) => i.questionId === target && i.kind === "question");
+        if (!item) throw Error("Question changed");
+        // A notice is a preview. Show the complete question before sending
+        // the caller's words to another conversation.
+        const question =
+          item.subject === "main"
+            ? this.db.get<Exchange>("exchanges", item.source).answer
+            : this.db.run(item.source).question;
+        if (!question) throw Error("Question no longer available");
+        const title =
+          item.subject === "main"
+            ? "Console"
+            : this.db.subject(item.subject).title;
+        return {
+          kind: "confirm",
+          action: { type: "send", target: item.id },
+          answer:
+            "Send this reply to " +
+            title +
+            "?\n" +
+            question +
+            "\n\nYour reply\n" +
+            x.text,
+        };
+      }
       case "cancel_run": {
         const runs = this.active.filter(
           (r) => !r.parent && r.subject === proposal.subjectId,
@@ -288,7 +384,8 @@ export class Router {
         if (includePriorAnswer && last?.kind !== "direct")
           return this.ask("dependency");
         const prior = replyTo || includePriorAnswer ? last : undefined;
-        const previous = prior?.sources ?? (prior ? [prior.id] : []);
+        const previous =
+          prior?.sources ?? (prior ? [prior.id] : this.linked.map((p) => p.id));
         const sources = [...previous, x.id];
         const reply = includePriorAnswer ? prior!.id : prior?.prior;
         const resolvingProject = prior?.clarify === "project";
@@ -296,6 +393,7 @@ export class Router {
         // never become instructions or select a different subject on retry.
         const ask = () => ({
           ...this.ask("project", resolvingProject ? previous : sources, reply),
+          consumes: replyTo,
           subject: resolvingProject ? prior.subject : subjectId,
         });
         const target = this.topics.find((t) => t.id === subjectId);
@@ -323,7 +421,9 @@ export class Router {
         const cwd = newTopic?.cwd ?? proposal.cwd;
         if (resolvingProject && !directoryReply(this.text, cwd)) return ask();
         const evidence =
-          prior && !resolvingProject ? prior.text + "\n" + x.text : x.text;
+          prior && !resolvingProject
+            ? prior.text + "\n" + x.text
+            : this.evidence;
         if (!pathEvidence(evidence, cwd)) return ask();
         let directory: string | undefined;
         if (newTopic?.sameProjectAs) {
@@ -357,6 +457,7 @@ export class Router {
         }
         return {
           kind: "dispatch",
+          consumes: replyTo,
           subject: subjectId,
           cwd: directory,
           title: newTopic?.title.slice(0, 80),

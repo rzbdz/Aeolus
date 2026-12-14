@@ -47,7 +47,8 @@ of routing.
 | --- | --- |
 | `dispatch_to_subject` | Validate the exchange ID and exactly one of `subjectId` or `newTopic`. Forward the original text. |
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
-| `answer_question` | Show waiting questions and the explicit reply command. |
+| `ask_user` | Ask a question with optional single or multiple selections and a custom answer. |
+| `answer_question` | Propose the original message as an answer to a visible question. Without a target show the explicit reply command. |
 | `cancel_run` | Show the cancellation command for each eligible run of the proposed subject. |
 | `subject_list`, `subject_status`, `inbox_list` | Read task state or pending [inbox items](12-session-management.md) locally. A single status shows the title, state and any pending action. |
 
@@ -79,8 +80,11 @@ transactionally, so two clients cannot dispatch the same request twice.
 An independent request omits the link. A model can reference the previous
 direct reply with `includePriorAnswer`. It remains untrusted context.
 
-Only the literal console commands `answer QUESTION_ID TEXT` and
-`cancel RUN_ID` authorize these actions from the console. The daemon checks
+The literal commands `answer QUESTION_ID TEXT` and `cancel RUN_ID` remain
+available. The [inbox](12-session-management.md) also accepts addressed
+answers. A natural language proposal previews the original reply and its
+recipient for confirmation. The user can decline without closing the
+original question. The daemon checks
 the live question or run before committing. Natural language and tool
 arguments alone cannot approve work or cancel a run. Direct terminal
 actions and CLI commands use their existing control endpoints.

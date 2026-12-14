@@ -658,6 +658,7 @@ test("a directory in a new question cannot release an earlier request", async (t
     const reply = await f.ask(text);
     assert.equal(reply.clarify, "project");
     assert.deepEqual(reply.sources, [original.id]);
+    assert.equal(f.db.snapshot().inbox.length, 1);
     assert.match(reply.answer!, /only the directory/);
   }
   assert.equal(f.actions.length, 0);

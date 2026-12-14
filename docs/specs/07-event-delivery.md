@@ -40,6 +40,12 @@ work require their own resolution. A snapshot, stream read or list query
 never acknowledges a message. Schema 5 imports current waiting and
 uncertain runs and each subject's latest failure where applicable.
 
+For a question, send the displayed `questionId` along with the answer.
+Choices refer to the original stored labels. A console confirmation
+requires `decision` set to `approve` or `decline` with its own question
+ID. Declining an ordinary console question closes it. Cancelling a run
+uses the run control endpoint. A model cannot submit a decision.
+
 ## Follow changes
 
 1. Read a snapshot and render it. Save its `throughSeq`.

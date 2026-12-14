@@ -1,4 +1,5 @@
-import { publish, withdraw } from "../../core/inbox.ts";
+import { answerText } from "../../contracts/question.ts";
+import { publish, withdraw, type Notice } from "../../core/inbox.ts";
 import { estimate, History } from "./context.ts";
 import type { Store } from "../../core/db.ts";
 import { id, type Config } from "../../core/config.ts";
@@ -12,7 +13,7 @@ type Result = {
   subjectId?: string;
   runId?: string;
   inputId?: string;
-  delivery?: string;
+  delivery?: "sending" | "rejected";
 };
 type Action = (path: string, body: Record<string, unknown>) => Result;
 
@@ -73,7 +74,41 @@ export class MainStage {
       answer: "Console stopped before completion. The request was not resent.",
     });
   }
-  accept(text: string) {
+  respond(
+    item: Notice,
+    body: Record<string, unknown>,
+  ): Result & { exchangeId?: string } {
+    if (body.decision === "decline") {
+      withdraw(this.db, item.source);
+      this.db.entry("main", "Console", "Declined.", item.source);
+      return { exchangeId: item.source };
+    }
+    if (item.action) {
+      if (
+        body.decision !== "approve" ||
+        body.text !== undefined ||
+        body.choices !== undefined
+      )
+        throw Error("Explicit confirmation required");
+      const target = this.db.get<Notice>("inbox", item.action.target);
+      const exchange = this.db.get<Exchange>("exchanges", item.source);
+      return this.action("/v1/inbox/" + target.id + "/answer", {
+        questionId: target.questionId,
+        text: exchange.text,
+      });
+    }
+    if (body.decision !== undefined) throw Error("Enter a reply");
+    const text = answerText(item.form, body);
+    const source = this.db.get<Exchange>("exchanges", item.source);
+    const reply =
+      source.clarify === "subject" && item.form
+        ? source.candidates![item.form.choices.indexOf(text)]
+        : text;
+    const result = this.accept(reply, item.source);
+    withdraw(this.db, item.source);
+    return result;
+  }
+  accept(text: string, respondingTo?: string) {
     if (typeof text !== "string" || !text.trim())
       throw Error("Enter a message");
     if (!this.cfg.models?.fast)
@@ -83,7 +118,7 @@ export class MainStage {
         .prepare("SELECT coalesce(max(rowid),0)+1 seq FROM exchanges")
         .get()!.seq,
     );
-    const x: Exchange = { id: id(), text, seq, status: "queued" };
+    const x: Exchange = { id: id(), text, seq, status: "queued", respondingTo };
     this.db.put("exchanges", x);
     this.db.entry("main", "You", text, x.id);
     return { exchangeId: x.id };
@@ -123,6 +158,13 @@ export class MainStage {
     db.tx(() => {
       const x = db.get<Exchange>("exchanges", exchangeId);
       if (x.status !== "running") return;
+      if (plan.consumes && plan.consumes !== x.respondingTo) {
+        const pending = db.db
+          .prepare("SELECT 1 FROM inbox WHERE source=?")
+          .get(plan.consumes);
+        if (!pending) throw Error("Request already accepted or dismissed.");
+        withdraw(db, plan.consumes);
+      }
       if (
         plan.kind === "dispatch" ||
         plan.kind === "cancel" ||
@@ -191,8 +233,34 @@ export class MainStage {
   }
   save(
     x: Exchange,
-    { kind, answer, subject, run, clarify, sources, prior, candidates }: Plan,
+    {
+      kind,
+      answer,
+      subject,
+      run,
+      clarify,
+      sources,
+      prior,
+      candidates,
+      form,
+      action,
+    }: Plan,
   ) {
+    if (kind === "ask") {
+      const original = x.respondingTo
+        ? this.db.get<Exchange>("exchanges", x.respondingTo)
+        : undefined;
+      sources = [...(original?.sources ?? []), x.id];
+    }
+    if (
+      clarify === "subject" &&
+      candidates?.length &&
+      candidates.length <= 12
+    ) {
+      form = {
+        choices: candidates.map((id) => this.db.subject(id).title + " · " + id),
+      };
+    }
     const completed: Exchange = {
       ...x,
       kind,
@@ -207,26 +275,32 @@ export class MainStage {
     };
     this.db.put("exchanges", completed);
     const key = this.db.entry("main", "Console", answer!, x.id);
-    if (kind === "dispatch") {
-      for (const source of sources ?? []) withdraw(this.db, source);
-    }
     if (
+      kind === "ask" ||
+      kind === "confirm" ||
       kind === "direct" ||
       kind === "failed" ||
       kind === "interrupted" ||
       kind === "clarify"
     ) {
+      const prompt =
+        kind === "ask" || clarify === "subject" || clarify === "project";
       publish(this.db, {
+        questionId: prompt || kind === "confirm" ? x.id : undefined,
+        form,
+        action,
         id: key,
         source: x.id,
         subject: "main",
         text: answer!,
         kind:
-          kind === "direct"
-            ? "unread"
-            : kind === "clarify"
+          kind === "confirm"
+            ? "confirmation"
+            : prompt
               ? "question"
-              : "review",
+              : kind === "failed" || kind === "interrupted"
+                ? "review"
+                : "unread",
       });
     }
   }

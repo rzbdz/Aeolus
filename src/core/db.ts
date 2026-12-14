@@ -31,6 +31,8 @@ export type Exchange = {
   text: string;
   status: "queued" | "running" | "done";
   kind?:
+    | "ask"
+    | "confirm"
     | "direct"
     | "clarify"
     | "status"
@@ -40,6 +42,7 @@ export type Exchange = {
     | "failed"
     | "interrupted";
   answer?: string;
+  respondingTo?: string;
   subject?: string;
   run?: string;
   inputId?: string;
@@ -361,7 +364,7 @@ export class Store {
     );
     return {
       throughSeq: this.seq(),
-      inbox: this.all<Notice>("inbox"),
+      inbox: this.all<Notice>("inbox").map(({ action, ...item }) => item),
       exchanges: this.all<Exchange>("exchanges"),
       subjects,
       inputs: this.all<NativeInput>("inputs"),

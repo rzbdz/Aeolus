@@ -90,7 +90,14 @@ export class Dispatcher {
 
   db: Store;
   cfg: Config;
-  stage?: { accept(text: string): { exchangeId: string }; tick(): void };
+  stage?: {
+    accept(text: string): { exchangeId: string };
+    respond(
+      item: Notice,
+      body: Record<string, unknown>,
+    ): Receipt & { exchangeId?: string };
+    tick(): void;
+  };
   collaboration?: Collaboration;
   constructor(
     db: Store,
@@ -129,6 +136,13 @@ export class Dispatcher {
       const item = this.db.get<Notice>("inbox", key);
       if (!item.questionId || item.questionId !== b.questionId)
         throw Error("Question changed");
+      if (item.subject === "main") {
+        if (!this.stage)
+          throw Error("Main console module disabled or unavailable");
+        return this.stage.respond(item, b);
+      }
+      if (b.decision !== undefined)
+        throw Error("Answer or cancel the waiting run");
       return this.action("/v1/runs/" + item.source + "/answer", b, notify);
     }
     if (kind === "mainstage") {

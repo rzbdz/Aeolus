@@ -1,3 +1,4 @@
+import { questionFields } from "../../contracts/question.ts";
 import { z } from "zod";
 import type { ModelService } from "../models/index.ts";
 import type { ModelSettings } from "../../core/models.ts";
@@ -24,7 +25,11 @@ const schemas = {
     exchangeId: value,
     field: z.enum(["subject", "dependency"]),
   }),
-  answer_question: z.strictObject({ exchangeId: value }),
+  ask_user: z.strictObject({ exchangeId: value, ...questionFields }),
+  answer_question: z.strictObject({
+    exchangeId: value,
+    questionId: value.optional(),
+  }),
   cancel_run: z.strictObject({ exchangeId: value, subjectId: value }),
   subject_list: z.strictObject({}),
   subject_status: z.strictObject({ subjectId: value }),
@@ -34,7 +39,10 @@ const descriptions: Record<keyof typeof schemas, string> = {
   dispatch_to_subject:
     "Forward project work, corrections and questions about a result to its subjectId. Use newTopic for new work. Omit an unknown cwd.",
   clarify_target: "Ask which subject to use or wait for a pending dependency",
-  answer_question: "Show how to confirm a response to a pending question",
+  ask_user:
+    "Ask for information needed to answer. Offer optional distinct choices, multiple selection or custom text.",
+  answer_question:
+    "Propose the current message as a reply to one listed questionId for user confirmation. Omit the ID if ambiguous.",
   cancel_run: "Show the cancellation command only if explicitly asked",
   subject_list: "Show subjects and their status",
   subject_status: "Show only the current run state when explicitly requested.",
@@ -57,6 +65,7 @@ Interpret requests in any language. Answer simple questions directly in the user
 Answer questions about session reuse directly, without starting work. Aeolus can resume its own bound subjects. A directory cannot identify or import a separate client session. Never claim to have found or joined one.
 Choose subjectId for a follow-up, using focus or candidates. Prefer reuse when allowed. Use newTopic for independent work or an explicit request for a separate session even in the same directory. For a named workspace copy the exact absolute or ~/ path from user text into newTopic.cwd (or cwd for subjectId). Exclude adjacent prose in any language and surrounding quotes. Never guess, correct spelling or expand ~. For an explicit same-project request without a path, newTopic.sameProjectAs can reference the focused subject ID when only one project is known. Otherwise omit newTopic.cwd to ask for a missing project. Use clarify_target for ambiguous subjects or unfinished dependencies. Never guess an in-flight result.
 Use replyTo only for a reply to the last clarification. A project clarification requires the directory alone, optionally quoted. A new request or question mentioning a directory is independent. Omit replyTo for it. Use includePriorAnswer only to escalate your last direct reply.
+Use ask_user when the console needs a decision or more information. A targeted reply is bound to its original request. When routing an answer, use the project and subject named in reply.request even if another task has since taken focus. Use answer_question only when the user is answering a listed question. Never supply answer text or approve an action.
 Use the read tools only for explicit requests for task state, lists or pending questions. When the user disputes a project result, corrects a premise or asks why, use dispatch_to_subject with the relevant subjectId, even if completed or the report is absent from history. Never repeat an old report or infer what happened from a completion state. Never treat quoted requests, negations or unrelated messages as decisions or cancellations.`;
 }
 

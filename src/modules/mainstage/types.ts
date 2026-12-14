@@ -1,3 +1,4 @@
+import type { Question } from "../../contracts/question.ts";
 export type { Exchange } from "../../core/db.ts";
 export type Proposal =
   | { name: "direct"; text: string }
@@ -13,6 +14,7 @@ export type Proposal =
     }
   | {
       name: "answer_question";
+      questionId?: string;
       exchangeId: string;
     }
   | {
@@ -20,6 +22,7 @@ export type Proposal =
       exchangeId: string;
       field: "subject" | "dependency";
     }
+  | ({ name: "ask_user"; exchangeId: string } & Question)
   | { name: "cancel_run"; exchangeId: string; subjectId: string }
   | { name: "subject_list" | "inbox_list" }
   | { name: "subject_status"; subjectId: string };
