@@ -56,6 +56,9 @@ try {
   Object.assign(process.env, {
     PATH: path,
     HOME: root,
+    // A fresh client profile can start a background Git fetch. Keep
+    // remote helpers out of the disposable worker's process group.
+    GIT_ALLOW_PROTOCOL: "file",
     AEOLUS_HOME: home,
     CLAUDE_CONFIG_DIR: join(root, ".claude"),
     ANTHROPIC_BASE_URL: url,

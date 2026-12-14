@@ -229,8 +229,10 @@ Run `node probes/sessions.ts` with both clients installed. It creates an
 external session in each disposable profile, confirms adoption, sends a
 follow-up through a detached worker and checks the actual request for
 the original visible exchange. It then confirms native deletion separately
-and checks that the selected ID no longer appears. Responses come from loopback. The fast
-provider returns a scripted proposal.
+and checks that the selected ID no longer appears. Responses come from
+loopback. The fast provider returns a scripted proposal. The probe
+restricts Git to local file transport so a fresh profile cannot keep
+the worker alive with a background fetch.
 
 Use disposable home and client profile directories, a synthetic project
 and loopback model responses. Do not point a deletion probe at a personal
