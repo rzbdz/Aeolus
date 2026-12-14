@@ -22,6 +22,7 @@ export type Work = {
     | "report"
     | "question"
     | "job"
+    | "workspace"
     | "review"
     | "interruption";
   text: string;

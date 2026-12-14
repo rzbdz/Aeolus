@@ -4,6 +4,24 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Subject } from "../../core/db.ts";
 
+// Snapshot only the revision. Local edits can come from other writers.
+export function revision(s: Subject) {
+  if (!existsSync(join(s.key, ".git"))) return;
+  try {
+    const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+      cwd: s.key,
+      encoding: "utf8",
+      timeout: 1000,
+      maxBuffer: 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return head;
+  } catch {
+    // An unborn branch or unavailable Git client has no verified revision.
+    return;
+  }
+}
+
 // A wait relinquishes the writer claim. Compare revision, index, dirty path
 // metadata and checkout identity before automatic recovery. Never read file
 // contents, follow project symlinks or persist filenames in the wait state.

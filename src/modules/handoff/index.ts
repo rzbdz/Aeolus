@@ -3,6 +3,8 @@ import { pause, verify } from "./wait.ts";
 import { Architects } from "../architects/index.ts";
 import type { Store, Subject, Run } from "../../core/db.ts";
 import { select, adopt } from "../sessions/index.ts";
+import { record } from "../sessions/work.ts";
+import { revision } from "../recovery/workspace.ts";
 import { base, read } from "../../control/inputs.ts";
 import type { Quotas, Quota } from "../quota/index.ts";
 
@@ -116,6 +118,14 @@ export class Handoffs {
       db.tx(() => {
         const session = s.session;
         adopt(db, s);
+        const head = (s.resume || r.attempt) && revision(s);
+        if (head)
+          record(db, r, {
+            source: "revision:" + r.id + ":" + (r.attempt ?? "preflight"),
+            origin: "daemon",
+            kind: "workspace",
+            text: "Git HEAD " + head + ". Verify local edits separately.",
+          });
         select(
           db,
           s,

@@ -21,7 +21,8 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const { Store } = await import("../src/core/db.ts");
 const { testDispatcher } = await import("./runtime.ts");
 const { Router } = await import("../src/modules/mainstage/router.ts");
-const { fingerprint } = await import("../src/modules/recovery/workspace.ts");
+const { fingerprint, revision } =
+  await import("../src/modules/recovery/workspace.ts");
 const { pause, verify } = await import("../src/modules/handoff/wait.ts");
 const { history } = await import("../src/modules/sessions/work.ts");
 const { id } = await import("../src/core/config.ts");
@@ -262,6 +263,7 @@ test("workspace stamps include revisions, staged and untracked changes without r
   symlinkSync("missing", s.cwd + "/link");
   const mark = fingerprint(s);
   assert(mark);
+  assert.equal(revision(s), undefined);
   assert.equal(fingerprint(s), mark);
   writeFileSync(s.cwd + "/sub/file", "changed");
   assert.notEqual(fingerprint(s), mark);
@@ -280,6 +282,7 @@ test("workspace stamps include revisions, staged and untracked changes without r
       { cwd: s.cwd, stdio: "ignore" },
     );
   git("init", "-q");
+  assert.equal(revision(s), undefined);
   const untracked = fingerprint(s);
   assert(untracked);
   git("add", "sub/file", "link");
@@ -289,6 +292,7 @@ test("workspace stamps include revisions, staged and untracked changes without r
   git("commit", "-qm", "test");
   const clean = fingerprint(s);
   assert(clean);
+  assert.match(revision(s)!, /^[a-f0-9]{40,64}$/);
   assert.notEqual(clean, staged);
   assert.equal(fingerprint(s), clean);
   writeFileSync(s.cwd + "/sub/file", "modified");
@@ -301,6 +305,59 @@ test("workspace stamps include revisions, staged and untracked changes without r
   assert.equal(fingerprint(s), undefined);
   assert.equal(fingerprint({ ...s, cwd: s.cwd + "/sub/.." }), undefined);
   assert.equal(fingerprint({ ...s, cwd: s.cwd + "/missing" }), undefined);
+});
+
+test("a transfer records the Git revision without attributing unrelated edits", (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const s = subject();
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: s.cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  git("init", "-q");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "--no-gpg-sign",
+    "--allow-empty",
+    "-qm",
+    "initial",
+  );
+  const head = git("rev-parse", "HEAD");
+  writeFileSync(s.cwd + "/private", "unrelated");
+  s.resume = true;
+  s.generation = id();
+  db.create(s);
+  const r = db.run(db.enqueue(s, "Review").runId);
+  const options = {
+    ...cfg,
+    architect: { ...cfg.architect, enabled: ["claude", "codex"] },
+  };
+  const d = testDispatcher(db, options);
+  d.quotas.record("claude", {
+    state: "exhausted",
+    windows: [],
+    checkedAt: Date.now(),
+  });
+  d.quotas.record("codex", {
+    state: "available",
+    windows: [],
+    checkedAt: Date.now(),
+  });
+  assert(d.handoffs.prepare(db, options, d.quotas, s, r));
+  const [observation] = history(db, s.id);
+  assert.equal(observation.kind, "workspace");
+  assert(observation.text.includes(head));
+  assert.doesNotMatch(observation.text, /private|unrelated/);
 });
 
 test("an outstanding process group prevents release on an exhausted result", (t) => {

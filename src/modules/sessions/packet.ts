@@ -61,6 +61,7 @@ function rank(entry: Work) {
   if (entry.origin === "user" || entry.kind === "question") return 4;
   if (
     entry.kind === "job" ||
+    entry.kind === "workspace" ||
     entry.kind === "interruption" ||
     entry.kind === "gap" ||
     ["failed", "unknown", "unverified"].includes(entry.outcome!)
