@@ -1,3 +1,4 @@
+import type { Form } from "../contracts/question.ts";
 import type { Run, Store } from "./db.ts";
 import { id } from "./config.ts";
 
@@ -9,6 +10,7 @@ export type Notice = {
   at: number;
   text: string;
   questionId?: string;
+  form?: Form;
   requiresResolution?: boolean;
 };
 
@@ -61,6 +63,7 @@ export function notifyRun(db: Store, r: Run, key: string, text: string) {
         : r.status === "waiting"
           ? "question"
           : "review",
+    form: r.status === "waiting" ? r.form : undefined,
     questionId: r.status === "waiting" ? r.questionId : undefined,
     requiresResolution: r.status === "uncertain" || undefined,
   });

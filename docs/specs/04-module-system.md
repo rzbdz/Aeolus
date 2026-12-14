@@ -121,6 +121,15 @@ For a question the architect returns a single JSON object.
 {"question":"Which compatibility target should I use?"}
 ```
 
+To offer choices, include 2 to 12 distinct, single-line labels (up to 160
+characters each). Both flags default to false. The question is limited to
+4096 characters. The daemon validates the answer against the stored form
+and resumes the waiting run with the selected labels or custom text.
+
+```json
+{"question":"What should I check?","choices":["Library","Terminal"],"multiple":true,"custom":true}
+```
+
 ## Delegation tool
 
 An architect with assignments receives an Aeolus stdio MCP server for

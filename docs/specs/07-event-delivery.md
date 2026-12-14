@@ -66,6 +66,7 @@ ID. The table lists additional body fields.
 | --- | --- |
 | `/v1/mainstage/send` | `text` |
 | `/v1/inbox/:id/read` | None |
+| `/v1/inbox/:id/answer` | `questionId` and either `text` or `choices` (zero-based indices) |
 | `/v1/subjects/:id/send` | `text` |
 | `/v1/subjects/:id/rotate` | None |
 | `/v1/runs/:id/answer` | `questionId`, `text` |

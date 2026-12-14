@@ -60,6 +60,7 @@ export function verify(db: Store, s: Subject, r: Run) {
   r.status = "waiting";
   r.handoffPending = undefined;
   r.answer = r.answerId = undefined;
+  r.form = undefined;
   r.questionId = id();
   r.question =
     "The workspace changed or could not be verified during the quota wait. Check current changes and tell me how to continue, or cancel the run.";

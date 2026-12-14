@@ -60,8 +60,10 @@ export function finish(
   if (status !== "waiting") {
     r.result = message;
     // Keep a pending question recoverable if a late receipt rejects its answer.
-    if (status !== "uncertain" || !r.answer)
+    if (status !== "uncertain" || !r.answer) {
+      r.form = undefined;
       r.question = r.questionId = undefined;
+    }
   }
   db.put("runs", r);
   const role = r.parent

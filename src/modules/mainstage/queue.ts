@@ -141,7 +141,12 @@ export class MainStage {
                 ...(!plan.subject ? { cwd: plan.cwd, title: plan.title } : {}),
               }
             : plan.kind === "answer"
-              ? { text: x.text, questionId: plan.questionId }
+              ? {
+                  text: db.run(plan.run!).form
+                    ? x.text.trim().replace(/^answer\s+\S+\s+/, "")
+                    : x.text,
+                  questionId: plan.questionId,
+                }
               : {};
         // Claim the whole source chain and the action receipt atomically.
         // A duplicate clarification must never create a second subject.

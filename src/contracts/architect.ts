@@ -1,3 +1,4 @@
+import type { Form } from "./question.ts";
 import type { Observation } from "./work.ts";
 import type { Quota } from "./quota.ts";
 import type { Config } from "../core/config.ts";
@@ -40,6 +41,7 @@ export type Outcome = {
   usage?: unknown;
   context?: number;
   question?: string;
+  form?: Form;
   delegate?: {
     category: string;
     task: string;

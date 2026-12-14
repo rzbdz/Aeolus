@@ -7,7 +7,7 @@ import type {
   Outcome,
   Update,
 } from "../../../contracts/architect.ts";
-import { decode, rules } from "../protocol.ts";
+import { compatibilityRules, decode, rules } from "../protocol.ts";
 import { request, initialize, initialized, frame } from "./protocol.ts";
 const threadId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const text = (value: string) => [{ type: "text", text: value }];
@@ -18,7 +18,7 @@ export const codex: ArchitectAdapter = {
   capabilities: { liveAppend: true, resume: true },
   sessionKey(instructions, delegation) {
     return createHash("sha256")
-      .update(rules(instructions, delegation))
+      .update(compatibilityRules(instructions, delegation))
       .digest("hex");
   },
   open(spec) {

@@ -1,3 +1,5 @@
+import { answerText } from "../contracts/question.ts";
+import type { Notice } from "../core/inbox.ts";
 import { markRead, publish, withdraw } from "../core/inbox.ts";
 import { executors } from "../modules/executors/index.ts";
 import type { Handoffs } from "../modules/handoff/index.ts";
@@ -123,6 +125,12 @@ export class Dispatcher {
     )
       throw Error("Session settings cannot be overridden");
     if (kind === "inbox" && action === "read") return markRead(this.db, key);
+    if (kind === "inbox" && action === "answer") {
+      const item = this.db.get<Notice>("inbox", key);
+      if (!item.questionId || item.questionId !== b.questionId)
+        throw Error("Question changed");
+      return this.action("/v1/runs/" + item.source + "/answer", b, notify);
+    }
     if (kind === "mainstage") {
       if (!this.stage)
         throw Error("Main console module disabled or unavailable");
@@ -195,11 +203,11 @@ export class Dispatcher {
     } else if (
       action === "answer" &&
       r.status === "waiting" &&
-      text &&
+      r.questionId &&
       r.questionId === b.questionId
     ) {
       r.status = "queued";
-      r.answer = text;
+      r.answer = answerText(r.form, b);
       r.answerId = id();
       r.consecutiveHandoffs = 0;
       // Keep the question recoverable until the native CLI accepts the reply.
@@ -680,6 +688,7 @@ export class Dispatcher {
           this.db.put("subjects", s);
           if (r.answer && receipt !== "rejected") {
             this.db.entry(r.subject, "You", r.answer, r.id, undefined, [a.id]);
+            r.form = undefined;
             r.question = r.questionId = r.answer = r.answerId = undefined;
           }
           // The report is durable evidence. A later receiver may already
@@ -720,6 +729,7 @@ export class Dispatcher {
           undefined,
           [a.id],
         );
+      r.form = undefined;
       r.question = r.questionId = r.answer = r.answerId = undefined;
       r.continuation = undefined;
       r.review = undefined;
@@ -758,6 +768,7 @@ export class Dispatcher {
       if (!r.parent && out.question) {
         r.questionId = id();
         r.question = out.question;
+        r.form = out.form;
         return this.sessions.finish(this.db, r, "waiting", out.question);
       }
       if (r.parent) this.end(r, "completed", out.result);

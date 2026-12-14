@@ -1,3 +1,4 @@
+import type { Form } from "../contracts/question.ts";
 import { migrateInbox, type Notice } from "./inbox.ts";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -78,6 +79,7 @@ export type Run = {
   review?: string;
   reviewStartedAt?: number;
   questionId?: string;
+  form?: Form;
   category?: string;
   executor?: string;
   executorSession?: string;
