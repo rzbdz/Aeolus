@@ -93,6 +93,10 @@ History is built locally. The daemon pairs tool starts with their results,
 collapses repeated reads and reserves room for confirmed user instructions.
 It allows about 2,000 estimated tokens for optional evidence. It labels
 omissions, preserves record positions and checks the entire outgoing input.
+When a review would exceed the optional evidence allowance or crowd out
+required instructions, the reviewer gets positions for the assignment and
+the final report excerpt through `read_work`. A later architect that already
+received the report can continue with just the subsequent changes.
 A native command receipt confirmed at completion advances only that
 generation. The cursor stops at the first unseen record. Missing terminal
 receipts require verification. The daemon never treats a pipe write as

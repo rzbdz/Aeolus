@@ -38,7 +38,8 @@ export function finish(
         (status === "waiting" && r.question === message))
         ? r.generation
         : undefined,
-    text: message,
+    // Preserve the same final report tail the first reviewer receives.
+    text: r.parent && status === "completed" ? message.slice(-6000) : message,
   });
   if (
     r.generation &&

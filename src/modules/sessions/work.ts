@@ -8,7 +8,14 @@ export function record(db: Store, r: Run, evidence: Evidence) {
   const { source, text } = evidence;
   const entry = {
     ...evidence,
-    text: excerpt(text, evidence.origin === "user" ? 256000 : 8192),
+    text: excerpt(
+      text,
+      evidence.origin === "user"
+        ? 256000
+        : evidence.kind === "job"
+          ? 32000
+          : 8192,
+    ),
     run: r.id,
     attempt: r.attempt,
   };

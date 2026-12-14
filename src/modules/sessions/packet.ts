@@ -123,24 +123,47 @@ export function prepare(
   const current =
     r.answer ??
     (r.review
-      ? review + r.review
+      ? ""
       : r.continuation
         ? "Continue the interrupted request."
         : r.text);
   if (projected(current) >= limit) throw tooLong();
+  const jobs =
+    r.review && r.child
+      ? raw.filter((e) => e.kind === "job" && e.operation === r.child)
+      : [];
   const records = raw.filter(
-    (e) =>
-      e.source !== source &&
-      e.outcome !== "rejected" &&
-      !(r.review && r.child && e.kind === "job" && e.operation === r.child),
+    (e) => e.source !== source && e.outcome !== "rejected" && !jobs.includes(e),
   );
-  if (!records.length && !r.continuation)
-    return { prompt: current, packet, source };
+  const report = r.review ? review + r.review : "";
+  const direct =
+    report && current
+      ? report + "\nCurrent request:\n" + current
+      : report || current;
+  const canReference = jobs.some((e) => e.outcome === "completed");
+  const largeReport = canReference && projected(report) > 2000;
+  if (
+    !records.length &&
+    !r.continuation &&
+    !largeReport &&
+    projected(direct) < limit
+  )
+    return { prompt: direct, packet, source };
   packet.mode = s.resume ? "delta" : "checkpoint";
-  const items = group(records);
   const selected: Work[] = [];
-  const prefix = r.review ? review + r.review + "\n" : "";
-  const suffix = r.review && !r.answer ? "" : "\nCurrent request:\n" + current;
+  const optional: Work[] = [];
+  for (const item of group(records)) {
+    // Never let historical reports crowd out this run's user instructions.
+    if (
+      item.run === r.id &&
+      item.origin === "user" &&
+      item.outcome !== "unknown"
+    )
+      selected.push(item);
+    else optional.push(item);
+  }
+  let prefix = report ? report + "\n" : "";
+  const suffix = current ? "\nCurrent request:\n" + current : "";
   const prior =
     from > 1
       ? db.db
@@ -165,17 +188,32 @@ export function prepare(
       records: selected.sort((a, b) => a.position - b.position).map(render),
     }) +
     suffix;
-  const base = projected(build());
-  if (base >= limit) throw tooLong();
+  let base = projected(build());
+  if (canReference && (largeReport || base >= limit)) {
+    packet.references = jobs.map((e) => e.position);
+    prefix =
+      review +
+      "Use read_work for job " +
+      r.child +
+      " at positions " +
+      packet.references.join(", ") +
+      ".\n";
+    base = projected(build());
+  }
+  // Reserve structural overhead while choosing optional records. Validate
+  // the actual serialized request once after all substitutions.
   let left = Math.min(2000, limit - base - 8);
   const seen = new Set<string>();
-  for (const item of items.sort(
+  for (const item of optional.sort(
     (a, b) => rank(b) - rank(a) || b.position - a.position,
   )) {
+    if (left <= 0) break;
+    // Clients often publish the same final text as an item and a result.
+    const statement = item.kind === "report" || item.kind === "finding";
     const key = JSON.stringify([
       item.origin,
-      item.kind,
-      item.outcome,
+      statement ? "statement" : item.kind,
+      statement ? item.attempt : item.outcome,
       item.text,
       item.kind === "job" || item.mayWrite || item.outcome === "unverified"
         ? item.operation
@@ -183,17 +221,19 @@ export function prepare(
     ]);
     if (item.origin !== "user" && seen.has(key)) continue;
     seen.add(key);
-    const essential =
-      item.run === r.id &&
-      item.origin === "user" &&
-      !["unknown", "pending"].includes(item.outcome!);
-    const cost = projected(JSON.stringify(render(item))) + 1;
-    if (cost > left && !essential) continue;
+    let evidence = item;
+    let cost = projected(JSON.stringify(render(item))) + 1;
+    if (cost > left) {
+      evidence = { ...item, text: "[omitted, use read_work]" };
+      cost = projected(JSON.stringify(render(evidence))) + 1;
+      if (cost > left) continue;
+    }
     left -= cost;
-    selected.push(item);
+    selected.push(evidence);
   }
   const prompt = build();
   if (projected(prompt) >= limit) throw tooLong();
-  packet.references = selected.map((e) => e.position);
+  packet.references.push(...selected.map((e) => e.position));
+  packet.references.sort((a, b) => a - b);
   return { prompt, packet, source };
 }

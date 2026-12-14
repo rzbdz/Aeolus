@@ -184,6 +184,7 @@ test("bounded handoff pairs operations, labels omissions and keeps corrections i
   assert.match(prompt, /do it.*stop now/);
   assert.equal(prompt.split("Read src/a").length, 2);
   assert.doesNotMatch(prompt, /do not copy|AAAA/);
+  assert.match(prompt, /omitted, use read_work/);
   assert(packet.references.length < packet.through);
   assert.throws(() => prepare(db, s, r, id(), 20), /Split/);
   assert.throws(() => prepare(db, s, r, id(), 130), /Split/);
@@ -445,4 +446,112 @@ test("a rejected answer keeps its identity and wording for an eligible replaceme
   assert.equal(history(db, s.id)[0].outcome, "pending");
   assert.equal(next.prompt.split("Only the parser").length, 2);
   assert.equal(history(db, s.id).filter((e) => e.kind === "answer").length, 1);
+});
+
+test("a large review uses the job records and leaves room for the current answer", async (t) => {
+  const { db, s, r } = fixture(t);
+  const { finish } = await import("../src/modules/sessions/index.ts");
+  const { collect } = await import("../src/modules/recovery/index.ts");
+  const child: Run = {
+    id: id(),
+    parent: r.id,
+    subject: r.subject,
+    text: "Test changes " + "x".repeat(12000),
+    category: "tests",
+    status: "running",
+  };
+  r.status = "delegated";
+  r.child = child.id;
+  db.put("runs", r);
+  record(db, child, {
+    kind: "job",
+    operation: child.id,
+    origin: "daemon",
+    source: "sent",
+    outcome: "queued",
+    text: child.text,
+  });
+  finish(
+    db,
+    child,
+    "completed",
+    "z".repeat(8500) + " token=fixture-pass final outcome",
+  );
+  collect(db, child);
+  const ready = db.run(r.id);
+  assert(!ready.review?.includes("fixture-pass"));
+  const { packet, prompt } = prepare(
+    db,
+    s,
+    { ...ready, answer: "Keep the public API intact" },
+    id(),
+    480,
+  );
+  assert.equal(packet.mode, "delta");
+  assert.deepEqual(packet.references, [1, 2]);
+  assert.match(prompt, /read_work for job .* at positions 1, 2/);
+  assert.match(prompt, /Keep the public API intact/);
+  assert.doesNotMatch(prompt, /xxx|zzz|fixture-pass/);
+  assert(projected(prompt) < 480);
+  const [task, result] = history(db, s.id);
+  assert.equal(task.text, child.text);
+  assert.match(result.text, /final outcome$/);
+  assert(!result.text.includes("fixture-pass"));
+  const short = prepare(
+    db,
+    s,
+    { ...ready, review: "report " + "x".repeat(1100) },
+    id(),
+    390,
+  );
+  assert.match(short.prompt, /read_work for job/);
+});
+
+test("an inline review preserves an answer and collapses duplicated assistant text", (t) => {
+  const { db, s, r } = fixture(t);
+  const review = { ...r, review: "check this", answer: "Use the latest tree" };
+  const direct = prepare(db, s, review, id(), 5000);
+  assert.equal(direct.packet.mode, "direct");
+  assert.match(direct.prompt, /check this/);
+  assert.match(direct.prompt, /Use the latest tree/);
+  for (const kind of ["report", "finding"] as const)
+    record(db, r, {
+      kind,
+      origin: "architect",
+      text: "Only one visible copy",
+      source: kind,
+    });
+  const delta = prepare(db, s, review, id(), 5000);
+  assert.equal(delta.packet.mode, "delta");
+  assert.match(delta.prompt, /check this/);
+  assert.match(delta.prompt, /Use the latest tree/);
+  assert.equal(delta.prompt.split("Only one visible copy").length, 2);
+});
+
+test("current user corrections outrank optional evidence even when the packet barely fits", (t) => {
+  const { db, s, r } = fixture(t);
+  record(db, r, {
+    kind: "correction",
+    origin: "user",
+    outcome: "completed",
+    source: "correction",
+    text: "Keep parser behavior",
+  });
+  const task = { ...r, continuation: true };
+  const room = projected(prepare(db, s, task, id(), 5000).prompt) + 5;
+  record(
+    db,
+    { ...r, id: id() },
+    {
+      kind: "request",
+      origin: "user",
+      outcome: "completed",
+      source: "old",
+      text: "Historical details",
+    },
+  );
+  const tight = prepare(db, s, task, id(), room);
+  assert.match(tight.prompt, /Keep parser behavior/);
+  assert.doesNotMatch(tight.prompt, /Historical details/);
+  assert.throws(() => prepare(db, s, task, id(), room - 5), /Split/);
 });
