@@ -1,7 +1,7 @@
 mod drafts;
 mod inbox;
 use crate::daemon;
-use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers as M};
+use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as M};
 use ratatui_textarea::{CursorMove, TextArea};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -63,6 +63,7 @@ pub struct App {
     pub feed_target: Option<String>,
     pub pending_delete: bool,
     pub overlay: String,
+    pub(crate) prompt: Option<inbox::Prompt>,
     pub(crate) recovery: Option<(String, Value, Value)>,
     pub info: String,
     pub(crate) quota: Option<Value>,
@@ -264,9 +265,27 @@ impl App {
         self.feed_target = None;
         self.focus(Focus::Read)
     }
+    pub(crate) fn addressing(&self) -> bool {
+        self.current() == "main"
+            && self
+                .draft()
+                .recipient
+                .as_ref()
+                .is_some_and(|(path, _)| path.starts_with("inbox/"))
+    }
     fn recipient(&self) -> (String, Value) {
         let id = self.current();
         if id == "main" {
+            if let Some((path, body)) = &self.draft().recipient
+                && self.inbox().iter().any(|i| {
+                    i["subject"] == "main"
+                        && i["kind"] == "question"
+                        && i["questionId"] == body["questionId"]
+                        && *path == format!("inbox/{}/answer", i["id"].as_str().unwrap_or_default())
+                })
+            {
+                return (path.clone(), body.clone());
+            }
             ("mainstage/send".into(), json!({}))
         } else if let Some(r) = self.active(id).filter(|r| r["status"] == "waiting") {
             (
@@ -468,6 +487,15 @@ impl App {
         if k.modifiers.contains(M::CONTROL) && k.code == Char('c') {
             return true;
         }
+        if self.prompt.is_some() {
+            if matches!(k.code, Char('Y' | 'N'))
+                && (k.kind != KeyEventKind::Press || !(k.modifiers - M::SHIFT).is_empty())
+            {
+                return false;
+            }
+            self.prompt_key(k.code);
+            return false;
+        }
         if let Some((id, issue, attempt)) = self.recovery.take() {
             self.overlay.clear();
             if k.code == Char('Y') && !k.modifiers.intersects(M::CONTROL | M::ALT) {
@@ -553,13 +581,25 @@ impl App {
         }
         if self.inserting() {
             match k.code {
-                Esc => self.focus(Focus::Input),
+                Esc => {
+                    if self.editor().lines().iter().all(String::is_empty) {
+                        self.draft_mut().recipient = None;
+                    }
+                    self.focus(Focus::Input);
+                }
                 Enter if k.modifiers.is_empty() => self.submit(),
                 Enter => self.edit(|t| t.insert_newline()),
                 _ => self.edit(|t| {
                     t.input(k);
                 }),
             }
+            return false;
+        }
+        if self.focus == Focus::Read
+            && k.code == Enter
+            && let Some(item) = self.question_here()
+        {
+            self.open_notice(&item);
             return false;
         }
         if self.focus == Focus::Read {

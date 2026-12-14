@@ -20,10 +20,11 @@ The health response contains `ok`, `version`, `commit`, and `dirty`. The daemon
 captures this information at startup. Both `commit` and `dirty` are null
 when Git metadata is unavailable.
 
-A snapshot includes `throughSeq`, the pending `inbox`, exchanges, subjects, inputs, runs,
-transcript entries, the latest 30 events, and the `mainstage` availability
-flag. The `architects` array lists enabled adapter IDs. Snapshot runs omit the assignment policy. Treat all responses as
-private because they can include project text.
+A snapshot includes `throughSeq`, the pending `inbox`, exchanges, subjects,
+inputs, runs, transcript entries, the latest 30 events, and the `mainstage`
+availability flag. The `architects` array lists enabled adapter IDs. Snapshot
+runs omit the assignment policy. Treat all responses as private because
+they can include project text.
 
 A `waiting_quota` run includes `quotaWait.since` and an optional
 `quotaWait.checkAt` in Unix milliseconds. A scheduled check cannot establish
@@ -72,10 +73,10 @@ ID. The table lists additional body fields.
 | --- | --- |
 | `/v1/mainstage/send` | `text` |
 | `/v1/inbox/:id/read` | None |
-| `/v1/inbox/:id/answer` | `questionId` and either `text` or `choices` (zero-based indices) |
+| `/v1/inbox/:id/answer` | `questionId` and one of `text`, `choices` (zero-based indices), or `decision` for a console prompt |
 | `/v1/subjects/:id/send` | `text` |
 | `/v1/subjects/:id/rotate` | None |
-| `/v1/runs/:id/answer` | `questionId`, `text` |
+| `/v1/runs/:id/answer` | `questionId` and either `text` or `choices` (zero-based indices) |
 | `/v1/runs/:id/cancel` | None |
 | `/v1/runs/:id/resolve` | `confirmStopped` set to `true` after [manual verification](01-runtime-and-control.md#recovery) |
 

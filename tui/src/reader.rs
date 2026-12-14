@@ -68,6 +68,9 @@ impl Reader {
         self.pending.clear();
         self.anchor = None;
     }
+    pub(crate) fn message(&self) -> Option<Message> {
+        self.rows.get(self.cursor.0).map(|row| row.message)
+    }
     pub fn mode(&self) -> &str {
         if self.anchor.is_none() {
             "NORMAL"

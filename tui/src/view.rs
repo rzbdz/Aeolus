@@ -129,9 +129,10 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     reader.paint(f, inner, &lines, active);
 }
 fn editor(f: &mut Frame, app: &App, draft: &Draft, area: Rect, active: bool) {
-    let name = if app
-        .active(&draft.id)
-        .is_some_and(|r| r["status"] == "waiting")
+    let name = if (draft.id == "main" && app.addressing())
+        || app
+            .active(&draft.id)
+            .is_some_and(|r| r["status"] == "waiting")
     {
         format!("Answer · {}", app.title(&draft.id))
     } else {
@@ -193,6 +194,9 @@ fn preview(f: &mut Frame, app: &App, d: &Draft, area: Rect) {
     editor(f, app, d, input, true);
 }
 fn menus(f: &mut Frame, app: &App, middle: Rect) {
+    if app.prompt.is_some() {
+        return inbox::prompt(f, app, middle);
+    }
     if app.shortcuts.is_none() && app.overlay.is_empty() {
         return;
     }
@@ -284,6 +288,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect) {
                 }
                 .into(),
                 "Space e Subjects   Space f Activity   Space n Inbox".into(),
+                "Enter on a question   Y approve   N decline   Esc leave pending".into(),
             ]);
         }
         (app.overlay.as_str(), middle.inner(Margin::new(3, 1)))

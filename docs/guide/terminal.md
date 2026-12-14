@@ -37,10 +37,10 @@ Ask for a separate task to start an independent subject in the same
 directory. If either a new or existing subject would work, say so.
 Pi chooses a target and Aeolus checks it against the supplied directory.
 
-For cancellation or a reply to a waiting architect, the console shows the
-command to confirm the action. Enter `cancel RUN_ID` or
-`answer QUESTION_ID TEXT` with the displayed ID. You can also use the
-[CLI controls](cli.md) directly.
+Use the [inbox](#answer-a-question) for a waiting architect. The console
+can also propose an answer for confirmation. To address a run or question
+directly, enter `cancel RUN_ID` or `answer QUESTION_ID TEXT` with the
+displayed ID. The [CLI controls](cli.md) accept explicit IDs too.
 
 ## Find a conversation
 
@@ -71,6 +71,28 @@ Opening a reply or failure acknowledges that item across connected
 clients. A question remains until answered or cancelled. Uncertain work
 requires [review](maintenance.md). Activity and delivery receipts stay
 out of the inbox.
+
+## Answer a question
+
+Open a question from `Space n` or press Enter on its transcript message.
+For a plain architect question, type in its subject draft. In a question
+dialog, use `i` for text when available. A console reply keeps the original
+question as its recipient, even after another conversation advances.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Move between choices |
+| Space | Toggle an option in a multiple selection |
+| Enter | Send the selected answer |
+| Page Up / Page Down | Scroll a long question or confirmation |
+| `Y` / `N` | Approve or decline the displayed confirmation |
+| `N` on a console question | Dismiss the request |
+| Esc | Leave the question pending |
+
+For a long confirmation, scroll to the end before pressing uppercase
+`Y`. Enter never approves a confirmation. A proposed natural language
+answer shows the recipient, the full question and your original message. Declining the proposal leaves the original question open.
+Cancel a waiting project run with `X` in its subject.
 
 ## Read and reply
 

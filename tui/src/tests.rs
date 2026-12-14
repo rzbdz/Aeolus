@@ -1967,3 +1967,116 @@ fn stale_inbox_selection_never_opens_another_item_or_acknowledges_a_question() {
         assert_eq!(a.take_read(), None);
     }
 }
+
+fn prompt_app(form: Value) -> App {
+    app(json!({
+        "entries":[{"subject":"main","run":"one","role":"Console","text":"Select targets","id":"item"}],
+        "exchanges":[{"id":"one","text":"Offer targets","status":"done"}],
+        "inbox":[{"id":"item","subject":"main","kind":"question","questionId":"question","form":form}]
+    }))
+}
+
+#[test]
+fn choice_dialog_uses_stable_indices_and_reuses_only_an_identical_retry() {
+    let mut a = prompt_app(json!({"choices":["Core","Terminal"],"multiple":true}));
+    keys(&mut a, " n");
+    press(&mut a, Enter);
+    assert!(screen(&a, 64).contains("Spacetoggle"));
+    press(&mut a, Enter);
+    assert!(screen(&a, 64).contains("atleastone"));
+    keys(&mut a, " j ");
+    let p = a.prompt.as_mut().unwrap();
+    let first = p.request(Enter).unwrap();
+    assert_eq!(first.0, "inbox/item/answer");
+    assert_eq!(first.1["choices"], json!([0, 1]));
+    assert_eq!(first, p.request(Enter).unwrap());
+    press(&mut a, Char(' '));
+    let changed = a.prompt.as_mut().unwrap().request(Enter).unwrap();
+    assert_ne!(first.1["requestId"], changed.1["requestId"]);
+    a.online = false;
+    press(&mut a, Enter);
+    assert!(screen(&a, 55).contains("Offline"));
+    a.data["inbox"][0]["questionId"] = json!("other");
+    assert!(screen(&a, 55).contains("Questionchanged"));
+    press(&mut a, Enter);
+    assert!(a.prompt.is_none());
+    assert!(a.info.contains("changed"));
+    let mut a = prompt_app(json!({"choices":["Core","Terminal"]}));
+    ctrl(&mut a, 'k');
+    screen(&a, 60);
+    press(&mut a, Enter);
+    keys(&mut a, "ji");
+    assert!(!a.inserting());
+    assert_eq!(
+        a.prompt.as_mut().unwrap().request(Enter).unwrap().1["choices"],
+        json!([1])
+    );
+    press(&mut a, Esc);
+    assert!(a.prompt.is_none());
+    assert_eq!(a.inbox().len(), 1);
+}
+
+#[test]
+fn custom_console_answer_cannot_be_sent_to_a_later_question_or_overwrite_a_draft() {
+    let mut a = prompt_app(json!({"choices":["Core","Terminal"],"custom":true}));
+    keys(&mut a, " n");
+    press(&mut a, Enter);
+    press(&mut a, Char('i'));
+    assert!(a.inserting());
+    a.paste("Other");
+    let (path, b) = a.request().unwrap();
+    assert_eq!(path, "inbox/item/answer");
+    assert_eq!(b["questionId"], "question");
+    assert_eq!(b["text"], "Other");
+    a.data["inbox"][0]["questionId"] = json!("other");
+    assert!(a.request().is_err());
+    press(&mut a, Esc);
+    keys(&mut a, " n");
+    press(&mut a, Enter);
+    press(&mut a, Char('i'));
+    assert!(screen(&a, 64).contains("existingdraft"));
+    assert_eq!(a.editor().lines(), ["Other"]);
+    press(&mut a, Esc);
+    ctrl(&mut a, 'j');
+    keys(&mut a, "dd");
+    assert!(!a.addressing());
+}
+
+#[test]
+fn approval_requires_the_displayed_confirmation_and_is_never_the_enter_default() {
+    let mut a = prompt_app(Value::Null);
+    a.data["inbox"][0]["kind"] = json!("confirmation");
+    a.data["entries"][0]["text"] = json!("A line of context\n".repeat(45) + "Last detail");
+    keys(&mut a, " n");
+    press(&mut a, Enter);
+    let s = screen(&a, 50);
+    assert!(s.contains("Yapprove") && s.contains("Ndecline"));
+    press(&mut a, Char('Y'));
+    assert!(screen(&a, 50).contains("fullprompt"));
+    for _ in 0..50 {
+        press(&mut a, PageDown);
+    }
+    assert!(screen(&a, 50).contains("Lastdetail"));
+    a.online = false;
+    for modifier in [
+        KeyModifiers::ALT,
+        KeyModifiers::CONTROL,
+        KeyModifiers::SUPER,
+    ] {
+        a.key(KeyEvent::new(Char('Y'), modifier));
+    }
+    let mut repeated = KeyEvent::new(Char('Y'), KeyModifiers::SHIFT);
+    repeated.kind = ratatui::crossterm::event::KeyEventKind::Repeat;
+    a.key(repeated);
+    assert!(a.prompt.as_ref().unwrap().error.is_empty());
+    let p = a.prompt.as_mut().unwrap();
+    assert!(p.request(Enter).is_none());
+    assert!(p.request(Char('y')).is_none());
+    assert_eq!(p.request(Char('Y')).unwrap().1["decision"], "approve");
+    assert_eq!(p.request(Char('N')).unwrap().1["decision"], "decline");
+    a.data["entries"] = json!([]);
+    assert!(screen(&a, 50).contains("Fullconfirmationunavailable"));
+    assert!(a.prompt.as_mut().unwrap().request(Char('Y')).is_none());
+    press(&mut a, Esc);
+    assert!(a.prompt.is_none());
+}

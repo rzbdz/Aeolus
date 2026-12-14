@@ -35,6 +35,13 @@ run details with the next check when known. Press `X` in NORMAL mode to
 cancel the run. Use [Usage](../guide/cli.md#inspect-architect-quota) for
 individual availability.
 
+## Interaction
+
+Use [the question dialog](../guide/terminal.md#answer-a-question) for
+choices and confirmations. Bind the displayed item by identity across
+refreshes. A dismissed dialog preserves its question. A custom text
+answer uses the ordinary draft, preserving its original recipient.
+
 ## Reading and copying
 
 Ctrl+K focuses the transcript. The highlighted line and cursor mark the

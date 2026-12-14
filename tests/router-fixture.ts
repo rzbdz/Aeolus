@@ -14,13 +14,29 @@ export async function router() {
     )?.[1];
     const text = data.messages.at(-1).content[0].text;
     const cwd = text.split('"')[1] ?? text.split(" ").at(-1);
-    const args = { exchangeId, newTopic: { title: "Inspect project", cwd } };
+    const [name, args] =
+      text === "Offer targets"
+        ? [
+            "ask_user",
+            {
+              exchangeId,
+              question: "Which targets?",
+              choices: ["Core", "Terminal"],
+              multiple: true,
+            },
+          ]
+        : text === "Core\nTerminal"
+          ? ["subject_list", {}]
+          : [
+              "dispatch_to_subject",
+              { exchangeId, newTopic: { title: "Inspect project", cwd } },
+            ];
     const tool = {
       index: 0,
       id: "call",
       type: "function",
       function: {
-        name: "dispatch_to_subject",
+        name,
         arguments: JSON.stringify(args),
       },
     };

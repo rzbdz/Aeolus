@@ -191,6 +191,17 @@ dest.write_bytes(sys.stdin.buffer.read())
         expect(f"\x1b]52;c;{payload}\x07")
         send("\x0a")  # Ctrl+J, distinct from Enter (CR).
         expect("ft")
+        if not codex and not handoff:
+            send("iOffer targets\r")
+            expect("Which targets?")
+            send(" n\r")
+            expect("Space toggle")
+            send(" j \r")
+            expect("No matching subjects")
+            snap = json.loads(subprocess.check_output(
+                [NODE, ROOT / "bin/aeolus", "status"], env=env))
+            assert not snap["inbox"]
+            assert snap["exchanges"][-1]["text"] == "Core\nTerminal"
         send('iReview "~/project A"\r')
         if quota_wait:
             expect("Waiting for architect quota")
