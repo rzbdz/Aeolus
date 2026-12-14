@@ -68,6 +68,18 @@ export function visible(turns: unknown) {
 
 export const sessions: SessionAccess = {
   profile: () => digest(profile()),
+  removal: {
+    description: "Ask Codex to delete only the selected thread by ID.",
+    async remove(scope, id, expected) {
+      const [item] = await sessions.find(scope, id);
+      scope.signal.throwIfAborted();
+      if (!item || item.activity || item.revision !== expected)
+        throw Error("Codex thread changed or busy");
+      const result = await rpc(scope, "thread/delete", { threadId: id });
+      if (typeof result !== "object" || Array.isArray(result))
+        throw Error("Unconfirmed thread deletion");
+    },
+  },
   async find(scope, session) {
     if (session !== undefined && !nativeId.test(session)) return [];
     const { data } = await rpc(scope, "thread/list", {

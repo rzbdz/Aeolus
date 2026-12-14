@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { constants, realpathSync } from "node:fs";
+import { constants, realpathSync, unlinkSync } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -125,6 +125,23 @@ async function inspect(
 
 export const sessions: SessionAccess = {
   profile: () => digest(profile()),
+  removal: {
+    description:
+      "Remove only the selected Claude Code JSONL transcript. Keep attachments, worktrees and other project data.",
+    async remove(scope, id, expected) {
+      const [item] = await sessions.find(scope, id);
+      scope.signal.throwIfAborted();
+      if (!item || item.activity || item.revision !== expected)
+        throw Error("Claude session changed or busy");
+      const dir = directory(scope.cwd);
+      const path = join(dir, id + ".jsonl");
+      // The client project purge and worktree commands have wider effects.
+      // Match the last inspected inode immediately before a single unlink.
+      if (identity(dir, path)?.revision !== expected)
+        throw Error("Claude transcript changed");
+      unlinkSync(path);
+    },
+  },
   async find(scope, session) {
     scope.signal.throwIfAborted();
     if (session !== undefined && !nativeId.test(session)) return [];

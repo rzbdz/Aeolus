@@ -2,6 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs, {
   mkdtempSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -146,6 +147,23 @@ test("Claude discovery checks exact paths and busy IDs and limits evidence to vi
   writeFileSync(native, large.slice(0, 75000));
   assert.equal((await claude.find(scope, id))[0].title, "First");
   await assert.rejects(claude.find(scope, busy), /busy/);
+  await assert.rejects(
+    claude.removal!.remove(scope, busy, occupied.revision),
+    /busy/,
+  );
+  await assert.rejects(
+    claude.removal!.remove(scope, id, full.revision),
+    /changed/,
+  );
+  assert(existsSync(native));
+  const [selected] = await claude.find(scope, id);
+  const sidecar = join(directory, id);
+  mkdirSync(sidecar);
+  await claude.removal!.remove(scope, id, selected.revision);
+  assert(!existsSync(native));
+  assert(existsSync(sidecar));
+  assert(existsSync(join(directory, busy + ".jsonl")));
+  assert(existsSync(join(directory, "index.json")));
   stub("claude", 'console.log("[{}]")');
   await assert.rejects(claude.find(scope), /active/);
   await assert.rejects(claude.find({ ...scope, signal: AbortSignal.abort() }));
@@ -291,7 +309,12 @@ test("Codex discovery is exact, metadata-only and verifies turns of the selected
     },
   ];
   const log = join(root, "calls");
-  function client(data: unknown, history: unknown, init = true) {
+  function client(
+    data: unknown,
+    history: unknown,
+    init = true,
+    deletion: unknown = {},
+  ) {
     stub(
       "codex",
       `require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
@@ -299,7 +322,7 @@ test("Codex discovery is exact, metadata-only and verifies turns of the selected
    if(!id)return;
    if(method!=="initialize") fs.appendFileSync(${JSON.stringify(log)},line+"\\n");
    const result=method==="initialize"?${init ? "{}" : "null"}:method==="thread/list"?
-   ${JSON.stringify(data)}:${JSON.stringify(history)};
+   ${JSON.stringify(data)}:method==="thread/delete"?${JSON.stringify(deletion)}:${JSON.stringify(history)};
    console.log(JSON.stringify({method:"notice"}));
    console.log(JSON.stringify({id:"unrelated"}));
    console.log(JSON.stringify({id,result}));
@@ -366,6 +389,7 @@ test("Codex discovery is exact, metadata-only and verifies turns of the selected
   assert.equal(held.activity?.status, "open");
   assert.equal(held.messages, undefined);
   await assert.rejects(codex.find(scope, id), /open/);
+  await assert.rejects(codex.removal!.remove(scope, id, held.revision), /open/);
   stub(
     "lsof",
     'console.log("p123\\nf4\\nar\\nn"+' +
@@ -380,13 +404,34 @@ test("Codex discovery is exact, metadata-only and verifies turns of the selected
   assert.equal(occupied.activity?.status, "busy");
   assert.equal(occupied.messages, undefined);
   await assert.rejects(codex.find(scope, id), /busy/);
+  await assert.rejects(
+    codex.removal!.remove(scope, id, occupied.revision),
+    /busy/,
+  );
   assert.equal(
     readFileSync(log, "utf8").match(/thread\/turns\/list/g)?.length,
     1,
   );
   client({ data: [{ ...thread, status: { type: "idle" } }] }, { data: turns });
   assert.equal((await codex.find(scope))[0].activity, undefined);
+  await assert.rejects(codex.removal!.remove(scope, id, "old"), /changed/);
+  await codex.removal!.remove(scope, id, full.revision);
+  const writes = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((e) => e.method === "thread/delete");
+  assert.deepEqual(
+    writes.map((e) => e.params),
+    [{ threadId: id }],
+  );
+  client({ data: [thread] }, { data: turns }, true, "unexpected");
+  await assert.rejects(
+    codex.removal!.remove(scope, id, full.revision),
+    /Unconfirmed/,
+  );
   client({ data: [thread] }, { data: [{ status: "inProgress" }] });
+  await assert.rejects(codex.removal!.remove(scope, id, full.revision), /busy/);
   await assert.rejects(codex.find(scope, id), /busy/);
   client({ data: [thread] }, { data: [] });
   assert.deepEqual(await codex.find(scope, id), []);
@@ -460,6 +505,25 @@ test("Claude rejects a path changing between enumeration, open and the final rea
   }
 });
 
+test("the final transcript identity check catches replacement after inspection", async (t) => {
+  const work = join(root, "delete-race");
+  const dir = join(profile, "projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir);
+  const id = crypto.randomUUID();
+  const path = join(dir, id + ".jsonl");
+  writeFileSync(path, message(id, "user", "Sample", { cwd: work }));
+  stub("claude", 'console.log("[]")');
+  const [before] = await claude.find({ ...scope, cwd: work }, id);
+  t.mock.method(claude, "find", async () => {
+    writeFileSync(path, "Replaced");
+    return [before];
+  });
+  await assert.rejects(
+    claude.removal!.remove({ ...scope, cwd: work }, id, before.revision),
+    /transcript changed/,
+  );
+  assert.equal(readFileSync(path, "utf8"), "Replaced");
+});
 test("only regular files owned by the current user inside a canonical store qualify", () => {
   const path = join(root, "outside");
   writeFileSync(path, "Test");

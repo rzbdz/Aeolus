@@ -9,6 +9,7 @@ and approval policy never visible in the public trust documentation.
 - Invalidate obsolete delegation evidence when a later input is consumed.
 - Bind final text, failure and token observations to the correct turn.
 - Filter indexed thread queries by exact directory. Limit local writer checks to verified rollout paths. List active threads with their status. Hydrate only a selected thread after checking for activity.
+- Delete only the confirmed current thread using its native ID after a fresh revision check. Never retry a lost response.
 - Check instruction fingerprints on resume when delegation settings change.
 
 ## Verification

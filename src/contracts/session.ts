@@ -14,6 +14,10 @@ export type NativeSession = {
 export type SessionScope = { cfg: Config; cwd: string; signal: AbortSignal };
 export interface SessionAccess {
   profile(): string;
+  removal?: {
+    description: string;
+    remove(scope: SessionScope, id: string, revision: string): Promise<void>;
+  };
   // List occupied sessions too. For an explicit ID recheck activity
   // and refuse an open client before loading any conversation evidence.
   find(scope: SessionScope, session?: string): Promise<NativeSession[]>;
