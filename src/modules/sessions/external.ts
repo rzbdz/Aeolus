@@ -1,0 +1,178 @@
+import type { Candidate, VisibleMessage } from "../../contracts/session.ts";
+import { id, workspace, overlaps, type Config } from "../../core/config.ts";
+import type { Binding, Store, Subject } from "../../core/db.ts";
+import type { Architects } from "../architects/index.ts";
+import { advance } from "./bindings.ts";
+import { record } from "./work.ts";
+
+export type Lookup = { cwd: string; adapter?: string };
+export type Attachment = { candidate: Candidate; messages: VisibleMessage[] };
+
+function owners(db: Store) {
+  // Parked bindings and rotated generations retain ownership too.
+  return new Set(
+    [...db.all<Subject>("subjects"), ...db.all<Binding>("sessions")].map(
+      (s) => s.adapter + "/" + s.session,
+    ),
+  );
+}
+function available(db: Store, c: Candidate) {
+  if (owners(db).has(c.adapter + "/" + c.id))
+    throw Error("This session already belongs to a subject");
+  const current = workspace(c.cwd);
+  if (current.cwd !== c.cwd || current.key !== c.key)
+    throw Error("Project changed. Search again.");
+  if (db.active().some((r) => overlaps(db.subject(r.subject).key, c.key)))
+    throw Error("Project in use. Finish the pending work first.");
+}
+
+export async function discover(
+  db: Store,
+  cfg: Config,
+  catalog: Architects,
+  signal: AbortSignal,
+  lookup: Lookup,
+) {
+  const { cwd, key } = workspace(lookup.cwd);
+  const clients = catalog
+    .enabled(cfg)
+    .filter(
+      (client) =>
+        client.sessions &&
+        client.capabilities.resume &&
+        (!lookup.adapter || lookup.adapter === client.id),
+    );
+  if (!clients.length)
+    throw Error("No enabled architect supports this lookup.");
+  const results = await Promise.allSettled(
+    clients.map(async (client) => {
+      const access = client.sessions!;
+      const profile = access.profile();
+      const list = await access.find({ cwd, cfg, signal });
+      return list.map(
+        ({ id, title, revision, updatedAt, activity }): Candidate => ({
+          adapter: client.id,
+          profile,
+          id,
+          title,
+          revision,
+          updatedAt,
+          activity,
+          cwd,
+          key,
+        }),
+      );
+    }),
+  );
+  signal.throwIfAborted();
+  const excluded = owners(db);
+  const options = results
+    .flatMap((result) => (result.status === "fulfilled" ? result.value : []))
+    .filter((c) => {
+      const key = c.adapter + "/" + c.id;
+      if (excluded.has(key)) return false;
+      excluded.add(key);
+      return true;
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 12);
+  const unavailable = clients
+    .filter((_, i) => results[i].status === "rejected")
+    .map((c) => c.id);
+  return { options, unavailable };
+}
+
+export async function loadSelected(
+  db: Store,
+  cfg: Config,
+  catalog: Architects,
+  signal: AbortSignal,
+  candidate: Candidate,
+): Promise<Attachment | { review: Candidate }> {
+  available(db, candidate);
+  const { adapter, id, cwd, profile, revision } = candidate;
+  const access = catalog
+    .enabled(cfg)
+    .find((c) => c.id === adapter && c.capabilities.resume)?.sessions;
+  if (!access || access.profile() !== profile)
+    throw Error("Architect profile changed. Search again.");
+  const list = await access.find({ cfg, cwd, signal }, id);
+  signal.throwIfAborted();
+  const selected = list.length === 1 && list[0].id === id ? list[0] : undefined;
+  if (selected?.activity)
+    throw Error("Session still open. Close the other client and search again.");
+  if (
+    !selected?.messages?.length ||
+    !selected.revision ||
+    access.profile() !== profile
+  )
+    throw Error("Session changed or unavailable. Search again to review it.");
+  if (selected.revision !== revision) {
+    // Closing an interactive client can append records. Never transfer the
+    // old approval or the newly loaded messages to the updated preview.
+    if (!candidate.activity) throw Error("Session changed. Search again.");
+    available(db, candidate);
+    const { title, updatedAt, revision: current } = selected;
+    return {
+      review: {
+        adapter,
+        id,
+        cwd,
+        key: candidate.key,
+        profile,
+        title,
+        updatedAt,
+        revision: current,
+      },
+    };
+  }
+  return { candidate, messages: selected.messages };
+}
+
+export function attach(
+  db: Store,
+  cfg: Config,
+  { candidate: c, messages }: Attachment,
+) {
+  available(db, c);
+  const subject: Subject = {
+    id: id(),
+    title: c.title || c.adapter + " session",
+    key: c.key,
+    cwd: c.cwd,
+    adapter: c.adapter,
+    session: c.id,
+    profile: c.profile,
+    firstResume: true,
+    model:
+      c.adapter === cfg.architect.adapter
+        ? (cfg.architect.model ?? null)
+        : null,
+    resume: true,
+    generation: id(),
+    through: 0,
+    turns: 0,
+  };
+  db.create(subject);
+  for (const [i, m] of messages.entries()) {
+    const user = m.role === "user";
+    db.entry(subject.id, user ? "You" : "Architect", m.text);
+    record(
+      db,
+      { id: "adoption", subject: subject.id, status: "completed", text: "" },
+      {
+        source: "adoption:" + i,
+        origin: user ? "user" : c.adapter,
+        kind: user ? "request" : "report",
+        text: m.text,
+        owner: subject.generation,
+        outcome: "imported",
+      },
+    );
+  }
+  // The original native session already saw this material. Only another
+  // generation needs the history in a checkpoint.
+  advance(db, subject);
+  db.event("session.adopted", subject.id);
+  return subject;
+}

@@ -97,6 +97,7 @@ export class Dispatcher {
       body: Record<string, unknown>,
     ): Receipt & { exchangeId?: string };
     tick(): void;
+    stop(): void;
   };
   collaboration?: Collaboration;
   constructor(
@@ -360,6 +361,7 @@ export class Dispatcher {
       if (r.handoffPending && !this.handoffs)
         throw Error("Quota exhausted. Automatic handoff disabled.");
       if (
+        !s.firstResume &&
         this.handoffs &&
         this.quotas &&
         !this.handoffs.prepare(this.db, this.cfg, this.quotas, s, r)
@@ -415,12 +417,20 @@ export class Dispatcher {
     let prompt = r.text;
     if (!r.parent) {
       this.sessions.adopt(this.db, s);
+      if (s.profile && s.profile !== client.sessions?.profile())
+        throw Error(
+          "Native profile changed. Restore the original profile or rotate.",
+        );
+      s.profile = client.sessions?.profile();
       if (
         s.resume &&
         s.sessionKey !== sessionKey &&
         s.sessionKey !== undefined
       ) {
+        if (s.firstResume)
+          throw Error("Native instructions changed before the first resume.");
         this.sessions.replace(this.db, s, "Incompatible native instructions");
+        s.profile = client.sessions?.profile();
       }
       s.sessionKey = sessionKey;
       this.db.put("subjects", s);
@@ -617,6 +627,7 @@ export class Dispatcher {
       if (
         !r.parent &&
         a.resume &&
+        !s.firstResume &&
         out.resumeFailure &&
         !r.cancel &&
         !out.unconfirmed &&
@@ -638,6 +649,7 @@ export class Dispatcher {
         return;
       }
       if (a.generation && confirmed) {
+        s.firstResume = undefined;
         if (out.nativeSession) r.session = s.session = out.nativeSession;
         s.resume = true;
         s.seed = undefined;
@@ -686,6 +698,7 @@ export class Dispatcher {
       if (
         !r.parent &&
         out.exhausted &&
+        !s.firstResume &&
         out.error &&
         !r.cancel &&
         !out.unconfirmed &&
@@ -762,6 +775,7 @@ export class Dispatcher {
           if (out.nativeSession) r.session = s.session = out.nativeSession;
           s.nativeUsage = out.totals;
           s.resume = true;
+          s.firstResume = undefined;
           s.turns++;
           s.context = out.context;
           s.seed = undefined;

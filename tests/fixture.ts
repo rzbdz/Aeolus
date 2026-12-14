@@ -15,6 +15,11 @@ import { setTimeout as wait } from "node:timers/promises";
 const fixture = String.raw`#!/usr/bin/env node
 const fs=require("node:fs")
 const log=v=>console.log(JSON.stringify(v))
+if(process.argv[2]==="agents"){
+ fs.appendFileSync(process.env.HOME+"/lookups",JSON.stringify(process.argv.slice(2))+"\n")
+ log([])
+ process.exit(0)
+}
 require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
  const {uuid,message,session_id,request,request_id}=JSON.parse(l);
  if(request) {

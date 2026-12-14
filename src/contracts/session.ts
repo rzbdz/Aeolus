@@ -18,3 +18,13 @@ export interface SessionAccess {
   // and refuse an open client before loading any conversation evidence.
   find(scope: SessionScope, session?: string): Promise<NativeSession[]>;
 }
+
+export type Candidate = Omit<NativeSession, "messages"> & {
+  adapter: string;
+  profile: string;
+  cwd: string;
+  key: string;
+};
+export type SessionJob = { type: "adopt"; candidate: Candidate };
+export type SessionDecision =
+  SessionJob | { type: "selectSession"; options: Candidate[] };

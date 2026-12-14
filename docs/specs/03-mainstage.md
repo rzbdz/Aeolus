@@ -8,8 +8,10 @@ startup failures`. After dispatch, use the subject ID to distinguish related
 tasks in the same directory.
 
 The console can resume a subject through its existing Aeolus binding.
-It cannot discover or adopt an unrelated client session by directory.
-Questions about that capability should receive a direct reply.
+For a request to use a separate native conversation, use
+[explicit adoption](12-session-management.md#discover-and-adopt).
+A directory narrows a search. Only a confirmed native ID can identify
+the session to resume.
 
 The console sends both turns and summaries through the
 [model service](10-model-providers.md). A shared set of strict schemas
@@ -47,6 +49,7 @@ of routing.
 | --- | --- |
 | `dispatch_to_subject` | Validate the exchange ID and exactly one of `subjectId` or `newTopic`. Forward the original text. |
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
+| `find_sessions` | Validate the explicitly named project and optional adapter. Offer eligible sessions for confirmation without starting a run. |
 | `ask_user` | Ask a question with optional single or multiple selections and a custom answer. |
 | `answer_question` | Propose the original message as an answer to a visible question. Without a target show the explicit reply command. |
 | `cancel_run` | Show the cancellation command for each eligible run of the proposed subject. |

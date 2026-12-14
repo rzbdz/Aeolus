@@ -47,11 +47,11 @@ plan before any architect or executor starts. Live model behavior can vary.
 Reproduce failures with a local fixture when possible.
 
 For a separately approved follow-up check, run
-`pnpm test:fast --allow-live --follow-ups`. It checks a session capability
-question, a correction after a long report, a status request and the
+`pnpm test:fast --allow-live --follow-ups`. It checks a scoped external session
+lookup proposal, a correction after a long report, a status request and the
 repeated correction. This mode stops at the first mismatch, rejects
-compression and allows at most four fast calls. Inspect the direct reply
-for accuracy and record the usage totals. The two modes run independently.
+compression and allows at most four fast calls. Stop before native discovery
+and record the usage totals. The two modes run independently.
 
 ## Terminal
 
@@ -75,6 +75,9 @@ requires tmux. Rebuild the debug binary before running them.
   user's clipboard.
 - The pane test starts a separate tmux server on a temporary socket. It
   checks movement between three panes with each sidebar open and closed.
+  A second server hosts a scripted busy client and the built terminal.
+  The test checks the pane location and requires fresh approval when the
+  client writes on exit. The router uses loopback responses.
 
 ## Native MCP delegation
 
@@ -195,6 +198,12 @@ separately. Any wrong-project dispatch, credential exposure or unexpected
 billing path blocks release regardless of aggregate accuracy.
 
 ## Local session capabilities
+
+Run `node probes/sessions.ts` with both clients installed. It creates an
+external session in each disposable profile, confirms adoption, sends a
+follow-up through a detached worker and checks the actual request for
+the original visible exchange. Responses come from loopback. The fast
+provider returns a scripted proposal.
 
 Use disposable home and client profile directories, a synthetic project
 and loopback model responses. Do not point a deletion probe at a personal

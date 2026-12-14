@@ -22,9 +22,7 @@ avoid ambiguity when several tasks share a directory.
 
 When asked for a missing project, reply with just the directory to continue
 the original request. Quote a path containing spaces. A separate question
-about a directory does not confirm the earlier request. Aeolus can resume
-its own subjects. It cannot attach to a session started outside Aeolus
-by matching its directory.
+about a directory does not confirm the earlier request.
 
 The console displays the full report for work it routed. For future
 requests Pi keeps the task reference, status and a short conclusion when
@@ -41,6 +39,42 @@ Use the [inbox](#answer-a-question) for a waiting architect. The console
 can also propose an answer for confirmation. To address a run or question
 directly, enter `cancel RUN_ID` or `answer QUESTION_ID TEXT` with the
 displayed ID. The [CLI controls](cli.md) accept explicit IDs too.
+
+## Adopt a local session
+
+Name the project in the console. You can search while the external client
+is still running.
+
+```text
+Can you use my existing Claude session in ~/projects/example?
+```
+
+1. Open the request with `Space n` and Enter. When several conversations
+   match, select one and press Enter to review it.
+2. Check the directory, client, time and native ID. **Busy** means the
+   client reports active work. **Open** means the client still has the
+   session open. When available, **Terminal** shows the tmux pane or
+   terminal device so you can find the client.
+3. Let any work finish and close the other client. Press `Y` in the
+   confirmation dialog to adopt or `N` to decline. Aeolus checks again.
+   Some clients update their history on exit. If **Session changed**
+   appears with an updated confirmation, review it in `Space n` and
+   confirm again. This checks only the chosen ID and uses no extra
+   routing call. If the client is still open, close it and search again.
+4. Open the new subject and send your follow-up. This first request
+   resumes the selected ID. If it fails, check the original profile and
+   session before trying again.
+
+The search covers enabled clients in the requested directory. Include
+the client name to limit the search to one. Aeolus shows up to twelve
+recent sessions. Opening a panel starts no discovery. Activity reflects
+the last lookup. For Codex, installing `lsof` helps Aeolus detect a
+writer in another process that the App Server may miss. Close other
+clients before confirming even when no activity is shown.
+Aeolus imports up to six recent visible messages as local evidence.
+The original client retains its own history. Other native sessions stay
+outside `Space e`. Avoid using the same session from another client
+while it is managed. See [client requirements](../specs/04-module-system.md#local-session-discovery).
 
 ## Find a conversation
 

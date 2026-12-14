@@ -142,6 +142,7 @@ test("every transport must satisfy the same console and summary schemas", async 
     "cancel_run",
     "clarify_target",
     "dispatch_to_subject",
+    "find_sessions",
     "inbox_list",
     "subject_list",
     "subject_status",

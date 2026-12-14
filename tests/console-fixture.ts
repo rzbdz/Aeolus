@@ -70,6 +70,7 @@ export function consoleFixture(
   }
   let stage = start();
   function stop() {
+    stage.stop();
     db.db.exec("DELETE FROM owner");
     db.db.close();
   }

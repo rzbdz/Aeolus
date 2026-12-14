@@ -1,3 +1,4 @@
+import type { Lookup, Attachment } from "../sessions/external.ts";
 import { parseQuestion, type Form } from "../../contracts/question.ts";
 import type { Notice, Decision } from "../../core/inbox.ts";
 import { homedir } from "node:os";
@@ -18,6 +19,8 @@ export type Plan = Pick<
   | "clarify"
   | "candidates"
 > & {
+  lookup?: Lookup;
+  attachment?: Attachment;
   consumes?: string;
   form?: Form;
   action?: Decision;
@@ -87,7 +90,9 @@ export class Router {
   private readonly linked: Exchange[];
   private readonly evidence: string;
   private offered = new Set<string>();
-  constructor(db: Store, x: Exchange) {
+  private adapters: string[];
+  constructor(db: Store, x: Exchange, adapters: string[] = []) {
+    this.adapters = adapters;
     this.db = db;
     this.x = x;
     this.previous = db.all<Exchange>("exchanges").filter((p) => p.seq < x.seq);
@@ -97,7 +102,7 @@ export class Router {
         : p.status === "done" && p.kind !== "status",
     );
     const focus = this.previous.findLast(
-      (p) => p.subject && ["dispatch", "answer"].includes(p.kind!),
+      (p) => p.subject && ["dispatch", "answer", "managed"].includes(p.kind!),
     );
     this.topics = db.all<Topic>("subjects");
     this.focus = this.topics.find((t) => t.id === focus?.subject);
@@ -312,6 +317,16 @@ export class Router {
         return this.inspect(proposal.subjectId);
       case "inbox_list":
         return this.inspect(undefined, true);
+      case "find_sessions": {
+        const { cwd, adapter } = proposal;
+        const request = x.text.replace(cwd, " ");
+        if (!pathEvidence(x.text, cwd) || (adapter && !word(request, adapter)))
+          throw Error("Name the project and requested architect explicitly.");
+        // A missing model field must not widen a single-client request.
+        const named = this.adapters.filter((id) => word(request, id));
+        const client = adapter ?? (named.length === 1 ? named[0] : undefined);
+        return { lookup: { cwd: workspace(cwd).cwd, adapter: client } };
+      }
       case "ask_user": {
         const { name, exchangeId, ...question } = proposal;
         const parsed = parseQuestion(question);

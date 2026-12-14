@@ -77,6 +77,12 @@ the system and links to the component specifications. See the
 - [ ] Help users resume unfinished work without repeating completed actions.
 - [x] Restore unsent drafts in the console and project conversations after a restart.
 
+### Conversations
+
+- [x] Track individual replies and pending decisions in the [inbox](docs/guide/terminal.md#work-through-the-inbox).
+- [x] [Answer questions](docs/guide/terminal.md#answer-a-question) from the console or a project architect.
+- [x] [Adopt an existing local session](docs/guide/terminal.md#adopt-a-local-session) after explicit confirmation.
+
 ### Architect support
 
 - [x] Support Codex CLI alongside Claude Code.

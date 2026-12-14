@@ -24,6 +24,8 @@ or open question, required behavior and verification in the owning suite.
 
 | Failure mechanism | Required observation | Check |
 | --- | --- | --- |
+| A directory match starts a new conversation with no native history | Confirm a particular native ID, reject staleness and verify the first resume does not fall back to creation. | [Adoption](../../tests/adoption.test.ts) and [native probe](../PROBES.md#local-session-capabilities) |
+| A running session disappears from search | Show observed activity and a verified terminal when available. Check opening and closing the client, including a writer invisible to a second App Server. | [Client listings](../../tests/session-clients.test.ts), [adoption](../../tests/adoption.test.ts) and [tmux](../../tui/tests/tmux.py) |
 | Follow-up launches a second writer or an unconfirmed send is replayed | Steer the active native turn, preserve attempt and receipt identity across restart, surface uncertainty. | [Daemon](../../tests/daemon.test.ts) and [native input](../../tests/native.test.ts) |
 | A lost worker releases an overlapping workspace too early | Keep the claim while work can still be active. Check process group and late evidence. | [Lifecycle](../../tests/lifecycle.test.ts) and [faults](../../tests/faults.test.ts) |
 | A parent waits for a child while holding the same workspace | Return after staging, drain the parent, transfer the writer claim, then queue review. Race duplicate submissions. | [MCP](../../tests/mcp.test.ts) and [delegation](../../tests/delegation.test.ts) |
@@ -42,5 +44,6 @@ or open question, required behavior and verification in the owning suite.
 | A hidden panel consumes horizontal movement or Ctrl+J submits text | Check both edges with panels open and closed. Distinguish line feed from carriage return. | [tmux](../../tui/tests/tmux.py) and [PTY](../../tui/tests/terminal.py) |
 | Cursor, selection or shortcut hints disappear on wrap or resize | Check grapheme position, copied text, panel bounds, usage age and footer cells. | [Rendered cells](../../tui/src/tests.rs) and [Markdown](../../tui/src/markdown/tests.rs) |
 | A reply only appears after focusing the reader | Fill the transcript with lines that wrap inside the border. Check the last line in the draft, compare wraps after Ctrl+K and restore an earlier reading position. | [Transcript tests](../../tui/src/tests.rs) |
+| A second reply disappears under a newer run or a stale selection answers a different prompt | Open one message, reconnect and race two clients against a changed question. | [Inbox](../../tests/inbox.test.ts), [console answers](../../tests/console-questions.test.ts) and [terminal](../../tui/src/tests.rs) |
 | A stale draft answers a new question | Reopen the editor with a different recipient and check the original binding before sending. | [Draft tests](../../tui/src/tests.rs) |
 | Replaying a whole stack duplicates inherited commits or adjacent merges obscure the review order | Check each original range, parent pair, resulting tree, signatures and plain log separately. | [Manual integration rehearsal](git-workflow.md) |

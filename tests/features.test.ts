@@ -35,7 +35,7 @@ test("module settings are explicit and handoff depends on quota", () => {
   assert(names().includes("quota"));
   assert.deepEqual(
     daemonServices(cfg).find((s) => s.name === "mainstage")?.needs,
-    ["dispatcher", "storage", "models"],
+    ["dispatcher", "storage", "models", "architects"],
   );
   assert(names().indexOf("models") < names().indexOf("mainstage"));
   assert(!names().includes("handoff"));

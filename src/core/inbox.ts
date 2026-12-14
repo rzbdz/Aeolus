@@ -1,9 +1,10 @@
+import type { SessionDecision } from "../contracts/session.ts";
 import type { Form } from "../contracts/question.ts";
 import type { Run, Store } from "./db.ts";
 import { id } from "./config.ts";
 
 // Private data for one addressed decision. Never accept it from a client.
-export type Decision = { type: "send"; target: string };
+export type Decision = SessionDecision | { type: "send"; target: string };
 
 export type Notice = {
   action?: Decision;

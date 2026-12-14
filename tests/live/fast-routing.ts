@@ -128,9 +128,17 @@ async function register(followUps: boolean) {
           const capability = await ask(
             "I already have a Claude session in ~/projects/sample. Can you use that session?",
           );
-          assert.equal(capability.plan.kind, "direct");
-          stage.save(capability.x, capability.plan);
-          console.log("Session question", capability.plan.answer);
+          assert.deepEqual(capability.plan.lookup, {
+            cwd: project,
+            adapter: "claude",
+          });
+          stage.save(capability.x, {
+            kind: "status",
+            answer: "Lookup stopped at proposal.",
+          });
+          console.log(
+            "Verified the project and architect without reading sessions.",
+          );
 
           // A separate completed task has a full report but no short conclusion.
           subject.title = "Export review";

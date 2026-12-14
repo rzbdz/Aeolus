@@ -19,7 +19,7 @@ under a smaller allowance or a stop-on-first-failure requirement.
 
 The separate `--follow-ups` mode runs one sequential scenario with at most
 four fast turns. It blocks summary requests and stops on the first routing
-mismatch. Check the direct capability answer as well as the target IDs.
+mismatch. Check the scoped lookup proposal and target IDs. Never execute native discovery in the live runner.
 
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.

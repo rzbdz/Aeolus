@@ -1,3 +1,4 @@
+import type { SessionJob } from "../contracts/session.ts";
 import type { Form } from "../contracts/question.ts";
 import { migrateInbox, type Notice } from "./inbox.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +13,8 @@ export type Subject = {
   rotateTarget?: string;
 } & Binding;
 export type Binding = {
+  profile?: string;
+  firstResume?: boolean;
   adapter: string;
   generation?: string;
   through?: number;
@@ -26,11 +29,14 @@ export type Binding = {
   seed?: string;
 };
 export type Exchange = {
+  job?: SessionJob;
   id: string;
   seq: number;
   text: string;
   status: "queued" | "running" | "done";
   kind?:
+    | "managed"
+    | "choose"
     | "ask"
     | "confirm"
     | "direct"
@@ -365,7 +371,7 @@ export class Store {
     return {
       throughSeq: this.seq(),
       inbox: this.all<Notice>("inbox").map(({ action, ...item }) => item),
-      exchanges: this.all<Exchange>("exchanges"),
+      exchanges: this.all<Exchange>("exchanges").map(({ job, ...x }) => x),
       subjects,
       inputs: this.all<NativeInput>("inputs"),
       runs: runs.map(({ policy, ...run }) => {

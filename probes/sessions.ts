@@ -1,0 +1,206 @@
+// Exercise the installed clients against a local server with a disposable home.
+// All prompts and replies are synthetic. Nothing is read from a personal profile.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { reply } from "./replies.ts";
+
+process.umask(0o077);
+const root = mkdtempSync(join(tmpdir(), "aeolus-resume-"));
+const cwd = join(root, "sample_app");
+const home = join(root, "state");
+const profile = join(root, ".codex");
+const requests: string[] = [];
+const server = createServer(async (req, res) => {
+  if (!/^\/v1\/(messages|responses)\b/.test(req.url!)) {
+    res.writeHead(404).end();
+    return;
+  }
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  const data = JSON.parse(raw);
+  requests.push(raw);
+  reply(
+    res,
+    data.messages ? "claude" : "codex",
+    data,
+    requests.length,
+    "Synthetic finding " + requests.length,
+  );
+});
+async function run(bin: string, ...args: string[]) {
+  const child = spawn(bin, args, {
+    cwd,
+    timeout: 18000,
+    killSignal: "SIGKILL",
+    stdio: "ignore",
+  });
+  const [code] = await once(child, "close");
+  assert.equal(code, 0, bin + " could not create a local test session");
+}
+try {
+  for (const p of [cwd, profile, join(root, ".claude"), join(home, "workers")])
+    mkdirSync(p, { recursive: true });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const path = process.env.PATH;
+  for (const key of Object.keys(process.env)) delete process.env[key];
+  Object.assign(process.env, {
+    PATH: path,
+    HOME: root,
+    AEOLUS_HOME: home,
+    CLAUDE_CONFIG_DIR: join(root, ".claude"),
+    ANTHROPIC_BASE_URL: url,
+    ANTHROPIC_API_KEY: "fixture",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_AUTOUPDATER: "1",
+    CODEX_HOME: profile,
+  });
+  writeFileSync(
+    join(profile, "config.toml"),
+    `model_provider="local_test"
+model="gpt-5.4"
+[model_providers.local_test]
+name="Local test"
+base_url="${url}/v1"
+wire_api="responses"
+requires_openai_auth=false
+supports_websockets=false
+`,
+  );
+  const { Store } = await import("../src/core/db.ts");
+  const { loadModels } = await import("../src/core/models.ts");
+  const { ModelService } = await import("../src/modules/models/index.ts");
+  const { Architects } = await import("../src/modules/architects/index.ts");
+  const { Dispatcher } = await import("../src/control/dispatcher.ts");
+  const { MainStage } = await import("../src/modules/mainstage/queue.ts");
+  const catalog = new Architects();
+  const db = new Store();
+  try {
+    for (const adapter of ["claude", "codex"]) {
+      const before = requests.length;
+      const original = "Test the " + adapter + " parser";
+      if (adapter === "claude") await run("claude", "-p", original);
+      else await run("codex", "exec", "--skip-git-repo-check", original);
+      assert.equal(requests.length, before + 1);
+      const cfg = {
+        dir: root,
+        architect: { adapter, enabled: [adapter] },
+        executors: {},
+        timeoutMs: 16000,
+        models: loadModels(root, {
+          fast: { model: "fixture", baseUrl: url + "/v1" },
+        }),
+      };
+      const models = new ModelService(
+        new Map([
+          [
+            "openai-compatible",
+            async () => ({
+              async infer({ model }, request) {
+                const exchangeId = /exchangeId=([\w-]+)/.exec(
+                  request.system,
+                )![1];
+                return {
+                  model,
+                  output: {
+                    call: {
+                      name: "find_sessions",
+                      arguments: { exchangeId, adapter, cwd },
+                    },
+                  },
+                };
+              },
+            }),
+          ],
+        ]),
+      );
+      const dispatcher = new Dispatcher(
+        db,
+        cfg,
+        catalog,
+        await import("../src/modules/sessions/index.ts"),
+        await import("../src/modules/recovery/index.ts"),
+      );
+      const stage = (dispatcher.stage = new MainStage(
+        db,
+        cfg,
+        (url, b) => dispatcher.action(url, b, true),
+        models,
+        catalog,
+      ));
+      async function until(ready: () => boolean) {
+        for (let i = 0; i < 500; i++) {
+          dispatcher.tick();
+          if (ready()) return;
+          await wait(50);
+        }
+        throw Error("No expected transition for " + adapter);
+      }
+      try {
+        const find = stage.accept("Find my " + adapter + " session in " + cwd);
+        await until(() => !db.pendingExchanges().length);
+        const q = db.snapshot().inbox.find((i) => i.source === find.exchangeId);
+        assert.equal(q?.kind, "confirmation", q?.text);
+        const originalId = q!.text.match(
+          /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i,
+        )?.[0];
+        assert(originalId);
+        db.tx(() =>
+          dispatcher.action("/v1/inbox/" + q!.id + "/answer", {
+            questionId: q!.questionId,
+            decision: "approve",
+          }),
+        );
+        await until(() => !db.pendingExchanges().length);
+        const subject = db
+          .snapshot()
+          .subjects.find((s) => s.adapter === adapter);
+        assert.equal(
+          subject?.session,
+          originalId,
+          db.snapshot().exchanges.at(-1)?.answer,
+        );
+        assert.equal(requests.length, before + 1);
+        const { runId } = db.tx(() =>
+          dispatcher.action("/v1/subjects/" + subject!.id + "/send", {
+            text: "Continue the investigation",
+          }),
+        );
+        await until(
+          () =>
+            db.run(runId!).ended !== undefined ||
+            db.run(runId!).status === "uncertain",
+        );
+        const result = db.run(runId!);
+        assert.equal(result.status, "completed", result.result);
+        assert.equal(db.subject(subject!.id).session, originalId);
+        assert.equal(requests.length, before + 2);
+        assert(requests.at(-1)!.includes(original));
+        assert(requests.at(-1)!.includes("Synthetic finding " + (before + 1)));
+        assert(requests.at(-1)!.includes("Continue the investigation"));
+        console.log(
+          adapter,
+          "resumed original ID with both previous messages and one follow-up",
+        );
+      } finally {
+        stage.stop();
+        models.stop();
+      }
+    }
+  } finally {
+    db.db.close();
+  }
+} finally {
+  server.close();
+  server.closeAllConnections();
+  rmSync(root, { recursive: true, force: true });
+}

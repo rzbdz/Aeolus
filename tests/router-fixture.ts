@@ -14,8 +14,9 @@ export async function router() {
     )?.[1];
     const text = data.messages.at(-1).content[0].text;
     const cwd = text.split('"')[1] ?? text.split(" ").at(-1);
-    const [name, args] =
-      text === "Offer targets"
+    const [name, args] = text.startsWith("Find a Claude session in ")
+      ? ["find_sessions", { exchangeId, cwd, adapter: "claude" }]
+      : text === "Offer targets"
         ? [
             "ask_user",
             {

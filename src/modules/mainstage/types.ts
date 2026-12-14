@@ -1,6 +1,7 @@
 import type { Question } from "../../contracts/question.ts";
 export type { Exchange } from "../../core/db.ts";
 export type Proposal =
+  | { name: "find_sessions"; exchangeId: string; cwd: string; adapter?: string }
   | { name: "direct"; text: string }
   | {
       name: "dispatch_to_subject";
