@@ -7,11 +7,11 @@ subject and run identity while changing the native session.
 - Never transfer on error text, temporary throttling, timeout or ambiguous delivery.
 - Recheck cancellation and workspace ownership after asynchronous quota reads.
 - Retain each native binding and its own delivery cursor. Apply the receiver's model settings and preserve questions, answers and review evidence once.
-- Stop on a second exhaustion. Avoid promising exactly-once external effects.
+- Rank at launch boundaries only. Require newer confirmed evidence after each exhaustion. Preserve equal-priority incumbents.
 
 ## Verification
 
-Run `node --test tests/handoff.test.ts tests/quota.test.ts`.
+Run `node --test tests/handoff.test.ts tests/quota.test.ts tests/priority.test.ts`.
 Test preflight and mid-run exhaustion, an unavailable target, cancellation
 during lookup, resume on the new adapter and loop prevention.
 

@@ -1,10 +1,26 @@
+import type { Store } from "../../core/db.ts";
 import type { Config } from "../../core/config.ts";
 import { Architects } from "../architects/index.ts";
 import { unknown, type Quota } from "../../contracts/quota.ts";
 export type { Quota } from "../../contracts/quota.ts";
 
+type Evidence = {
+  sample: Quota;
+  blockedAt?: number;
+  failures: number;
+  retryAt: number;
+};
+
+function reset(q: Quota) {
+  return Math.min(...q.windows.map((w) => (w.resetsAt ?? Infinity) * 1000));
+}
+function fresh(q: Quota) {
+  return Date.now() - q.checkedAt <= 60000 && reset(q) > Date.now();
+}
+
 export class Quotas {
-  private values = new Map<string, Quota>();
+  private values = new Map<string, Evidence>();
+  private storage?: Store;
   private controller = new AbortController();
   stop() {
     this.controller.abort();
@@ -15,14 +31,25 @@ export class Quotas {
   constructor(
     active: (adapter: string) => boolean = () => false,
     catalog = new Architects(),
+    storage?: Store,
   ) {
+    this.storage = storage;
+    if (storage)
+      for (const row of storage.db.prepare("SELECT * FROM quota_state").all())
+        this.values.set(String(row.adapter), JSON.parse(String(row.body)));
     this.catalog = catalog;
     this.active = active;
   }
   // Rolling updates can omit a window. Keep only unexpired evidence from the same account view.
   observe(adapter: string, q: Quota) {
-    const old = this.values.get(adapter);
-    if (old && old.checkedAt >= q.checkedAt) return;
+    const old = this.values.get(adapter)?.sample;
+    if (
+      old &&
+      (old.checkedAt > q.checkedAt ||
+        (old.checkedAt === q.checkedAt &&
+          (old.state === "exhausted" || q.state !== "exhausted")))
+    )
+      return;
     const windows = [...q.windows];
     if (old && q.checkedAt - old.checkedAt < 60000) {
       for (const w of old.windows)
@@ -38,20 +65,61 @@ export class Quotas {
     this.record(adapter, { ...q, windows });
   }
   record(adapter: string, q: Quota) {
-    if (q.checkedAt >= (this.values.get(adapter)?.checkedAt ?? 0))
-      this.values.set(adapter, q);
+    const previous = this.values.get(adapter);
+    if (
+      previous &&
+      (q.checkedAt < previous.sample.checkedAt ||
+        (q.checkedAt === previous.sample.checkedAt &&
+          (previous.sample.state === "exhausted" || q.state !== "exhausted")))
+    )
+      return;
+    const evidence: Evidence = {
+      sample: q,
+      blockedAt: previous?.blockedAt,
+      failures: 0,
+      retryAt: Math.min(q.checkedAt + 60000, reset(q)),
+    };
+    if (q.state === "exhausted") {
+      evidence.blockedAt = q.checkedAt;
+      const boundary = reset(q);
+      evidence.retryAt =
+        Number.isFinite(boundary) && boundary > q.checkedAt
+          ? boundary
+          : q.checkedAt + 60000;
+    } else if (
+      q.state === "available" &&
+      fresh(q) &&
+      q.checkedAt > (previous?.blockedAt ?? 0)
+    ) {
+      evidence.blockedAt = undefined;
+    } else {
+      evidence.failures = Math.min(5, (previous?.failures ?? 0) + 1);
+      evidence.retryAt =
+        q.checkedAt + Math.min(900000, 60000 * 2 ** (evidence.failures - 1));
+    }
+    this.storage?.db
+      .prepare(
+        "INSERT INTO quota_state VALUES(?,?) ON CONFLICT(adapter) DO UPDATE SET body=excluded.body",
+      )
+      .run(adapter, JSON.stringify(evidence));
+    this.values.set(adapter, evidence);
   }
   current(adapter: string): Quota {
-    const q = this.values.get(adapter);
+    const q = this.values.get(adapter)?.sample;
     if (!q) return unknown();
-    if (
-      Date.now() - q.checkedAt > 60000 ||
-      q.windows.some(
-        (w) => w.resetsAt !== undefined && w.resetsAt <= Date.now() / 1000,
-      )
-    )
-      return { ...q, state: "unknown" };
-    return q;
+    return fresh(q) ? q : { ...q, state: "unknown" };
+  }
+  blocked(adapter: string) {
+    return this.values.get(adapter)?.blockedAt !== undefined;
+  }
+  due(adapter: string) {
+    return (
+      (this.values.get(adapter)?.retryAt ?? 0) <= Date.now() &&
+      !this.active(adapter)
+    );
+  }
+  retryAt(adapter: string) {
+    return this.values.get(adapter)?.retryAt;
   }
   async refresh(cfg: Config, only?: string, automatic = false) {
     const { signal } = this.controller;
@@ -64,9 +132,9 @@ export class Quotas {
         const pending = this.pending.get(adapter);
         if (pending) return pending;
         const previous = this.values.get(adapter);
-        if (automatic && previous && Date.now() - previous.checkedAt < 60000)
-          return;
+        if (automatic && previous && previous.retryAt > Date.now()) return;
         const task = readQuota(cfg, signal)
+          .catch(unknown)
           .then((q) => {
             // A worker may have started and reported a newer observation during the lookup.
             if (

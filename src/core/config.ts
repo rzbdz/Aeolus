@@ -12,6 +12,7 @@ export const home = resolve(
 export const socket = join(home, "aeolusd.sock");
 export type { Executor };
 const switches = ["quota", "mainstage", "delegation"] as const;
+export type Priority = "high" | "medium" | "low";
 export type Config = {
   modules?: Partial<Record<(typeof switches)[number], { enabled: boolean }>>;
   architect: {
@@ -19,6 +20,7 @@ export type Config = {
     model?: string;
     enabled?: string[];
     autoHandoff?: boolean;
+    priorities?: Record<string, Priority>;
   };
   timeoutMs?: number;
   contextWindow?: number;
@@ -71,8 +73,21 @@ export function config(file = configFile()): Config {
         new Set(architect.enabled).size !== architect.enabled.length)) ||
     (architect.autoHandoff !== undefined &&
       typeof architect.autoHandoff !== "boolean") ||
+    (architect.priorities !== undefined &&
+      (!architect.priorities ||
+        typeof architect.priorities !== "object" ||
+        Array.isArray(architect.priorities) ||
+        Object.entries(architect.priorities).some(
+          ([key, value]) =>
+            !/^[a-zA-Z0-9_-]+$/.test(key) ||
+            (architect.enabled && !architect.enabled.includes(key)) ||
+            !["high", "medium", "low"].includes(value as string),
+        ))) ||
     Object.keys(architect).some(
-      (k) => !["adapter", "model", "enabled", "autoHandoff"].includes(k),
+      (k) =>
+        !["adapter", "model", "enabled", "autoHandoff", "priorities"].includes(
+          k,
+        ),
     )
   )
     throw Error("Invalid architect configuration");

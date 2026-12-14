@@ -60,11 +60,13 @@ export type NativeInput = {
 export type Run = {
   generation?: string;
   handoffPending?: boolean;
+  exhaustedAt?: number;
   continuation?: boolean;
   answerId?: string;
   handoff?: {
     from: string;
     to: string;
+    reason?: "quota" | "priority";
     session: string;
     attempt?: string;
     at: number;
@@ -170,7 +172,7 @@ export class Store {
       const version = Number(
         this.db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 3) throw Error("Database created by a newer version");
+      if (version > 4) throw Error("Database created by a newer version");
       if (version < 2) {
         // The first schema used local profile names for a single native adapter.
         this.db.exec(`
@@ -186,6 +188,10 @@ export class Store {
             source TEXT NOT NULL, body TEXT NOT NULL,
             PRIMARY KEY(subject,position), UNIQUE(subject,source));
           PRAGMA user_version=3;`);
+      if (version < 4)
+        this.db.exec(`
+        CREATE TABLE quota_state(adapter TEXT PRIMARY KEY, body TEXT NOT NULL);
+        PRAGMA user_version=4;`);
     });
   }
   tx<T>(f: () => T): T {

@@ -75,7 +75,7 @@ export function daemonServices(cfg: Config): Service[] {
                   r.status === "running" &&
                   storage.subject(r.subject).adapter === adapter,
               );
-          return (dispatcher.quotas = new Quotas(active, architects));
+          return (dispatcher.quotas = new Quotas(active, architects, storage));
         },
         { optional: true, stop: (quota) => quota.stop() },
       ),

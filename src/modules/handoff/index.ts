@@ -5,86 +5,132 @@ import { select, adopt } from "../sessions/index.ts";
 import { base, read } from "../../control/inputs.ts";
 import type { Quotas, Quota } from "../quota/index.ts";
 
-// Only the availability read is asynchronous. The dispatcher rechecks current
-// run, cancellation and workspace ownership on every tick before committing.
+const ranks = { high: 2, medium: 1, low: 0 };
+export function order(cfg: Config, enabled: string[], incumbent: string) {
+  const rank = (name: string) =>
+    ranks[cfg.architect.priorities?.[name] ?? "medium"];
+  return [...enabled].sort(
+    (a, b) =>
+      rank(b) - rank(a) || Number(b === incumbent) - Number(a === incumbent),
+  );
+}
+
+// A probe only updates quota evidence. All decisions are repeated on the
+// dispatcher tick that acquires the workspace and commits the next attempt.
 export class Handoffs {
   private catalog: Architects;
   constructor(catalog = new Architects()) {
     this.catalog = catalog;
   }
-  private checks = new Map<string, boolean>();
+  private checks = new Map<string, Set<string>>();
   prune(active: Run[]) {
     for (const key of this.checks.keys())
       if (!active.some((r) => r.id === key && r.status === "queued"))
         this.checks.delete(key);
   }
+  private checking(cfg: Config, quotas: Quotas, r: Run, adapter: string) {
+    let pending = this.checks.get(r.id);
+    if (pending?.has(adapter)) return true;
+    if (!quotas.due(adapter)) return false;
+    if (!pending) {
+      pending = new Set();
+      this.checks.set(r.id, pending);
+    }
+    pending.add(adapter);
+    void quotas
+      .refresh(cfg, adapter)
+      .catch(() => {
+        if (!quotas.due(adapter)) return;
+        quotas.record(adapter, {
+          state: "unknown",
+          checkedAt: Date.now(),
+          windows: [],
+        });
+      })
+      .finally(() => pending.delete(adapter));
+    return true;
+  }
   prepare(db: Store, cfg: Config, quotas: Quotas, s: Subject, r: Run) {
-    if (r.parent || r.handoff) return true;
-    const from = s.adapter;
-    // A failed attempt must never be replayed as a fresh dispatch after restart.
-    // A preflight probe alone does not commit a run to a transfer.
-    if (r.handoffPending) {
-      if (!cfg.architect.autoHandoff)
+    if (r.parent) return true;
+    if (!cfg.architect.autoHandoff) {
+      if (r.handoffPending)
         throw Error("Quota exhausted. Automatic handoff disabled.");
-      const evidence = read<Quota>(base(r) + ".quota");
-      if (evidence) quotas.record(from, evidence);
-      if (!evidence || quotas.current(from).state !== "exhausted")
-        throw Error("Quota evidence expired. Inspect the failed attempt.");
-    } else if (
-      !cfg.architect.autoHandoff ||
-      quotas.current(from).state !== "exhausted"
-    ) {
-      this.checks.delete(r.id);
       return true;
     }
-    const to = this.catalog.enabled(cfg).find((a) => a.id !== from)?.id;
-    if (!to) throw Error("Quota exhausted. No other architect is enabled.");
-    if (quotas.current(to).state === "unknown" && !this.checks.has(r.id)) {
-      this.checks.set(r.id, false);
-      void quotas
-        .refresh(cfg, to)
-        .catch(() => {
-          quotas.record(to, {
-            state: "unknown",
-            checkedAt: Date.now(),
-            windows: [],
-          });
-        })
-        .then(() => {
-          if (this.checks.has(r.id)) this.checks.set(r.id, true);
+    const from = s.adapter;
+    if (r.handoffPending) {
+      const evidence = read<Quota>(base(r) + ".quota");
+      if (
+        !r.exhaustedAt &&
+        (!evidence ||
+          evidence.state !== "exhausted" ||
+          Date.now() - evidence.checkedAt > 60000)
+      )
+        throw Error("Quota evidence expired. Inspect the failed attempt.");
+      if (evidence?.state === "exhausted") quotas.record(from, evidence);
+      else
+        quotas.record(from, {
+          state: "exhausted",
+          checkedAt: r.exhaustedAt!,
+          windows: [],
         });
-      return false;
     }
-    if (this.checks.get(r.id) === false) return false;
+    const enabled = this.catalog.enabled(cfg).map((a) => a.id);
+    const blocked = quotas.blocked(from);
+    const candidates = order(cfg, enabled, from);
+    for (const to of candidates) {
+      const state = quotas.current(to).state;
+      if (
+        to === from &&
+        !blocked &&
+        (!r.handoffPending || state === "available")
+      ) {
+        this.checks.delete(r.id);
+        r.handoffPending = undefined;
+        return true;
+      }
+      if (state !== "available" || quotas.blocked(to)) {
+        if (this.checking(cfg, quotas, r, to)) return false;
+        continue;
+      }
+      this.checks.delete(r.id);
+      db.tx(() => {
+        const session = s.session;
+        adopt(db, s);
+        select(
+          db,
+          s,
+          to,
+          to === cfg.architect.adapter ? (cfg.architect.model ?? null) : null,
+        );
+        const reason = blocked || r.handoffPending ? "quota" : "priority";
+        r.handoff = {
+          from,
+          to,
+          session,
+          attempt: r.attempt,
+          at: Date.now(),
+          reason,
+        };
+        r.handoffPending = undefined;
+        db.put("runs", r);
+        const message =
+          from +
+          " → " +
+          to +
+          " · " +
+          (reason === "quota"
+            ? "quota exhausted"
+            : "higher priority available");
+        db.entry(s.id, "Architect handoff", message, r.id);
+        if (r.notify) db.entry("main", s.title, message, r.id);
+        db.event("run.architect_changed", r.id);
+      });
+      return true;
+    }
     this.checks.delete(r.id);
-    const state = quotas.current(to).state;
-    if (state !== "available")
-      throw Error(
-        `${from} quota exhausted. ${to} availability: ${state}. No handoff.`,
-      );
-    db.tx(() => {
-      const session = s.session;
-      adopt(db, s);
-      select(
-        db,
-        s,
-        to,
-        to === cfg.architect.adapter ? (cfg.architect.model ?? null) : null,
-      );
-      r.handoff = { from, to, session, attempt: r.attempt, at: Date.now() };
-      r.handoffPending = undefined;
-      db.put("subjects", s);
-      db.put("runs", r);
-      db.entry(
-        s.id,
-        "Architect handoff",
-        `${from} → ${to} · quota exhausted`,
-        r.id,
-      );
-      if (r.notify)
-        db.entry("main", s.title, `${from} → ${to} · quota exhausted`, r.id);
-      db.event("run.architect_changed", r.id);
-    });
-    return true;
+    if (enabled.every((name) => quotas.blocked(name)))
+      throw Error("Quota exhausted. No other architect is available.");
+    throw Error("Architect availability unknown. No handoff.");
   }
 }

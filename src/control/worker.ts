@@ -64,6 +64,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   let outcome: Outcome | undefined;
   let conflict = false;
   let limitRejected = false;
+  let windows: import("../contracts/quota.ts").Quota["windows"] = [];
   const replies: NonNullable<Outcome["replies"]> = [];
   let last: string[] = [];
   // These sets contain identifiers only. Input bytes go directly to the CLI.
@@ -180,6 +181,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     }
     if (event.type === "quota") {
       limitRejected = event.rejected === true;
+      if (event.quota.windows.length) windows = event.quota.windows;
       if (spec.trackQuota !== false) publish(".quota", event.quota);
       return;
     }
@@ -337,7 +339,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       publish(".quota", {
         state: "exhausted",
         checkedAt: Date.now(),
-        windows: [],
+        windows,
       });
     done.exhausted = true;
   }

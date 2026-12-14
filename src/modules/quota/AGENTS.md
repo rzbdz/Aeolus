@@ -7,7 +7,7 @@ the decision to transfer a run.
 - Reuse pending lookups and fresh automatic results. Keep manual refresh semantics explicit.
 - Preserve per-window observation times. Compare reset seconds and checked milliseconds in consistent units.
 - Discard stale evidence and prevent late lookups from replacing newer observations.
-- Keep unknown and exhausted distinct. Abort probes on disposal.
+- Persist exhaustion across restarts. A reset time schedules a check. Only newer availability permits re-entry. Keep unknown and exhausted distinct. Abort probes on disposal.
 
 ## Verification
 

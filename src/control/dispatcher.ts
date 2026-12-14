@@ -77,6 +77,9 @@ export class Dispatcher {
     this.sessions = sessions;
     this.recovery = recovery;
     this.architects = catalog.enabled(cfg).map((a) => a.id);
+    for (const name of Object.keys(cfg.architect.priorities ?? {}))
+      if (!this.architects.includes(name))
+        throw Error("Priority for unknown or disabled architect: " + name);
     this.db = db;
     this.cfg = cfg;
   }
@@ -261,7 +264,7 @@ export class Dispatcher {
       const previous = r.attempt;
       try {
         this.start(r, s);
-        held.push(s.key);
+        if (this.db.run(r.id).status === "running") held.push(s.key);
       } catch (e) {
         this.db.tx(() => {
           const stored = this.db.run(r.id);
@@ -305,7 +308,11 @@ export class Dispatcher {
     worker.unref();
   }
   private plan(r: Run, s: Subject) {
-    if (!this.catalog.has(s.adapter) || workspace(s.cwd).key !== s.key)
+    if (
+      !this.catalog.has(s.adapter) ||
+      (!r.parent && !this.architects.includes(s.adapter)) ||
+      workspace(s.cwd).key !== s.key
+    )
       throw Error("Configuration or workspace changed");
     const options =
       r.executor && Object.hasOwn(this.cfg.executors, r.executor)
@@ -497,6 +504,11 @@ export class Dispatcher {
         );
       }
       if (!out) return;
+      if (out.exhausted && this.recovery.childGroupAlive(read(path + ".pid"))) {
+        out.issue = "process_alive";
+        out.unconfirmed = true;
+        out.error = "Child processes remain. Check the run.";
+      }
       r.issue = out.issue;
       if (r.status === "uncertain") {
         r.result = undefined;
@@ -625,7 +637,6 @@ export class Dispatcher {
         if (
           this.handoffs &&
           this.cfg.architect.autoHandoff &&
-          !r.handoff &&
           quota?.state === "exhausted" &&
           this.quotas?.current(s.adapter).state === "exhausted"
         ) {
@@ -642,7 +653,8 @@ export class Dispatcher {
             text: "Quota exhausted. Verify prior effects.",
             outcome: "exhausted",
           });
-          r.continuation = true;
+          r.exhaustedAt = quota.checkedAt;
+          r.continuation = receipt !== "rejected";
           r.handoffPending = true;
           r.status = "queued";
           this.db.put("runs", r);

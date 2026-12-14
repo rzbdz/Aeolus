@@ -644,14 +644,15 @@ test("handoff waits for the probe, respects cancellation and fails closed on loo
   const prepare = () => h.prepare(db, d.cfg, d.quotas, s, r);
   assert.throws(prepare, /disabled/);
   d.cfg.architect.autoHandoff = true;
-  t.mock.method(d.quotas, "refresh", async () => {
+  const probe = t.mock.method(d.quotas, "refresh", async () => {
     throw Error("disconnected");
   });
   assert.equal(prepare(), false);
   assert.equal(prepare(), false);
   h.prune([{ ...r, status: "cancelled" }]);
   await flush();
-  assert.equal(prepare(), false);
+  assert.throws(prepare, /unknown/);
+  assert.equal(probe.mock.callCount(), 1);
   h.prune([r]);
   await flush();
   assert.throws(prepare, /unknown/);

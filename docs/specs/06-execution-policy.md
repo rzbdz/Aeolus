@@ -68,8 +68,16 @@ A transaction parks the original binding and records the change on the
 same run and subject. The new architect gets a checkpoint with user requests,
 recent evidence and any pending question, answer or review. It must verify
 prior work before continuing. Native session IDs stay with their original
-adapter. The receiver uses its own model settings. A second limit stops the
-run. Handoff cannot guarantee exactly-once external side effects.
+adapter. The receiver uses its own model settings. Each further transfer requires fresh
+evidence. Handoff cannot guarantee exactly-once external side effects.
+
+Rank candidates by the configured priority, breaking ties in favor of the
+incumbent and then configuration order. Recheck at launch, answer and review
+boundaries. A higher priority observation cannot preempt a live attempt.
+Schema 4 persists the last quota sample, exhaustion time and next check per
+adapter. Expiration changes availability to unknown. Only strictly newer,
+confirmed availability clears a block. Repeated unavailable lookups back
+off from one minute to fifteen minutes. Explicit refresh remains available.
 
 ## Native input and evidence
 
