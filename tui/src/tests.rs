@@ -782,6 +782,95 @@ fn markdown_is_styled_in_replies_and_user_input_is_literal() {
 }
 
 #[test]
+fn draft_shows_the_latest_reply_before_reader_focus() {
+    // Each history line fits the outer panel but wraps inside its borders.
+    let history = format!("Prior {}\n", "x".repeat(26)).repeat(5);
+    let mut a = app(json!({
+        "exchanges":[{"id":"a","status":"done","text":history},
+                     {"id":"b","status":"running","text":"Inspect ~/sample and review the report"}]
+    }));
+    let mut t = Terminal::new(TestBackend::new(34, 15)).unwrap();
+    t.draw(|f| view::render(f, &a)).unwrap();
+    a.data["exchanges"][1]["status"] = json!("done");
+    a.data["entries"] = json!([
+        {"subject":"main","role":"Console","run":"b","text":"**Checks passed**. See the detailed result."}
+    ]);
+    t.draw(|f| view::render(f, &a)).unwrap();
+    let draft = t.backend().buffer();
+    assert!(!draft.content.iter().any(|c| c.bg == crate::theme::CURSOR));
+    let text = draft.content.iter().map(|c| c.symbol()).collect::<String>();
+    assert!(text.contains("result."), "{draft:?}");
+    ctrl(&mut a, 'k');
+    t.draw(|f| view::render(f, &a)).unwrap();
+    keys(&mut a, "yy");
+    assert_eq!(
+        a.clipboard.as_deref(),
+        Some("Checks passed. See the detailed result.")
+    );
+}
+
+#[test]
+fn a_single_visible_row_follows_the_tail_without_moving_the_reader() {
+    let mut a = app(json!({"entries":[{"subject":"main","role":"You","text":"first\nlast"}]}));
+    let mut t = Terminal::new(TestBackend::new(32, 8)).unwrap();
+    ctrl(&mut a, 'k');
+    t.draw(|f| view::render(f, &a)).unwrap();
+    keys(&mut a, "ggj");
+    t.draw(|f| view::render(f, &a)).unwrap();
+    assert_eq!(t.backend().buffer()[(2, 2)].symbol(), "f");
+    ctrl(&mut a, 'j');
+    t.draw(|f| view::render(f, &a)).unwrap();
+    assert_eq!(t.backend().buffer()[(2, 2)].symbol(), "l");
+    ctrl(&mut a, 'k');
+    t.draw(|f| view::render(f, &a)).unwrap();
+    assert_eq!(t.backend().buffer()[(2, 2)].bg, crate::theme::CURSOR);
+    keys(&mut a, "yy");
+    assert_eq!(a.clipboard.as_deref(), Some("first"));
+}
+
+#[test]
+fn transcript_wraps_stay_put_across_focus_changes_and_resize() {
+    let text = "Earlier line\n".repeat(20)
+        + "Check ~/sample 🦀🦀🦀🦀 for changes in cafe\u{301} and report back.";
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Example","cwd":"/sample"}],
+        "entries":[{"subject":"main","role":"You","text":text},
+                   {"subject":"s","role":"You","text":text}]
+    }));
+    for mode in ["console", "preview", "pinned"] {
+        match mode {
+            "preview" => a.open("s".into()),
+            "pinned" => press(&mut a, Char('p')),
+            _ => {}
+        }
+        for width in [120, 36, 81, 48] {
+            let mut t = Terminal::new(TestBackend::new(width, 22)).unwrap();
+            let mut rows = |a: &App| {
+                t.draw(|f| view::render(f, a)).unwrap();
+                t.backend()
+                    .buffer()
+                    .content
+                    .chunks_exact(width as usize)
+                    .take(21)
+                    .map(|row| {
+                        row.iter()
+                            .map(|c| c.symbol())
+                            .collect::<String>()
+                            .replace('▎', " ")
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if a.focus == Focus::Read {
+                ctrl(&mut a, 'j');
+            }
+            let draft = rows(&a);
+            ctrl(&mut a, 'k');
+            assert_eq!(draft, rows(&a), "{mode} at width {width}");
+        }
+    }
+}
+
+#[test]
 fn bottom_keeps_reader_focus_until_ctrl_j() {
     for (subject, pinned) in [(false, false), (true, false), (true, true)] {
         let mut a = app(json!({"subjects":[{"id":"s","title":"logs"}],
@@ -1435,7 +1524,7 @@ fn wrapped_text_objects_and_visual_line_navigation() {
     for c in "Gk0fz".chars() {
         reader.key(Char(c));
         terminal
-            .draw(|f| reader.paint(f, f.area(), &lines))
+            .draw(|f| reader.paint(f, f.area(), &lines, true))
             .unwrap();
     }
 }

@@ -40,6 +40,9 @@ individual availability.
 Ctrl+K focuses the transcript. The highlighted line and cursor mark the
 current position. Moving down at the last line keeps focus in the reader.
 The reader operates on rendered text, including wrapped Markdown lines.
+The transcript follows the latest reply while the draft has focus.
+Returning to the reader restores the reading position. Both views use
+the same line breaks, and copying a line omits soft wraps.
 
 | Keys | Action |
 | --- | --- |

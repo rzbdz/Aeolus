@@ -81,17 +81,6 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     if let Some(cwd) = cwd {
         f.render_widget(Line::from(format!(" Directory {cwd}").fg(MUTED)), dir)
     }
-    let width = body.width.saturating_sub(2) as usize;
-    let (mut lines, starts) = if id == "main" {
-        crate::transcript::stage(app, width)
-    } else {
-        transcript(app, id, draft.details, width)
-    };
-    if lines.is_empty() {
-        lines.push(Line::from(
-            " Press i to type or Space for shortcuts.".fg(MUTED),
-        ))
-    }
     let label = match items(&app.data["subjects"])
         .iter()
         .find(|s| s["id"] == id)
@@ -101,19 +90,27 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
         None => app.title(id).to_owned(),
     };
     let block = panel(&label, active);
-    if active {
-        let inner = block.inner(body);
-        let mut reader = draft.reader.borrow_mut();
-        reader.sync(&lines, &starts, width.saturating_sub(1).max(1));
-        f.render_widget(block, body);
-        reader.paint(f, inner, &lines);
+    let inner = block.inner(body);
+    f.render_widget(block, body);
+    // Reserve the reader marker even when the draft has focus.
+    let width = usize::from(inner.width.saturating_sub(1).max(1));
+    let (mut lines, starts) = if id == "main" {
+        crate::transcript::stage(app, width)
     } else {
-        let p = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .block(block);
-        let scroll = (p.line_count(body.width) as u16).saturating_sub(body.height);
-        f.render_widget(p.scroll((scroll, 0)), body);
+        transcript(app, id, draft.details, width)
+    };
+    // A separator belongs between messages, never below the last visible row.
+    if lines.last().is_some_and(|line| line.spans.is_empty()) {
+        lines.pop();
     }
+    if lines.is_empty() {
+        lines.push(Line::from(
+            " Press i to type or Space for shortcuts.".fg(MUTED),
+        ))
+    }
+    let mut reader = draft.reader.borrow_mut();
+    reader.sync(&lines, &starts, width);
+    reader.paint(f, inner, &lines, active);
 }
 fn editor(f: &mut Frame, app: &App, draft: &Draft, area: Rect, active: bool) {
     let name = if app
