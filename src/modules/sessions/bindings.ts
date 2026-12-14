@@ -1,6 +1,5 @@
 import { id } from "../../core/config.ts";
 import type { Store, Subject, Binding } from "../../core/db.ts";
-import { history } from "./work.ts";
 
 // Keep the selected binding on the subject for compatibility with existing
 // clients and databases. Park only native state when switching architects.
@@ -90,9 +89,12 @@ export function replace(db: Store, s: Subject, reason: string) {
 export function advance(db: Store, s: Subject, confirmed = s.through ?? 0) {
   if (!s.generation) return;
   let through = Math.max(s.through ?? 0, confirmed);
-  for (const entry of history(db, s.id, through)) {
+  const owned = db.db.prepare(
+    "SELECT position,json_extract(body,'$.owner') AS owner FROM work WHERE subject=? AND position>? ORDER BY position",
+  );
+  for (const entry of owned.iterate(s.id, through)) {
     if (entry.owner !== s.generation) break;
-    through = entry.position;
+    through = Number(entry.position);
   }
   if (s.through !== through) {
     s.through = through;

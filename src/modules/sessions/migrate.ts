@@ -1,4 +1,11 @@
-import type { Entry, NativeInput, Run, Store, Subject } from "../../core/db.ts";
+import {
+  earlierRoles,
+  type Entry,
+  type NativeInput,
+  type Run,
+  type Store,
+  type Subject,
+} from "../../core/db.ts";
 import { id } from "../../core/config.ts";
 import { record } from "./work.ts";
 
@@ -18,13 +25,20 @@ export function adopt(db: Store, s: Subject) {
     .map((row) => JSON.parse(String(row.body)) as Run);
   if (!s.resume && !runs.some((r) => r.session)) return;
   const byId = new Map(runs.map((r) => [r.id, r]));
-  const entries = db
-    .all<Entry>("entries")
-    .filter((e) => e.subject === s.id && e.run);
+  const entries = db.db
+    .prepare(
+      "SELECT body FROM entries WHERE json_extract(body,'$.subject')=? AND json_extract(body,'$.run') IS NOT NULL ORDER BY rowid",
+    )
+    .all(s.id)
+    .map((row) => JSON.parse(String(row.body)) as Entry);
   const answers = new Map<string, Entry>();
-  for (const e of entries)
+  const reported = new Set<string>();
+  for (const e of entries) {
+    e.role = earlierRoles.get(e.role) ?? e.role;
+    if (byId.get(e.run!)?.result === e.text) reported.add(e.run!);
     if (e.role === "You" && e.commandIds?.length)
       answers.set(e.commandIds[0], e);
+  }
   const seen = new Set<Entry>();
   let count = 0;
   function importEntry(e: Entry) {
@@ -33,16 +47,27 @@ export function adopt(db: Store, s: Subject) {
     if (!r || (!r.session && !r.parent && !r.ended)) return;
     seen.add(e);
     if (e.role === "You") {
-      const input = e.inputId
-        ? db.get<NativeInput>("inputs", e.inputId)
+      const row =
+        e.inputId &&
+        db.db
+          .prepare(
+            "SELECT body FROM inputs WHERE id=? AND json_extract(body,'$.run')=?",
+          )
+          .get(e.inputId, r.id);
+      const input: NativeInput | undefined = row
+        ? JSON.parse(String(row.body))
         : undefined;
       const answer = input?.attempt && answers.get(input.attempt);
       if (answer) importEntry(answer);
       record(db, r, {
-        kind: input ? "correction" : e.commandIds ? "answer" : "request",
-        source: "legacy:" + count++,
+        kind: e.inputId ? "correction" : e.commandIds ? "answer" : "request",
+        source: e.inputId
+          ? "correction:" + e.inputId
+          : !e.commandIds && e.text === r.text
+            ? "request:" + r.id
+            : "legacy:" + count++,
         origin: "user",
-        outcome: input?.status ?? "historical",
+        outcome: e.inputId ? (input?.status ?? "unknown") : "historical",
         text: e.text,
       });
     } else if (
@@ -74,10 +99,7 @@ export function adopt(db: Store, s: Subject) {
         outcome: "historical",
         text: task,
       });
-    if (
-      run.result &&
-      !entries.some((e) => e.run === run.id && e.text === run.result)
-    )
+    if (run.result && !reported.has(run.id))
       record(db, run, {
         source: "legacy:report:" + run.id,
         kind: "report",

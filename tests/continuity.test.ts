@@ -314,7 +314,8 @@ test("legacy native history resumes with an explicit gap and excludes future inp
   adopt(db, s);
   assert.equal(s.session, "C1");
   assert.equal(s.seed, undefined);
-  const { prompt } = prepare(db, s, next, id(), 64000);
+  const { prompt, packet } = prepare(db, s, next, id(), 64000);
+  assert.equal(packet.mode, "checkpoint");
   assert.match(prompt, /unverified/);
   assert.match(prompt, /look at source/);
   assert.equal(prompt.split("next").length, 2);
@@ -554,4 +555,26 @@ test("current user corrections outrank optional evidence even when the packet ba
   assert.match(tight.prompt, /Keep parser behavior/);
   assert.doesNotMatch(tight.prompt, /Historical details/);
   assert.throws(() => prepare(db, s, task, id(), room - 5), /Split/);
+});
+
+test("upgrade scopes historical answers and preserves missing input as unknown", async (t) => {
+  const { db, r, s } = fixture(t);
+  delete s.generation;
+  const { earlierRoles } = await import("../src/core/db.ts");
+  const earlier = [...earlierRoles].find(([, label]) => label === "You")![0];
+  db.entry(s.id, earlier, r.text, r.id);
+  db.entry(s.id, "You", "Lost correction", r.id, "lost-input");
+  db.entry(s.id, "You", "Unverified answer", r.id, undefined, ["a"]);
+  db.entry(s.id, "Architect", "finished", r.id);
+  db.put("runs", { ...r, result: "finished" });
+  db.entry("unrelated", "You", "Private", r.id);
+  adopt(db, s);
+  const items = history(db, s.id);
+  assert.equal(items[0].source, "request:" + r.id);
+  assert.equal(items[1].outcome, "unknown");
+  assert.equal(items[2].kind, "answer");
+  assert.equal(items.filter((e) => e.text === "finished").length, 1);
+  assert(!items.some((e) => e.text === "Private"));
+  const { prompt } = prepare(db, s, r, id(), 5000);
+  assert.equal(prompt.split(r.text).length, 2);
 });

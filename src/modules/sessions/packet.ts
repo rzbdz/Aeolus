@@ -149,7 +149,10 @@ export function prepare(
     projected(direct) < limit
   )
     return { prompt: direct, packet, source };
-  packet.mode = s.resume ? "delta" : "checkpoint";
+  packet.mode =
+    s.resume && !raw.some((e) => e.source === "migration")
+      ? "delta"
+      : "checkpoint";
   const selected: Work[] = [];
   const optional: Work[] = [];
   for (const item of group(records)) {

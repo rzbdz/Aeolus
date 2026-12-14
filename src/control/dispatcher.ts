@@ -149,6 +149,8 @@ export class Dispatcher {
           ...workspace(String(b.cwd ?? "")),
           adapter,
           model: this.cfg.architect.model ?? null,
+          generation: id(),
+          through: 0,
           session: id(),
           resume: false,
           turns: 0,
