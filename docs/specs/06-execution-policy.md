@@ -37,12 +37,16 @@ the architect to request one.
 
 ## Session rotation
 
-A subject can outlive its native session. Before a fresh request resumes an
-existing session, Aeolus checks the completed turn count and estimated
-context with the incoming text. The defaults are 10 turns or 70% of a
-64,000-token window. The launch check includes instructions and any handoff.
-At 85% or more it rejects the architect prompt and asks for a smaller task.
-These are context estimates, not measurements of account usage.
+Each architect retains its own native session, model, generation, usage
+baseline and confirmed work position in a subject. Resume a compatible
+session regardless of age, turn count and estimated occupancy. The native
+client owns compression. A client-specific change to bound instructions or
+a confirmed missing session before any accepted input can replace only
+the affected generation. Preserve the binding on ambiguous transport errors.
+
+Aeolus checks the outgoing prompt, including injected instructions and
+handoff material. At 85% or more of the configured input window it asks
+for a smaller task. Earlier native usage is excluded from this estimate.
 
 A manual rotation during active work stays pending until the subject is
 idle. Rotation issues a new native session ID and builds a bounded handoff
@@ -60,7 +64,7 @@ runs do not switch. The dispatcher checks workspace ownership and cancellation
 again after the availability lookup. Observations expire after one minute or
 at the first reported reset, whichever comes first.
 
-A transaction archives the original session and records the change on the
+A transaction parks the original binding and records the change on the
 same run and subject. The new architect gets a checkpoint with user requests,
 recent evidence and any pending question, answer or review. It must verify
 prior work before continuing. Native session IDs stay with their original

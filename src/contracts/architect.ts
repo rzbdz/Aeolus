@@ -25,6 +25,7 @@ export type Spec = {
   previousUsage?: Record<string, number>;
 };
 export type Outcome = {
+  resumeFailure?: "missing" | "incompatible";
   exhausted?: boolean;
   nativeSession?: string;
   totals?: Record<string, number>;
@@ -69,6 +70,7 @@ export interface ArchitectAdapter {
   id: string;
   capabilities: { liveAppend: boolean; resume: boolean };
   sessionKey?(instructions?: string, delegation?: boolean): string;
+  instructions?(instructions?: string, delegation?: boolean): string;
   open(spec: Spec): Invocation;
 }
 

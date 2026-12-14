@@ -31,8 +31,8 @@ projects. Clients and the daemon must agree on the state directory.
 | `models` | Omitted | Main console model settings |
 | `executors` | `{}` | Map of aliases to [executor settings](../guide/delegation.md) |
 | `timeoutMs` | 900000 | Worker attempt timeout in milliseconds |
-| `rotateAfterTurns` | 10 | Architect turn threshold for rotation |
-| `contextWindow` | 64000 | Estimated architect context capacity in tokens |
+| `rotateAfterTurns` | Ignored | Legacy positive integer accepted for compatibility |
+| `contextWindow` | 64000 | Window for outgoing architect input checks in tokens |
 
 Use positive integers for the three lifecycle settings. Unknown top-level
 fields are rejected. The architect context window and the console model

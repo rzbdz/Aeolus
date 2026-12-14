@@ -21,7 +21,6 @@ export type Config = {
     autoHandoff?: boolean;
   };
   timeoutMs?: number;
-  rotateAfterTurns?: number;
   contextWindow?: number;
   models?: ReturnType<typeof loadModels>;
   executors: Record<string, Executor>;
@@ -111,7 +110,6 @@ export function config(file = configFile()): Config {
     architect,
     executors,
     timeoutMs,
-    rotateAfterTurns,
     contextWindow,
     models: raw.models === undefined ? undefined : loadModels(dir, raw.models),
   };

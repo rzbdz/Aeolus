@@ -205,6 +205,15 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       // A refused follow-up must not terminate the active command.
       if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
     } else {
+      if (
+        event.outcome.resumeFailure &&
+        !receipts[spec.commandId] &&
+        !outcome &&
+        sent.size === 1
+      ) {
+        receipts[spec.commandId] = "rejected";
+        publish(".inputs", receipts);
+      }
       const ids =
         event.commandIds ??
         [...sent].filter(
@@ -332,6 +341,17 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       });
     done.exhausted = true;
   }
+  if (
+    outcome?.resumeFailure &&
+    !unconfirmed &&
+    !stopped &&
+    spec.resume &&
+    receipts[spec.commandId] === "rejected" &&
+    sent.size === 1 &&
+    !existsSync(base + ".work") &&
+    !existsSync(base + ".delegate")
+  )
+    done.resumeFailure = outcome.resumeFailure;
   if (last.length) done.commandIds = last;
   if (unconfirmed) done.unconfirmed = true;
   if (alive) done.issue = "process_alive";

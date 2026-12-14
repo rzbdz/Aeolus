@@ -12,6 +12,7 @@ const tokens = [
 ] as const;
 export const claude: ArchitectAdapter = {
   id: "claude",
+  instructions: rules,
   capabilities: { liveAppend: true, resume: true },
   open(spec) {
     const args = [
@@ -36,6 +37,7 @@ export const claude: ArchitectAdapter = {
       );
     if (spec.model) args.push("--model", spec.model);
     const work = observations();
+    let active = false;
     const seen = new Set<string>();
     const totals: Record<string, number> = {};
     let context: number | undefined;
@@ -75,8 +77,11 @@ export const claude: ArchitectAdapter = {
         if (
           e.type === "command_lifecycle" &&
           ["queued", "started", "completed", "rejected"].includes(e.state)
-        )
+        ) {
+          active = true;
           return { type: "receipt", id: e.command_uuid, state: e.state };
+        }
+        if (e.type === "assistant" || e.type === "user") active = true;
         if (!e.parent_tool_use_id && Array.isArray(e.message?.content)) {
           for (const part of e.message.content) {
             if (e.type === "assistant" && part?.type === "text")
@@ -120,6 +125,17 @@ export const claude: ArchitectAdapter = {
         for (const k of tokens)
           if (Number.isFinite(e.usage?.[k]))
             totals[k] = (totals[k] ?? 0) + e.usage[k];
+        const missing =
+          spec.resume &&
+          !active &&
+          e.session_id === spec.session &&
+          e.is_error === true &&
+          e.subtype === "error_during_execution" &&
+          e.num_turns === 0 &&
+          Array.isArray(e.errors) &&
+          e.errors.length === 1 &&
+          e.errors[0] ===
+            "No conversation found with session ID: " + spec.session;
         const text = typeof e.result === "string" ? e.result : "";
         const outcome = e.is_error
           ? {
@@ -140,6 +156,7 @@ export const claude: ArchitectAdapter = {
           commandIds,
           outcome: {
             ...outcome,
+            ...(missing ? { resumeFailure: "missing" as const } : {}),
             context,
             usage: Object.keys(totals).length ? { ...totals } : undefined,
           },

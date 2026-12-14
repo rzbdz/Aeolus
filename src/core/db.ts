@@ -6,10 +6,15 @@ export type Subject = {
   title: string;
   cwd: string;
   key: string;
+  rotatePending?: boolean;
+  rotateTarget?: string;
+} & Binding;
+export type Binding = {
   adapter: string;
+  generation?: string;
+  through?: number;
   // Null records the native default. Older subjects lack this field.
   model?: string | null;
-  rotatePending?: boolean;
   session: string;
   resume: boolean;
   turns: number;
@@ -53,6 +58,7 @@ export type NativeInput = {
   reason?: string;
 };
 export type Run = {
+  generation?: string;
   handoffPending?: boolean;
   handoff?: {
     from: string;

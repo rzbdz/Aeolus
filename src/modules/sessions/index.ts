@@ -1,5 +1,6 @@
 import { record } from "./work.ts";
-import { id, type Config } from "../../core/config.ts";
+import { replace, select, advance } from "./bindings.ts";
+export { replace, select, advance };
 import type { Run, Store, Subject, Entry, NativeInput } from "../../core/db.ts";
 
 export function finish(
@@ -27,14 +28,24 @@ export function finish(
     operation: r.parent ? r.id : undefined,
     source: (r.attempt ?? r.id) + ":" + status,
     outcome: status === "completed" && !r.parent ? "reported" : status,
+    owner:
+      !r.parent &&
+      (status === "completed" ||
+        (status === "waiting" && r.question === message))
+        ? r.generation
+        : undefined,
     text: message,
   });
+  if (
+    r.generation &&
+    !r.parent &&
+    (status === "completed" || status === "waiting")
+  )
+    advance(db, db.subject(r.subject));
   if (r.handoffPending) {
     const source = db.subject(r.subject);
     if (!source.resume) {
-      db.put("sessions", { ...source, id: source.session, subject: source.id });
-      source.session = id();
-      db.put("subjects", source);
+      replace(db, source, "Undelivered attempt closed");
     }
     r.handoffPending = undefined;
   }
@@ -70,14 +81,20 @@ export function projected(text: string) {
   for (const c of text) tokens += c.codePointAt(0)! < 128 ? 1 / 3 : 1.25;
   return Math.ceil(tokens);
 }
-export function due(s: Subject, cfg: Config, text = "") {
-  return (
-    !!s.rotatePending ||
-    s.turns >= (cfg.rotateAfterTurns ?? 10) ||
-    (s.context ?? 0) + projected(text) >= (cfg.contextWindow ?? 64000) * 0.7
-  );
+export function rotate(db: Store, s: Subject, reason = "Manual rotation") {
+  const current = s.adapter;
+  if (s.rotateTarget && s.rotateTarget !== current)
+    select(db, s, s.rotateTarget, null);
+  const seed = legacySeed(db, s);
+  replace(db, s, reason);
+  s.seed = seed;
+  if (current !== s.adapter) select(db, s, current, null);
+  s.rotatePending = false;
+  s.rotateTarget = undefined;
+  db.put("subjects", s);
 }
-export function rotate(db: Store, s: Subject) {
+
+export function legacySeed(db: Store, s: Subject) {
   // Rebuild from the original ledger across rotations, never from a previous summary.
   const runs = db
     .all<Run>("runs")
@@ -138,18 +155,7 @@ export function rotate(db: Store, s: Subject) {
     throw Error(
       "Handoff constraints are too long. Shorten the request or review the history.",
     );
-  const previous = s.session;
-  db.put("sessions", { ...s, id: previous, subject: s.id });
-  if (runs.length) s.seed = JSON.stringify(checkpoint);
-  s.session = id();
-  s.resume = false;
-  s.turns = 0;
-  s.context = undefined;
-  s.nativeUsage = undefined;
-  s.sessionKey = undefined;
-  s.rotatePending = false;
-  db.put("subjects", s);
-  db.event("session.rotated", s.id);
+  return runs.length ? JSON.stringify(checkpoint) : undefined;
 }
 
 // Answers are recorded on delivery, after live inputs may already be in the ledger.

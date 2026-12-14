@@ -22,6 +22,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
   return log({type:"control_response",response:{request_id,subtype:"success",response}});
  }
  const input=message.content;
+ if(process.argv.includes("--resume") && fs.existsSync("missing-session")){
+  fs.writeFileSync("missing-session",session_id)
+  return log({type:"result",session_id,subtype:"error_during_execution",is_error:true,num_turns:0,errors:["No conversation found with session ID: "+session_id]})
+ }
  if(input==="quota-report")log({type:"rate_limit_event",rate_limit_info:{status:"allowed",utilization:0.12}})
  const state=state=>log({type:"command_lifecycle",state,command_uuid:uuid})
  if (input==="reject-answer") return state("rejected")

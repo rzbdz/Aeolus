@@ -1,0 +1,101 @@
+import { id } from "../../core/config.ts";
+import type { Store, Subject, Binding } from "../../core/db.ts";
+import { history } from "./work.ts";
+
+// Keep the selected binding on the subject for compatibility with existing
+// clients and databases. Park only native state when switching architects.
+function binding(s: Subject): Binding {
+  const {
+    adapter,
+    model,
+    generation,
+    through,
+    session,
+    resume,
+    turns,
+    context,
+    nativeUsage,
+    sessionKey,
+    seed,
+  } = s;
+  return {
+    adapter,
+    model,
+    generation,
+    through,
+    session,
+    resume,
+    turns,
+    context,
+    nativeUsage,
+    sessionKey,
+    seed,
+  };
+}
+function key(subject: string, adapter: string) {
+  return "binding:" + subject + ":" + adapter;
+}
+function fresh(adapter: string, model?: string | null): Binding {
+  return {
+    adapter,
+    model,
+    generation: id(),
+    through: 0,
+    session: id(),
+    resume: false,
+    turns: 0,
+  };
+}
+function assign(s: Subject, b: Binding) {
+  Object.assign(
+    s,
+    {
+      generation: undefined,
+      through: undefined,
+      context: undefined,
+      nativeUsage: undefined,
+      sessionKey: undefined,
+      seed: undefined,
+      model: undefined,
+    },
+    b,
+  );
+}
+export function select(
+  db: Store,
+  s: Subject,
+  adapter: string,
+  model: string | null,
+) {
+  const from = key(s.id, s.adapter);
+  const to = key(s.id, adapter);
+  db.put("sessions", { ...binding(s), id: from, subject: s.id });
+  const row = db.db
+    .prepare("DELETE FROM sessions WHERE id=? RETURNING body")
+    .get(to);
+  if (row) {
+    const { id: _, subject: __, ...next } = JSON.parse(String(row.body));
+    assign(s, next);
+  } else assign(s, fresh(adapter, model));
+  db.put("subjects", s);
+}
+
+export function replace(db: Store, s: Subject, reason: string) {
+  db.put("sessions", { ...binding(s), id: s.session, subject: s.id, reason });
+  assign(s, fresh(s.adapter, s.model));
+  db.put("subjects", s);
+  db.event("session.rotated", s.id);
+}
+
+export function advance(db: Store, s: Subject, confirmed = s.through ?? 0) {
+  if (!s.generation) return;
+  let through = Math.max(s.through ?? 0, confirmed);
+  for (const entry of history(db, s.id, through)) {
+    if (entry.owner !== s.generation) break;
+    through = entry.position;
+  }
+  if (s.through !== through) {
+    s.through = through;
+    db.put("subjects", s);
+  }
+}

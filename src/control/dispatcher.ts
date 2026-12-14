@@ -29,6 +29,8 @@ type Attempt = {
   nativeSession?: string;
   offset?: number;
   request?: string;
+  generation?: string;
+  resume?: boolean;
   pid?: number;
   birth?: string;
   started: number;
@@ -102,6 +104,7 @@ export class Dispatcher {
         const s = this.db.subject(key);
         if (this.db.active().some((r) => r.subject === s.id)) {
           s.rotatePending = true;
+          s.rotateTarget = s.adapter;
           this.db.put("subjects", s);
           this.db.event("session.rotate_pending", s.id);
         } else this.sessions.rotate(this.db, s);
@@ -200,9 +203,7 @@ export class Dispatcher {
       const s = this.db.subject(r.subject);
       if (!r.parent && !s.resume && s.session === r.session) {
         // A writer can have created its native session before losing its receipt.
-        this.db.put("sessions", { ...s, id: s.session });
-        s.session = id();
-        this.db.put("subjects", s);
+        this.sessions.replace(this.db, s, "Unconfirmed initial session");
       }
     } else throw Error("State changed");
     return { subjectId: r.subject, runId: key };
@@ -235,9 +236,12 @@ export class Dispatcher {
         try {
           this.db.tx(() => this.sessions.rotate(this.db, s));
         } catch (e) {
-          s.rotatePending = false;
           this.db.tx(() => {
-            this.db.put("subjects", s);
+            // The failed transaction may have selected a parked binding.
+            const restored = this.db.subject(s.id);
+            restored.rotatePending = false;
+            restored.rotateTarget = undefined;
+            this.db.put("subjects", restored);
             this.db.entry(s.id, "Rotation failed", String(e));
           });
         }
@@ -319,17 +323,26 @@ export class Dispatcher {
       ? undefined
       : this.collaboration?.prepare(r, this.cfg);
     const delegation = !!this.collaboration;
-    const sessionKey = this.catalog
-      .get(s.adapter)
-      .sessionKey?.(instructions, delegation);
-    if (
-      !r.parent &&
-      !r.attempt &&
-      s.resume &&
-      (this.sessions.due(s, this.cfg, r.text) || sessionKey !== s.sessionKey)
-    )
-      this.db.tx(() => this.sessions.rotate(this.db, s));
+    const client = this.catalog.get(s.adapter);
+    const sessionKey = client.sessionKey?.(instructions, delegation);
     const a: Attempt = { id: id(), run: r.id, started: Date.now() };
+    if (!r.parent) {
+      if (
+        s.resume &&
+        s.sessionKey !== sessionKey &&
+        s.sessionKey !== undefined
+      ) {
+        const seed = this.sessions.legacySeed(this.db, s);
+        this.sessions.replace(this.db, s, "Incompatible native instructions");
+        s.seed = seed;
+      }
+      s.generation ??= id();
+      s.through ??= 0;
+      s.sessionKey = sessionKey;
+      this.db.put("subjects", s);
+      r.generation = a.generation = s.generation;
+      a.resume = s.resume;
+    }
     const spec: Spec = {
       commandId: a.id,
       tool:
@@ -371,16 +384,16 @@ export class Dispatcher {
     };
     if (
       !r.parent &&
-      this.sessions.projected(spec.prompt + (spec.instructions ?? "")) +
-        (s.context ?? 0) >=
+      this.sessions.projected(
+        spec.prompt +
+          (client.instructions?.(instructions, delegation) ??
+            instructions ??
+            ""),
+      ) >=
         (this.cfg.contextWindow ?? 64000) * 0.85
     )
       throw Error("Input exceeds the architect context limit. Split the task.");
     this.db.tx(() => {
-      if (!r.parent && sessionKey !== s.sessionKey) {
-        s.sessionKey = sessionKey;
-        this.db.put("subjects", s);
-      }
       r.started ??= a.started;
       r.activityAt = a.started;
       r.issue = undefined;
@@ -419,8 +432,17 @@ export class Dispatcher {
     return { a, spec };
   }
   observe(r: Run) {
+    const current = this.db.run(r.id);
+    if (current.attempt !== r.attempt || current.status !== r.status) return;
+    // Cancellation can arrive locally or through another control request.
+    if (current.cancel) r.cancel = true;
     const path = base(r),
       a = this.db.get<Attempt>("attempts", r.attempt!);
+    if (
+      a.generation &&
+      (a.generation !== this.db.subject(r.subject).generation || a.run !== r.id)
+    )
+      return;
     const out = read<Outcome>(path + ".done");
     const quota = read<Quota>(path + ".quota");
     if (quota && !r.parent)
@@ -442,17 +464,23 @@ export class Dispatcher {
           s.adapter,
           a.offset ?? 0,
           !!out || lost,
+          a.generation,
         );
         if (offset !== (a.offset ?? 0)) {
           a.offset = offset;
           this.db.put("attempts", a);
         }
-        if (a.request) {
+        if (a.request && (out || lost)) {
           const receipt = read<Record<string, string>>(path + ".inputs")?.[
             a.id
           ];
-          if (receipt || out || lost)
-            delivery(this.db, r.subject, a.request, receipt ?? "unknown");
+          delivery(
+            this.db,
+            r.subject,
+            a.request,
+            receipt ?? "unknown",
+            receipt === "completed" ? a.generation : undefined,
+          );
         }
       }
       const unresolved = reconcile(this.db, r, !!out, lost);
@@ -513,12 +541,49 @@ export class Dispatcher {
         s.nativeUsage = out.totals;
         this.db.put("subjects", s);
       }
+      const receipt = read<Record<string, string>>(path + ".inputs")?.[a.id];
+      if (
+        !r.parent &&
+        a.resume &&
+        out.resumeFailure &&
+        !r.cancel &&
+        !out.unconfirmed &&
+        !unresolved &&
+        receipt === "rejected" &&
+        !a.offset &&
+        !this.recovery.childGroupAlive(read(path + ".pid"))
+      ) {
+        const seed = this.sessions.legacySeed(this.db, s);
+        this.sessions.replace(
+          this.db,
+          s,
+          "Native resume rejected: " + out.resumeFailure,
+        );
+        s.seed = seed;
+        this.db.put("subjects", s);
+        r.status = "queued";
+        this.db.put("runs", r);
+        this.db.event("session.replaced", r.id);
+        return;
+      }
+      if (
+        a.generation &&
+        receipt === "completed" &&
+        !out.unconfirmed &&
+        !unresolved
+      ) {
+        if (out.nativeSession) r.session = s.session = out.nativeSession;
+        s.resume = true;
+        s.seed = undefined;
+        s.nativeUsage = out.totals ?? s.nativeUsage;
+        this.db.put("subjects", s);
+      }
       if (
         r.answer &&
         !r.cancel &&
         !out.unconfirmed &&
         !unresolved &&
-        read<Record<string, string>>(path + ".inputs")?.[a.id] === "rejected"
+        receipt === "rejected"
       )
         return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       for (const reply of out.replies ?? []) {
@@ -527,6 +592,7 @@ export class Dispatcher {
           kind: "report",
           origin: s.adapter,
           text: reply.text,
+          owner: a.generation,
           outcome: "reported",
         });
         this.db.entry(
@@ -548,6 +614,13 @@ export class Dispatcher {
             null,
           );
       }
+      if (
+        a.generation &&
+        receipt === "completed" &&
+        !out.unconfirmed &&
+        !unresolved
+      )
+        this.sessions.advance(this.db, s);
       if (
         !r.parent &&
         out.exhausted &&

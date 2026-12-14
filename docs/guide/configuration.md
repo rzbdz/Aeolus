@@ -166,9 +166,9 @@ The console uses `fast` exclusively. The `reasoning` role is reserved for
 future modules. [Pi executors](delegation.md#use-pi-coding-agent) have
 independent model settings and credentials in their own agent directories.
 
-The nested `contextWindow` controls the console model. Set the top-level
-`contextWindow` and `rotateAfterTurns` separately to adjust when the
-architect starts a new native session. See the [field reference](../specs/02-capability-hub.md)
+The nested `contextWindow` controls the console model. The top-level
+`contextWindow` limits outgoing architect input. Native clients manage their
+own conversation length. You can remove the legacy `rotateAfterTurns` setting. See the [field reference](../specs/02-capability-hub.md)
 for defaults and [session rotation](../specs/06-execution-policy.md#session-rotation)
 for the handoff rules.
 

@@ -35,13 +35,20 @@ export function history(db: Store, subject: string, after = 0): Work[] {
 
 export function correction(db: Store, input: NativeInput) {
   const source = "correction:" + input.id;
-  record(db, db.run(input.run), {
+  const r = db.run(input.run);
+  record(db, r, {
     kind: "correction",
     origin: "user",
     source,
     text: input.text,
   });
-  delivery(db, input.subject, source, input.status);
+  delivery(
+    db,
+    input.subject,
+    source,
+    input.status,
+    input.status === "completed" ? r.generation : undefined,
+  );
 }
 
 export function delivery(

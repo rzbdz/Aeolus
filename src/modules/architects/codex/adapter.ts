@@ -14,6 +14,7 @@ const text = (value: string) => [{ type: "text", text: value }];
 
 export const codex: ArchitectAdapter = {
   id: "codex",
+  instructions: rules,
   capabilities: { liveAppend: true, resume: true },
   sessionKey(instructions, delegation) {
     return createHash("sha256")
@@ -119,7 +120,17 @@ export const codex: ArchitectAdapter = {
         if (e.id === phase && phase !== "active") {
           if (e.error)
             return finish(
-              { result: "", error: e.error.message || "Codex request failed" },
+              {
+                result: "",
+                error: e.error.message || "Codex request failed",
+                ...(phase === "thread" &&
+                spec.resume &&
+                e.error.code === -32600 &&
+                e.error.message ===
+                  "no rollout found for thread id " + spec.session
+                  ? { resumeFailure: "missing" as const }
+                  : {}),
+              },
               true,
             );
           if (phase === "init") {

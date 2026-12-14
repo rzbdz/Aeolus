@@ -6,7 +6,7 @@ subject and run identity while changing the native session.
 - Require enabled handoff and fresh evidence for the replacement. Exclude disabled adapters and executors.
 - Never transfer on error text, temporary throttling, timeout or ambiguous delivery.
 - Recheck cancellation and workspace ownership after asynchronous quota reads.
-- Archive the source session. Apply the receiver's model settings and preserve questions, answers and review evidence once.
+- Retain each native binding and its own delivery cursor. Apply the receiver's model settings and preserve questions, answers and review evidence once.
 - Stop on a second exhaustion. Avoid promising exactly-once external effects.
 
 ## Verification

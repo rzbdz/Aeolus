@@ -25,7 +25,7 @@ const { Store } = await import("../src/core/db.ts");
 const { testDispatcher } = await import("./runtime.ts");
 const { workspace, config, id } = await import("../src/core/config.ts");
 const { base, append, reconcile } = await import("../src/control/inputs.ts");
-const { rotate, due } = await import("../src/modules/sessions/index.ts");
+const { rotate } = await import("../src/modules/sessions/index.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 function fixture() {
   const db = new Store(),
@@ -122,7 +122,6 @@ test("only unacknowledged writes turn unknown after connection loss", async (t) 
 test("a pending question observed during send blocks another writer, legacy reply IDs survive rotation", () => {
   const { db, d, s, r, close } = fixture();
   try {
-    assert(!due(s, d.cfg));
     writeFileSync(
       base(r) + ".done",
       JSON.stringify({ question: "continue?", result: "" }),

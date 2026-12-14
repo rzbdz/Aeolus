@@ -1,7 +1,12 @@
 import type { Config } from "../../core/config.ts";
 import { Architects } from "../architects/index.ts";
 import type { Store, Subject, Run } from "../../core/db.ts";
-import { rotate, projected, checkpoint } from "../sessions/index.ts";
+import {
+  select,
+  legacySeed,
+  projected,
+  checkpoint,
+} from "../sessions/index.ts";
 import { base, read } from "../../control/inputs.ts";
 import type { Quotas, Quota } from "../quota/index.ts";
 
@@ -64,10 +69,14 @@ export class Handoffs {
       );
     db.tx(() => {
       const session = s.session;
-      rotate(db, s);
-      s.adapter = to;
-      s.model =
-        to === cfg.architect.adapter ? (cfg.architect.model ?? null) : null;
+      const seed = legacySeed(db, s);
+      select(
+        db,
+        s,
+        to,
+        to === cfg.architect.adapter ? (cfg.architect.model ?? null) : null,
+      );
+      if (!s.resume) s.seed = seed;
       r.handoff = { from, to, session, attempt: r.attempt, at: Date.now() };
       r.handoffPending = undefined;
       // Validate before committing the switch. Keep active requests out of the session seed.
