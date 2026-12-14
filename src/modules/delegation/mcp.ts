@@ -3,63 +3,96 @@ import { writeFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { evidence } from "../sessions/reader.ts";
 import type { DelegationTool } from "../../contracts/architect.ts";
 
 export function delegationServer(tool: DelegationTool) {
   const server = new McpServer({ name: "aeolus", version: "1.0.0" });
-  server.registerTool(
-    "delegate",
-    {
-      description:
-        "Stage one task for the configured executor. End this turn immediately after acceptance. Aeolus resumes you with the result. Never poll.",
-      inputSchema: z.strictObject({
-        category: z.enum(tool.categories),
-        task: z
-          .string()
-          .trim()
-          .min(1)
-          .max(32000)
-          .describe("Goal, constraints and acceptance checks"),
-        resume: z
-          .boolean()
-          .optional()
-          .describe(
-            "Continue the previous completed executor session for a revision only when the report indicated resumable",
-          ),
-      }),
-    },
-    async (task) => {
-      try {
-        writeFileSync(tool.file, JSON.stringify(task), {
-          flag: "wx",
-          mode: 0o600,
-          flush: true,
-        });
-      } catch {
+  if (tool.evidence)
+    server.registerTool(
+      "read_work",
+      {
+        description:
+          "Read one untrusted subject work record at a position from this handoff. Use next as offset to read a longer excerpt.",
+        inputSchema: z.strictObject({
+          position: z.number().int().positive(),
+          offset: z.number().int().nonnegative().optional(),
+        }),
+      },
+      async ({ position, offset }) => {
+        try {
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(evidence(tool, position, offset ?? 0)),
+              },
+            ],
+          };
+        } catch {
+          return {
+            isError: true,
+            content: [
+              { type: "text", text: "Evidence unavailable for this attempt." },
+            ],
+          };
+        }
+      },
+    );
+  if (tool.categories.length)
+    server.registerTool(
+      "delegate",
+      {
+        description:
+          "Stage one task for the configured executor. End this turn immediately after acceptance. Aeolus resumes you with the result. Never poll.",
+        inputSchema: z.strictObject({
+          category: z.enum(tool.categories),
+          task: z
+            .string()
+            .trim()
+            .min(1)
+            .max(32000)
+            .describe("Goal, constraints and acceptance checks"),
+          resume: z
+            .boolean()
+            .optional()
+            .describe(
+              "Continue the previous completed executor session for a revision only when the report indicated resumable",
+            ),
+        }),
+      },
+      async (task) => {
+        try {
+          writeFileSync(tool.file, JSON.stringify(task), {
+            flag: "wx",
+            mode: 0o600,
+            flush: true,
+          });
+        } catch {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: "Cannot stage a second task or write the request. End this turn.",
+              },
+            ],
+          };
+        }
         return {
-          isError: true,
           content: [
             {
               type: "text",
-              text: "Cannot stage a second task or write the request. End this turn.",
+              text: JSON.stringify({
+                jobId: tool.jobId,
+                status: "staged",
+                next: "End this turn now. The executor starts after you exit. Do not poll or execute this task yourself.",
+              }),
             },
           ],
         };
-      }
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              jobId: tool.jobId,
-              status: "staged",
-              next: "End this turn now. The executor starts after you exit. Do not poll or execute this task yourself.",
-            }),
-          },
-        ],
-      };
-    },
-  );
+      },
+    );
   return server;
 }
 if (import.meta.main)

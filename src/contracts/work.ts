@@ -4,6 +4,7 @@ export type Observation = {
   kind: "finding" | "plan" | "tool" | "gap";
   text: string;
   operation?: string;
+  mayWrite?: boolean;
   outcome?: "started" | "succeeded" | "failed" | "unknown";
 };
 
@@ -25,6 +26,7 @@ export type Work = {
     | "interruption";
   text: string;
   operation?: string;
+  mayWrite?: boolean;
   outcome?: string;
   // Only the producing generation may account for this record without a delivery.
   owner?: string;

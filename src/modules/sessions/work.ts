@@ -126,6 +126,7 @@ export function ingest(
           kind: event.kind,
           text: event.text,
           operation: event.operation,
+          mayWrite: event.mayWrite,
           outcome: event.outcome,
         });
       }

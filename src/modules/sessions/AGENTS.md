@@ -10,9 +10,11 @@ Console compaction has a separate lifecycle.
 - Preserve outstanding questions and distinguish waiting or uncertain work from completion.
 - Keep subject evidence ordered and scoped. Pair native tools by attempt and operation ID. Never ingest private reasoning or arbitrary tool payloads.
 
+- Freeze each packet before launch. Advance only its receiver on confirmed delivery. Keep evidence reads within the active subject and frozen range.
+
 ## Verification
 
-Run `node --test tests/core.test.ts tests/daemon.test.ts tests/handoff.test.ts tests/work.test.ts tests/bindings.test.ts`.
+Run `node --test tests/core.test.ts tests/daemon.test.ts tests/handoff.test.ts tests/work.test.ts tests/bindings.test.ts tests/continuity.test.ts`.
 Exercise rotation during live input, restart, large evidence and repeated
 rotation. Verify the original constraints survive.
 

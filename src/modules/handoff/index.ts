@@ -1,12 +1,7 @@
 import type { Config } from "../../core/config.ts";
 import { Architects } from "../architects/index.ts";
 import type { Store, Subject, Run } from "../../core/db.ts";
-import {
-  select,
-  legacySeed,
-  projected,
-  checkpoint,
-} from "../sessions/index.ts";
+import { select, adopt } from "../sessions/index.ts";
 import { base, read } from "../../control/inputs.ts";
 import type { Quotas, Quota } from "../quota/index.ts";
 
@@ -69,20 +64,15 @@ export class Handoffs {
       );
     db.tx(() => {
       const session = s.session;
-      const seed = legacySeed(db, s);
+      adopt(db, s);
       select(
         db,
         s,
         to,
         to === cfg.architect.adapter ? (cfg.architect.model ?? null) : null,
       );
-      if (!s.resume) s.seed = seed;
       r.handoff = { from, to, session, attempt: r.attempt, at: Date.now() };
       r.handoffPending = undefined;
-      // Validate before committing the switch. Keep active requests out of the session seed.
-      const context = checkpoint(db, r, s);
-      if (projected(context) > (cfg.contextWindow ?? 64000) * 0.8)
-        throw Error("Quota handoff exceeds the architect context limit.");
       db.put("subjects", s);
       db.put("runs", r);
       db.entry(

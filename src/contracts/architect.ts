@@ -5,6 +5,7 @@ import type { Run } from "../core/db.ts";
 
 export const summaryLimit = 320;
 export type DelegationTool = {
+  evidence?: { subject: string; attempt: string };
   file: string;
   categories: string[];
   jobId: string;

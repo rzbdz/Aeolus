@@ -70,3 +70,29 @@ recent evidence and any pending question, answer or review. It must verify
 prior work before continuing. Native session IDs stay with their original
 adapter. The receiver uses its own model settings. A second limit stops the
 run. Handoff cannot guarantee exactly-once external side effects.
+
+## Native input and evidence
+
+The daemon freezes a record range and stores a packet identity, receiver
+generation, selected positions and pending delivery on the attempt before
+starting a worker. An ordinary follow-up with no missing work goes straight
+to the native session. A first transfer or a rotation uses a checkpoint.
+A returning architect gets the range after its own confirmed position.
+Unseen job results stay in that range even when a different architect has
+reviewed them. See the [four-stage example](11-task-continuity.md#four-stages-of-one-task).
+
+History is built locally. The daemon pairs tool starts with their results,
+collapses repeated reads and reserves room for confirmed user instructions.
+It allows about 2,000 estimated tokens for optional evidence. It labels
+omissions, preserves record positions and checks the entire outgoing input.
+A native command receipt confirmed at completion advances only that
+generation. The cursor stops at the first unseen record. Missing terminal
+receipts require verification. The daemon never treats a pipe write as
+proof of delivery.
+
+Handoffs make a read-only `read_work` MCP tool available to the architect
+even when delegation is off. It accepts a record position and an optional
+character offset. Each response contains at most 2,048 UTF-16 code units
+of excerpt text. Aeolus checks the subject, live attempt, native generation
+and frozen upper bound on each read. This tool grants no executor access.
+It cannot recover omitted private reasoning or unobserved effects.

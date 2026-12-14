@@ -39,8 +39,16 @@ test("native input keeps one run across restart and defers rotation until idle",
   await api(path + "/send", { text: "third" });
   await until((s) => s.runs[2].status === "completed");
   const seed = calls(cwd)[3].input;
-  assert.match(seed, /"earlierReplies":.*"result":"ok another"/);
-  assert.match(seed, /"requests":\["slow","another","next"\]/);
+  const packet = JSON.parse(
+    seed.split("]\n")[1].split("\nCurrent request:")[0],
+  );
+  assert(packet.records.some((e: any) => e.text === "ok another"));
+  assert.deepEqual(
+    packet.records
+      .filter((e: any) => e.origin === "user")
+      .map((e: any) => e.text),
+    ["slow", "another", "next"],
+  );
 });
 test("answers consume a single question, cancellation and manual rotation", async (t) => {
   const { follow, api, until, close, cwd } = await setup();
@@ -72,18 +80,20 @@ test("answers consume a single question, cancellation and manual rotation", asyn
   await until((s) => s.runs[0].status === "completed");
   assert(calls(cwd)[1].args.includes("--resume"));
   await api(path + "/rotate", {});
-  assert(!(await api()).subjects[0].seed.includes("reject-answer"));
+  await api(path + "/send", { text: "after rotation" });
+  await until((s) => s.runs[1].status === "completed");
+  assert.doesNotMatch(calls(cwd).at(-1).input, /reject-answer/);
   assert.notEqual((await api()).subjects[0].session, v.subjects[0].session);
   const c = await follow("block");
-  await until((s) => s.runs[1].progress);
+  await until((s) => s.runs[2].progress);
   const d = await follow("queued behind workspace");
   const blocked = await api();
-  assert.deepEqual(blocked.runs[2].blockedBy, [c.runId]);
-  assert(blocked.runs[1].activityAt >= blocked.runs[1].started);
+  assert.deepEqual(blocked.runs[3].blockedBy, [c.runId]);
+  assert(blocked.runs[2].activityAt >= blocked.runs[2].started);
   await api("runs/" + d.runId + "/cancel", {});
   await api("runs/" + c.runId + "/cancel", {});
   await until((s) =>
-    s.runs.slice(1).every((r: any) => r.status === "cancelled"),
+    s.runs.slice(2).every((r: any) => r.status === "cancelled"),
   );
 });
 test("only the console can initiate project work", async (t) => {

@@ -20,7 +20,7 @@ const { config, workspace, id, identity, home } =
 const { Store, earlierRoles } = await import("../src/core/db.ts");
 const { testDispatcher } = await import("./runtime.ts");
 const { base, reconcile } = await import("../src/control/inputs.ts");
-const { rotate } = await import("../src/modules/sessions/index.ts");
+const { rotate, prepare } = await import("../src/modules/sessions/index.ts");
 mkdirSync(home + "/workers", { recursive: true });
 mkdirSync(root + "/config");
 mkdirSync(root + "/project");
@@ -170,7 +170,9 @@ test("recover lost workers without retry, reconcile inputs, reject stale rotatio
     d.action("/v1/runs/" + r.id + "/resolve", { confirmStopped: true });
     assert.equal(db.run(r.id).status, "failed");
     db.entry(s.id, "You", "long".repeat(2000), r.id);
-    assert.throws(() => rotate(db, s), /Handoff/);
+    const beforeRotation = s.session;
+    rotate(db, s);
+    assert.notEqual(s.session, beforeRotation);
     assert.equal(db.subject(s.id).session, s.session);
     s.rotatePending = true;
     db.put("subjects", s);
@@ -353,9 +355,17 @@ test("rotation retains constraints when dropping old evidence and reopening a ne
     });
   }
   rotate(db, s);
-  const seed = JSON.parse(s.seed!);
-  assert.equal(seed.requests.length, 5);
-  assert(seed.records.length >= 1 && seed.records.length < 5);
+  const { prompt, packet } = prepare(
+    db,
+    s,
+    db.run(db.enqueue(s, "next").runId),
+    id(),
+    64000,
+  );
+  assert.equal(packet.mode, "checkpoint");
+  for (let k = 0; k < 5; k++) assert(prompt.includes("rule " + k));
+  assert(prompt.includes("✓"));
+  assert(packet.references.length < packet.through);
   db.db.exec("DELETE FROM owner;PRAGMA user_version=99");
   db.db.close();
   assert.throws(() => new Store(), /newer version/);

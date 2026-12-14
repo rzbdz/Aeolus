@@ -136,9 +136,11 @@ test("a pending question observed during send blocks another writer, legacy repl
     d.action("/v1/runs/" + r.id + "/cancel", {});
     db.entry(s.id, "Architect", "earlier", r.id, "legacy");
     rotate(db, s);
-    assert.deepEqual(JSON.parse(s.seed!).earlierReplies[0].commandIds, [
-      "legacy",
-    ]);
+    assert(
+      workHistory(db, s.id).some(
+        (e) => e.operation === "legacy" && e.text === "earlier",
+      ),
+    );
     assert.throws(
       () => d.start({ ...r, parent: id(), executor: "removed" }, s),
       /Executor not configured/,
@@ -308,14 +310,15 @@ test("rotation bounds intermediate replies and excludes background titles from u
     for (let i = 0; i < 100; i++)
       db.entry(s.id, "Architect", "x".repeat(550), r.id, "command-" + i);
     rotate(db, s);
-    const seed = JSON.parse(s.seed!);
-    assert.deepEqual(seed.requests, ["keep this"]);
-    assert(seed.earlierReplies.length < 100);
-    assert.deepEqual(seed.earlierReplies.at(-1).commandIds, ["command-99"]);
-    assert.equal(seed.records.at(-1).completedWork, "final");
-    const first = s.seed;
+    const next = db.run(db.enqueue(s, "next").runId);
+    const { packet, prompt } = packetFor(db, s, next, id(), 64000);
+    assert.match(prompt, /keep this/);
+    assert.doesNotMatch(prompt, /background notice/);
+    assert(packet.references.length < 100);
+    assert(workHistory(db, s.id).some((e) => e.operation === "command-99"));
+    assert.match(prompt, /final/);
     rotate(db, s);
-    assert.equal(s.seed, first);
+    assert.equal(packetFor(db, s, next, id(), 64000).prompt, prompt);
   } finally {
     close();
   }
@@ -429,7 +432,10 @@ test("pause an unbroken chain before another handoff and keep large histories ro
       result: "final",
     });
     rotate(db, s);
-    assert.equal(JSON.parse(s.seed!).records.at(-1).delegations.length, 3);
+    assert.equal(
+      workHistory(db, s.id).filter((e) => e.kind === "job").length,
+      3,
+    );
   } finally {
     close();
   }
@@ -620,7 +626,10 @@ test("unconfirmed first turn exposes its actual native handle without enabling r
   }
 });
 
-const { checkpoint } = await import("../src/modules/sessions/index.ts");
+const { prepare: packetFor, adopt } =
+  await import("../src/modules/sessions/index.ts");
+const { history: workHistory } =
+  await import("../src/modules/sessions/work.ts");
 const { Handoffs } = await import("../src/modules/handoff/index.ts");
 test("handoff waits for the probe, respects cancellation and fails closed on lookup errors", async (t) => {
   const { db, s, r, d, close } = fixture();
@@ -669,14 +678,16 @@ test("a handoff carries confirmed corrections and review evidence, and rolls bac
     db.put("inputs", input);
     db.entry(s.id, "You", status, r.id, input.id);
   }
-  const child = { id: id(), parent: r.id };
+  const child = { id: id(), parent: r.id, subject: s.id };
   db.put("runs", child);
   db.entry(s.id, "Execution result", "evidence", child.id);
-  const data = JSON.parse(checkpoint(db, r, s));
-  assert.deepEqual(data.requests, ["completed"]);
-  assert.deepEqual(data.reports, ["evidence"]);
-  assert.equal(data.review, r.review);
-  assert.deepEqual(data.delegations, r.history);
+  adopt(db, s);
+  const data = packetFor(db, s, r, id(), 64000);
+  assert.match(data.prompt, /completed/);
+  assert.doesNotMatch(data.prompt, /rejected/);
+  assert.match(data.prompt, /evidence/);
+  assert(data.prompt.includes(r.review));
+  assert(data.prompt.includes(r.history[0]));
   d.cfg.architect.autoHandoff = true;
   d.quotas.record("claude", {
     state: "available",
@@ -687,7 +698,7 @@ test("a handoff carries confirmed corrections and review evidence, and rolls bac
   const prepare = () =>
     h.prepare(db, d.cfg, d.quotas, db.subject(s.id), db.run(r.id));
   d.cfg.contextWindow = 5;
-  assert.throws(prepare, /context limit/);
+  assert.throws(() => d.start(db.run(r.id), db.subject(s.id)), /context limit/);
   assert.equal(db.subject(s.id).session, s.session);
   assert.equal(db.run(r.id).handoff, undefined);
   d.cfg.contextWindow = 64000;
@@ -714,7 +725,11 @@ test("quota failures preserve partial replies and retire a cancelled first sessi
   );
   d.observe(r);
   assert.equal(db.subject(s.id).session, out.nativeSession);
-  assert.deepEqual(JSON.parse(checkpoint(db, r, s)).reports, ["partial"]);
+  assert(
+    workHistory(db, s.id).some(
+      (e) => e.kind === "report" && e.text === "partial",
+    ),
+  );
   assert.equal(db.run(r.id).handoffPending, true);
   d.end(r, "cancelled", "Cancelled");
   assert.equal(db.run(r.id).handoffPending, undefined);
@@ -869,12 +884,13 @@ test("a delivered answer precedes live corrections and intermediate replies reac
     }),
   );
   d.observe(r);
-  assert.deepEqual(JSON.parse(checkpoint(db, r, s)).requests, [
-    "original",
-    "publish",
-    "wait",
-    "do not publish",
-  ]);
+  adopt(db, s);
+  assert.deepEqual(
+    workHistory(db, s.id)
+      .filter((e) => e.origin === "user")
+      .map((e) => e.text),
+    ["original", "publish", "wait", "do not publish"],
+  );
   const reply = db
     .all<import("../src/core/db.ts").Entry>("entries")
     .find(

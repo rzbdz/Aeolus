@@ -91,7 +91,15 @@ export const claude: ArchitectAdapter = {
               part?.type === "tool_use" &&
               typeof part.name === "string"
             )
-              work.tool(part.id, "started", part.name, part.input?.file_path);
+              work.tool(
+                part.id,
+                "started",
+                part.name,
+                part.input?.file_path,
+                !["Read", "Grep", "Glob", "WebFetch", "WebSearch"].includes(
+                  part.name,
+                ),
+              );
             if (e.type === "user" && part?.type === "tool_result")
               work.tool(
                 part.tool_use_id,

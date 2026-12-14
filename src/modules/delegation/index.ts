@@ -89,6 +89,7 @@ export const collaboration = {
       origin: "daemon",
       operation: child.id,
       source: "job:" + child.id,
+      owner: parent.generation,
       outcome: "queued",
       text: task.task,
     });

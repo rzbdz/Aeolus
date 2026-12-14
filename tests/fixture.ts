@@ -32,7 +32,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
  state("queued")
  fs.appendFileSync("calls",JSON.stringify({input,session_id,secret:!!process.env.AEOLUS_TEST_SECRET,args:process.argv.slice(2)})+"\n")
  state("started")
- log({type:"assistant",message:{content:[{type:"tool_use",name:"read"}],usage:{input_tokens:20}}})
+ log({type:"assistant",message:{content:[{type:"tool_use",name:"read",id:"read-"+uuid}],usage:{input_tokens:20}}})
+ log({type:"user",message:{content:[{type:"tool_result",tool_use_id:"read-"+uuid}]}})
  if(input==="limited"||input==="network"||input.includes("double-limit")||input==="denied"){
  if(input!=="network")log({type:"rate_limit_event",rate_limit_info:{status:"rejected",errorCode:"credits_required"}})
  log({type:"result",is_error:true,uuid,result:"usage limit reached",user_message_uuids:[uuid]})

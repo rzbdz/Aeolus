@@ -279,7 +279,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     publish(".inputs", receipts);
   }
   if (
-    spec.tool &&
+    spec.tool?.categories.length &&
     existsSync(spec.tool.file) &&
     outcome &&
     !outcome.error &&

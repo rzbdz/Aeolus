@@ -25,6 +25,7 @@ export function observations() {
       outcome: NonNullable<Observation["outcome"]>,
       name: string,
       path?: unknown,
+      mayWrite?: boolean,
     ) {
       if (typeof id !== "string" || !/^[\w.:-]{1,160}$/.test(id)) {
         send({
@@ -40,6 +41,7 @@ export function observations() {
       send({
         kind: "tool",
         operation: id,
+        mayWrite,
         outcome,
         source: "tool:" + id + (outcome === "started" ? ":start" : ":result"),
         text,

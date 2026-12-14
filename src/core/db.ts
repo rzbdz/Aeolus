@@ -60,6 +60,8 @@ export type NativeInput = {
 export type Run = {
   generation?: string;
   handoffPending?: boolean;
+  continuation?: boolean;
+  answerId?: string;
   handoff?: {
     from: string;
     to: string;

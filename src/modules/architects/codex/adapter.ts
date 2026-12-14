@@ -272,6 +272,7 @@ export const codex: ArchitectAdapter = {
             state,
             item.type + (code === undefined ? "" : " exit " + code),
             paths,
+            item.type !== "webSearch",
           );
         }
         if (e.method === "item/completed" && p.item?.type === "userMessage") {
