@@ -40,7 +40,7 @@ export const codex: ArchitectAdapter = {
     function finish(outcome: Outcome, rejected = false): Update {
       phase = "done";
       for (const id of accepted) {
-        if (id !== spec.commandId && !consumed.has(id)) {
+        if (!rejected && !consumed.has(id)) {
           outcome.unconfirmed = true;
           emit({ type: "receipt", id, state: "unknown" });
         } else receipt(id, rejected ? "rejected" : "completed");
@@ -53,9 +53,7 @@ export const codex: ArchitectAdapter = {
       }
       return {
         type: "reply",
-        commandIds: rejected
-          ? []
-          : accepted.filter((id) => id === spec.commandId || consumed.has(id)),
+        commandIds: rejected ? [] : accepted.filter((id) => consumed.has(id)),
         outcome,
       };
     }

@@ -558,6 +558,14 @@ test("invalid control JSON advances the native baseline on a resumed Codex turn"
         params: {
           threadId: s.session,
           turnId: "t",
+          item: { type: "userMessage", clientId: r.attempt },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          threadId: s.session,
+          turnId: "t",
           item: { type: "agentMessage", text: '{"question":""}' },
         },
       },
