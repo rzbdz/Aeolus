@@ -88,7 +88,8 @@ describes how the daemon keeps those steps separate.
 | Input | One follow-up offered to a busy native process | Has its own delivery receipt |
 | Event | A committed state change | Ordered by a daemon sequence number |
 
-A tab is a client view. Closing it releases no workspace and cancels no run.
+The [session management contract](specs/12-session-management.md) separates
+attention, ownership and native identity. A tab is a client view. Closing it releases no workspace and cancels no run.
 A directory alone cannot distinguish two subjects in the same checkout.
 
 ### Task continuity

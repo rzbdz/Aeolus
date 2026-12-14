@@ -193,3 +193,26 @@ Publish the results and known limitations for each candidate before
 selecting a transport. Compare latency and accuracy with the baseline
 separately. Any wrong-project dispatch, credential exposure or unexpected
 billing path blocks release regardless of aggregate accuracy.
+
+## Local session capabilities
+
+Use disposable home and client profile directories, a synthetic project
+and loopback model responses. Do not point a deletion probe at a personal
+profile. Inspect the installed clients before changing session support.
+
+- Claude Code 2.1.310 wrote a project-scoped JSONL transcript. The
+  transcript carried the session ID and working directory on user and
+  assistant records. A second print-mode request with `--resume` sent the
+  original prompt and response to loopback. `claude agents --json --cwd`
+  omitted the finished print-mode session. `claude rm` can remove a
+  worktree and `claude purge` targets project state. Neither command is a
+  general single-transcript delete operation.
+- Codex CLI 0.177.3 accepted App Server `thread/list` with an exact
+  `cwd`, `useStateDbOnly` and `includedThreadIds`. `thread/turns/list`
+  returned the synthetic user and assistant messages. `thread/delete`
+  accepted a single disposable thread ID. Generate the installed schema
+  with `codex app-server generate-json-schema --out DIR` to check filters
+  and request shapes.
+
+These checks establish local behavior for the versions shown. They cannot
+prove cross-process exclusion or erase remote copies.
