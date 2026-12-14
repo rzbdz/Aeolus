@@ -26,6 +26,8 @@ export type Spec = {
   previousUsage?: Record<string, number>;
 };
 export type Outcome = {
+  // UTF-8 byte length of native observation frames expected at worker exit.
+  evidenceBytes?: number;
   resumeFailure?: "missing" | "incompatible";
   exhausted?: boolean;
   nativeSession?: string;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Observation } from "../../contracts/work.ts";
+import { excerpt, type Observation } from "../../contracts/work.ts";
 import type { Update } from "../../contracts/architect.ts";
 
 // Never copy an entire native frame, command, reasoning block or tool result.
@@ -27,7 +27,11 @@ export function observations() {
       path?: unknown,
       mayWrite?: boolean,
     ) {
-      if (typeof id !== "string" || !/^[\w.:-]{1,160}$/.test(id)) {
+      if (
+        typeof id !== "string" ||
+        !/^[\w.:-]{1,160}$/.test(id) ||
+        excerpt(id) !== id
+      ) {
         send({
           kind: "gap",
           source: "missing-tool-id",

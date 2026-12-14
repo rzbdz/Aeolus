@@ -61,6 +61,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     err = "",
     output = "";
   let lastOutput = 0;
+  let evidenceBytes = 0;
   let outcome: Outcome | undefined;
   let conflict = false;
   let limitRejected = false;
@@ -173,10 +174,14 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   function handle(event: Update) {
     if (event.type === "observation") {
       const frame = { ...event.event, text: excerpt(event.event.text) };
-      appendFileSync(base + ".work", JSON.stringify(frame) + "\n", {
-        mode: 0o600,
-        flush: true,
-      });
+      const line = JSON.stringify(frame) + "\n";
+      evidenceBytes += Buffer.byteLength(line);
+      try {
+        appendFileSync(base + ".work", line, { mode: 0o600, flush: true });
+      } catch {
+        // Preserve the child and its receipts. The length in the final
+        // outcome makes a failed append visible during reconciliation.
+      }
       return;
     }
     if (event.type === "quota") {
@@ -350,6 +355,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     spec.resume &&
     receipts[spec.commandId] === "rejected" &&
     sent.size === 1 &&
+    !evidenceBytes &&
     !existsSync(base + ".work") &&
     !existsSync(base + ".delegate")
   )
@@ -363,6 +369,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   if (error && outcome?.result && outcome.result !== error && !spec.executor)
     replies.push({ commandIds: last, text: outcome.result });
   if (replies.length) done.replies = replies;
+  if (evidenceBytes) done.evidenceBytes = evidenceBytes;
   publish(".done", done);
 }
 

@@ -505,6 +505,7 @@ export class Dispatcher {
           a.offset ?? 0,
           !!out || lost,
           a.generation,
+          out?.evidenceBytes,
         );
         if (offset !== (a.offset ?? 0)) {
           a.offset = offset;
@@ -595,6 +596,7 @@ export class Dispatcher {
         !unresolved &&
         receipt === "rejected" &&
         !a.offset &&
+        !out.evidenceBytes &&
         !this.recovery.childGroupAlive(read(path + ".pid"))
       ) {
         this.sessions.replace(

@@ -46,7 +46,10 @@ It starts a detached worker in the subject directory and sends the invocation
 specification through stdin. The worker owns the child process lifecycle.
 It publishes process identities, progress, input states, and a final outcome
 under `workers/` in the state directory. It uses temporary files and rename
-for atomic receipts and appends complete observation frames separately. Only the daemon updates the database.
+for atomic receipts and appends complete observation frames separately.
+The worker includes the expected byte count in its terminal result when
+it observed native evidence. Missing frames, a short file or an unreadable
+record leave a gap in the subject history. Only the daemon updates the database.
 
 Cancellation asks the worker to stop the process group. A result already
 published can win a race with cancellation. Cancellation prevents subsequent

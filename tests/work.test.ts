@@ -86,6 +86,7 @@ test("recover partial visible work after process loss without copying tool paylo
           },
           { type: "tool_use", id: "two", name: "Read" },
           { type: "tool_use", id: "three", name: "Write" },
+          { type: "tool_use", id: "sk-testmarker", name: "Read" },
           { type: "tool_use", name: "Read" },
         ],
       },
@@ -129,7 +130,7 @@ test("recover partial visible work after process loss without copying tool paylo
   assert.equal(statSync(file + ".work").mode & 0o777, 0o600);
   assert.doesNotMatch(
     readFileSync(file + ".work", "utf8"),
-    /hidden|sensitive|private|other|nested|secret/,
+    /hidden|sensitive|private|other|nested|secret|testmarker/,
   );
   unlinkSync(file + ".done");
   dispatcher.observe(run);
@@ -285,6 +286,98 @@ test("partial frames, missing evidence and repeated receipts retain scoped posit
       "https://[redacted]@host/",
     );
     assert.equal(excerpt("abc", 2), "ab [excerpt]");
+  } finally {
+    close(db);
+  }
+});
+
+test("failed writes, truncation and vanished observation files expose a gap without losing the receipt", async () => {
+  const file = root + "/workers/broken";
+  mkdirSync(file + ".work");
+  const frames = [
+    { type: "command_lifecycle", command_uuid: "submit", state: "started" },
+    {
+      type: "assistant",
+      message: { content: [{ type: "text", text: "A visible result" }] },
+    },
+    { type: "result", result: "done", user_message_uuids: ["submit"] },
+    { type: "command_lifecycle", command_uuid: "submit", state: "completed" },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  await runWorker(
+    file,
+    {
+      commandId: "submit",
+      session: crypto.randomUUID(),
+      resume: false,
+      prompt: "task",
+      adapter: "claude",
+      timeoutMs: 5000,
+    },
+    (spec) => ({
+      ...architect(spec),
+      bin: process.execPath,
+      args: [
+        "-e",
+        "process.stdin.resume(); console.log(" + JSON.stringify(frames) + ")",
+      ],
+    }),
+  );
+  const out = JSON.parse(readFileSync(file + ".done", "utf8"));
+  assert.equal(out.result, "done");
+  assert(out.evidenceBytes > 0);
+  assert.equal(
+    JSON.parse(readFileSync(file + ".inputs", "utf8")).submit,
+    "completed",
+  );
+  const db = new Store();
+  try {
+    const r: Run = {
+      id: "missing",
+      subject: "damage",
+      status: "running",
+      text: "check",
+      attempt: "broken",
+    };
+    ingest(
+      db,
+      r,
+      file + ".work",
+      "claude",
+      0,
+      true,
+      "binding",
+      out.evidenceBytes,
+    );
+    rmSync(file + ".work", { recursive: true });
+    ingest(
+      db,
+      { ...r, attempt: "missing" },
+      file + ".work",
+      "claude",
+      0,
+      true,
+      "binding",
+      out.evidenceBytes,
+    );
+    writeFileSync(file + ".work", "");
+    assert.equal(
+      ingest(
+        db,
+        { ...r, attempt: "truncated" },
+        file + ".work",
+        "claude",
+        49,
+        true,
+        "binding",
+        out.evidenceBytes,
+      ),
+      49,
+    );
+    const gaps = history(db, r.subject);
+    assert.equal(gaps.length, 3);
+    assert(gaps.every((e) => e.kind === "gap" && !e.owner));
   } finally {
     close(db);
   }

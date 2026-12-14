@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import type { NativeInput, Run, Store } from "../../core/db.ts";
 import { excerpt, type Observation, type Work } from "../../contracts/work.ts";
 
@@ -83,6 +83,7 @@ export function ingest(
   offset: number,
   ended: boolean,
   owner?: string,
+  expected = 0,
 ) {
   let fd;
   const gap = () =>
@@ -95,13 +96,22 @@ export function ingest(
   try {
     fd = openSync(path, "r");
   } catch (e) {
-    if (offset || (e as NodeJS.ErrnoException).code !== "ENOENT") gap();
+    if (offset || expected || (e as NodeJS.ErrnoException).code !== "ENOENT")
+      gap();
     return offset;
   }
   try {
     const chunk = Buffer.alloc(65536);
     for (;;) {
-      const length = readSync(fd, chunk, 0, chunk.length, offset);
+      let length, truncated;
+      try {
+        length = readSync(fd, chunk, 0, chunk.length, offset);
+        truncated = !length && fstatSync(fd).size < Math.max(offset, expected);
+      } catch {
+        gap();
+        break;
+      }
+      if (truncated) gap();
       if (!length) break;
       const end = chunk.lastIndexOf(10, length - 1);
       if (end < 0) {
@@ -128,7 +138,7 @@ export function ingest(
         }
         record(db, r, {
           origin,
-          owner,
+          owner: event.kind === "gap" ? undefined : owner,
           source: r.attempt + ":native:" + event.source,
           kind: event.kind,
           text: event.text,
