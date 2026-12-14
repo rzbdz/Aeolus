@@ -184,15 +184,12 @@ export class Router {
         const detail =
           r?.status === "waiting_quota"
             ? "Waiting for architect quota · cancel " + r.id
-            : r?.question
+            : r?.status === "waiting" && r.question
               ? questionKey(r) + " · " + r.question
-              : id
-                ? r?.result?.slice(-1500)
-                : "";
+              : "";
+        const label = id ? [t.title] : [t.id, t.title, t.cwd];
         return [
-          [t.id, t.title, t.cwd, r?.status ?? "idle", detail]
-            .filter(Boolean)
-            .join(" · "),
+          [...label, r?.status ?? "idle", detail].filter(Boolean).join(" · "),
         ];
       });
     return {
@@ -240,7 +237,7 @@ export class Router {
         return { kind: "direct", answer: proposal.text };
       case "subject_list":
         return this.inspect();
-      case "subject_detail":
+      case "subject_status":
         return this.inspect(proposal.subjectId);
       case "inbox_list":
         return this.inspect(undefined, true);

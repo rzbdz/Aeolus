@@ -46,6 +46,13 @@ or misspelled directories, and status requests. It stops at the routing
 plan before any architect or executor starts. Live model behavior can vary.
 Reproduce failures with a local fixture when possible.
 
+For a separately approved follow-up check, run
+`pnpm test:fast --allow-live --follow-ups`. It checks a session capability
+question, a correction after a long report, a status request and the
+repeated correction. This mode stops at the first mismatch, rejects
+compression and allows at most four fast calls. Inspect the direct reply
+for accuracy and record the usage totals. The two modes run independently.
+
 ## Terminal
 
 ```sh

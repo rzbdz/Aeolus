@@ -7,15 +7,19 @@ import { after, test } from "node:test";
 import type { Exchange, Subject } from "../../src/core/db.ts";
 
 if (import.meta.main) {
-  if (process.argv.length !== 3 || process.argv[2] !== "--allow-live") {
+  const followUps = process.argv[3] === "--follow-ups";
+  if (
+    process.argv.length !== (followUps ? 4 : 3) ||
+    process.argv[2] !== "--allow-live"
+  ) {
     console.error(
       "Live fast-model routing tests require explicit permission. Pass --allow-live to opt in.",
     );
     process.exitCode = 2;
-  } else await register();
+  } else await register(followUps);
 }
 
-async function register() {
+async function register(followUps: boolean) {
   const file = resolve(
     process.env.AEOLUS_CONFIG || join(homedir(), ".config/aeolus/config.json"),
   );
@@ -31,14 +35,20 @@ async function register() {
   assert(cfg.models?.fast, "Configure models.fast before running live tests");
   const { Store } = await import("../../src/core/db.ts");
   const { MainStage } = await import("../../src/modules/mainstage/queue.ts");
+  const { createModelService } =
+    await import("../../src/modules/models/index.ts");
   const project = join(root, "projects", "sample");
   const spaced = join(root, "projects", "sample app");
   for (const path of [project, spaced]) mkdirSync(path, { recursive: true });
   // Each case uses a fresh temporary database. Never run a dispatcher, daemon or CLI.
   function scenario() {
     const db = new Store();
-    const stage = new MainStage(db, cfg, () =>
-      assert.fail("Live routing must stop before dispatch"),
+    const models = createModelService();
+    const stage = new MainStage(
+      db,
+      cfg,
+      () => assert.fail("Live routing must stop before dispatch"),
+      models,
     );
     const subject: Subject = {
       id: id(),
@@ -69,11 +79,14 @@ async function register() {
       return { plan, x };
     }
     return {
+      db,
+      models,
       stage,
       seed,
       ask,
       subject,
       close() {
+        models.stop();
         db.db.close();
         rmSync(home, { recursive: true, force: true });
         mkdirSync(home);
@@ -87,6 +100,85 @@ async function register() {
       t.after(s.close);
       await run(s);
     });
+  }
+  if (followUps) {
+    check(
+      "session capabilities, corrections and explicit status",
+      async ({ db, stage, ask, models, subject }) => {
+        const { finish } = await import("../../src/modules/sessions/index.ts");
+        const infer = models.infer.bind(models);
+        models.infer = (settings, input, signal) => {
+          assert.equal(settings, cfg.models!.fast);
+          assert.equal(input.kind, "turn", "Unexpected compression call");
+          assert(models.totals.calls < 4, "Follow-up call limit reached");
+          return infer(settings, input, signal);
+        };
+        const accept = (text: string) =>
+          db.get<Exchange>("exchanges", stage.accept(text).exchangeId);
+        try {
+          const pending = accept(
+            "Investigate the missing export in ~/projects/sampple",
+          );
+          stage.save(pending, {
+            kind: "clarify",
+            clarify: "project",
+            sources: [pending.id],
+            answer: "Specify the directory.",
+          });
+          const capability = await ask(
+            "I already have a Claude session in ~/projects/sample. Can you use that session?",
+          );
+          assert.equal(capability.plan.kind, "direct");
+          stage.save(capability.x, capability.plan);
+          console.log("Session question", capability.plan.answer);
+
+          // A separate completed task has a full report but no short conclusion.
+          subject.title = "Export review";
+          db.create(subject);
+          const review = accept("Review the model export in ~/projects/sample");
+          const run = db.run(db.enqueue(subject, review.text).runId);
+          stage.save(review, {
+            kind: "dispatch",
+            subject: subject.id,
+            run: run.id,
+            answer: "Dispatched",
+          });
+          run.notify = true;
+          finish(
+            db,
+            run,
+            "completed",
+            "Please send the dimensions. ".repeat(16),
+          );
+          const correction =
+            "Didn't we already export the model? Why ask for the dimensions again?";
+          async function checkCorrection() {
+            const { plan, x } = await ask(correction);
+            assert.equal(plan.kind, "dispatch");
+            assert.equal(plan.subject, subject.id);
+            assert.deepEqual(plan.sources, [x.id]);
+            return x;
+          }
+          // Reproduce a retry after an earlier client mistook the question for status.
+          const earlier = await checkCorrection();
+          stage.save(earlier, {
+            kind: "status",
+            answer: "Export review · completed",
+          });
+          const status = await ask(
+            "What is the run status of the export review?",
+          );
+          assert.equal(status.plan.kind, "status");
+          assert.equal(status.plan.answer, "Export review · completed");
+          stage.save(status.x, status.plan);
+          await checkCorrection();
+          assert.equal(models.totals.calls, 4);
+        } finally {
+          console.log(cfg.models!.fast.model, models.totals);
+        }
+      },
+    );
+    return;
   }
   check("direct conversation needs no architect", async ({ ask }) => {
     const { plan } = await ask("What is a palindrome? Give one example.");

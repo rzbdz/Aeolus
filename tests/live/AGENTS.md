@@ -16,6 +16,11 @@ The full suite registers eight independent cases with nine calls to
 `ask`. These are routing attempts, not a billing cap. A failed case
 does not prevent later cases from starting. Do not use the full command
 under a smaller allowance or a stop-on-first-failure requirement.
+
+The separate `--follow-ups` mode runs one sequential scenario with at most
+four fast turns. It blocks summary requests and stops on the first routing
+mismatch. Check the direct capability answer as well as the target IDs.
+
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.
 

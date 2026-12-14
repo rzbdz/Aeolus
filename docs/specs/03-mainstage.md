@@ -49,7 +49,13 @@ of routing.
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
 | `answer_question` | Show waiting questions and the explicit reply command. |
 | `cancel_run` | Show the cancellation command for each eligible run of the proposed subject. |
-| `subject_list`, `subject_detail`, `inbox_list` | Read state from the daemon and render the result locally. |
+| `subject_list`, `subject_status`, `inbox_list` | Read task state or pending questions locally. A single status shows the title, state and any pending action. |
+
+Questions about a project result, including corrections and challenges,
+go to the relevant subject even after its run completes. A missing
+conclusion in the console history does not erase the subject's context.
+An explicit status query leaves the current subject in focus and never
+replays its report. The full report remains available in the transcript.
 
 Pi copies the workspace from the user's words into `newTopic.cwd` for a
 new task or `cwd` for a follow-up that names a directory. It can separate

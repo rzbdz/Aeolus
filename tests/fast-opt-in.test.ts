@@ -11,7 +11,13 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
   const file = join(dir, "config.json");
   writeFileSync(file, "invalid configuration");
   // Even a broken guard cannot reach a configured provider in this test.
-  for (const args of [[], ["--allow-live=false"], ["--allow-live", "extra"]]) {
+  for (const args of [
+    [],
+    ["--allow-live=false"],
+    ["--allow-live", "extra"],
+    ["--follow-ups"],
+    ["--allow-live", "--follow-ups", "extra"],
+  ]) {
     const result = spawnSync(
       process.execPath,
       ["tests/live/fast-routing.ts", ...args],

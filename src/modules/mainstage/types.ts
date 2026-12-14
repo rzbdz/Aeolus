@@ -22,4 +22,4 @@ export type Proposal =
     }
   | { name: "cancel_run"; exchangeId: string; subjectId: string }
   | { name: "subject_list" | "inbox_list" }
-  | { name: "subject_detail"; subjectId: string };
+  | { name: "subject_status"; subjectId: string };

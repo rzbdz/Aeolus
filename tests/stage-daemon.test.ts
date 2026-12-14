@@ -488,11 +488,13 @@ test("summary barrier, dependent branch, late events, replay, interrupted and le
 });
 
 test("daemon: global ledger, replay, project clarification, follow-up and replies through actual socket", async (t) => {
-  const loop = await fixture(t, async (text, key, h) =>
-    text.startsWith("continue")
-      ? resume(key, h.focus!)
-      : resolveProject(key, h, text.startsWith("/") ? text : undefined),
-  );
+  const correction = "We checked those logs already. Why repeat the check?";
+  const loop = await fixture(t, async (text, key, h) => {
+    if (text === "status")
+      return { name: "subject_status", args: { subjectId: h.focus } };
+    if (text === correction) return resume(key, h.focus!);
+    return resolveProject(key, h, text.startsWith("/") ? text : undefined);
+  });
   const { follow, api, until, restart, close, cwd, dir } = await setup({
     models: {
       fast: { model: "fast", baseUrl: loop.stage.cfg.models!.fast.baseUrl },
@@ -528,9 +530,15 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
     1,
   );
   await restart();
-  assert.equal((await wait("continue reading logs")).subject, b.subject);
+  for (let i = 0; i < 2; i++)
+    assert.equal((await wait("status")).answer, "review · completed");
+  assert.equal((await api()).runs.length, 1);
+  assert.equal((await wait(correction)).subject, b.subject);
   await until((s) => s.runs[1]?.status === "completed");
-  assert.equal(calls(cwd)[1].input, "continue reading logs");
+  const [initial, resumed] = calls(cwd);
+  assert.equal(resumed.input, correction);
+  assert(resumed.args.includes("--resume"));
+  assert.equal(resumed.session_id, initial.session_id);
   const q = await follow("ask");
   await until((s) => s.runs[2]?.status === "waiting");
   assert.equal(
@@ -539,7 +547,7 @@ test("daemon: global ledger, replay, project clarification, follow-up and replie
   );
   await until((s) => s.runs[2]?.status === "completed");
   assert.equal((await api()).runs.length, 3);
-  assert.equal(loop.requests.length, 3);
+  assert.equal(loop.requests.length, 5);
   assert(!JSON.stringify(loop.requests[0]).includes(dir));
 });
 
@@ -710,6 +718,42 @@ test("a mention of a question or subject ID is not an answer command", async (t)
   assert.equal(f.actions.length, 4);
 });
 
+test("status never replays a report and corrections reach the completed subject", async (t) => {
+  const { finish } = await import("../src/modules/sessions/index.ts");
+  const f = await fixture(t, async (text, key, h) => {
+    if (text.startsWith("Inspect")) return create(key, "Export review");
+    if (text === "Is the review running?")
+      return { name: "subject_status", args: { subjectId: h.focus } };
+    return resume(key, h.focus!);
+  });
+  const first = await f.ask("Inspect the export in " + project);
+  const run = f.db.run(first.run!);
+  const report = "Send the dimensions. ".repeat(32);
+  run.notify = true;
+  finish(f.db, run, "completed", report);
+  f.restart();
+  for (let i = 0; i < 2; i++) {
+    const status = await f.ask("Is the review running?");
+    assert.equal(status.kind, "status");
+    assert.equal(status.answer, "Export review · completed");
+  }
+  assert.equal(f.actions.length, 1);
+  const correction = await f.ask(
+    "We already exported it. Why ask for dimensions again?",
+  );
+  assert.equal(correction.kind, "dispatch");
+  assert.equal(correction.subject, first.subject);
+  assert.deepEqual(f.actions[1], {
+    path: "/v1/subjects/" + first.subject + "/send",
+    body: { text: correction.text },
+  });
+  assert.equal(f.requests.length, 4);
+  assert(
+    !JSON.stringify(f.requests.at(-1).messages).includes("Send the dimensions"),
+  );
+  assert.equal(f.db.run(first.run!).result, report);
+});
+
 test("read-only tools, untrusted targets, cancellation disambiguation and negation", async (t) => {
   const subjectId = id();
   const f = await fixture(t, async (text, exchangeId) => {
@@ -717,8 +761,8 @@ test("read-only tools, untrusted targets, cancellation disambiguation and negati
       return { name: "cancel_run", args: { exchangeId, subjectId } };
     if (text.startsWith("do not")) return "No changes made.";
     if (text === "list jobs") return { name: "subject_list", args: {} };
-    if (text === "details")
-      return { name: "subject_detail", args: { subjectId } };
+    if (text === "show status")
+      return { name: "subject_status", args: { subjectId } };
     if (text === "pending") return { name: "inbox_list", args: {} };
     return { name: "dispatch_to_subject", args: { exchangeId, subjectId } };
   });
@@ -747,7 +791,7 @@ test("read-only tools, untrusted targets, cancellation disambiguation and negati
     return subject;
   });
   assert.match((await f.ask("pending")).answer!, /Allow/);
-  assert.match((await f.ask("details")).answer!, /first evidence/);
+  assert.equal((await f.ask("show status")).answer, "first topic · queued");
   assert.match((await f.ask("list jobs")).answer!, /second topic/);
   assert.equal((await f.ask("unknown target")).clarify, "subject");
   assert.equal((await f.ask("do not cancel " + subjectId)).kind, "direct");
@@ -783,7 +827,7 @@ test("project provenance rejects invented, partial, relative and private paths",
 test("topic aliases are candidates, strong clues bind a subject and a conflicting approval cannot cross subjects", async (t) => {
   const f = await fixture(t, async (text, key) => {
     if (text.endsWith(" status"))
-      return { name: "subject_detail", args: { subjectId: s.id } };
+      return { name: "subject_status", args: { subjectId: s.id } };
     if (text.endsWith(" yes"))
       return {
         name: "answer_question",

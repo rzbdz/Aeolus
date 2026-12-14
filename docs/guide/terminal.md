@@ -28,7 +28,9 @@ by matching its directory.
 
 The console displays the full report for work it routed. For future
 requests Pi keeps the task reference, status and a short conclusion when
-available. Open the subject to discuss details of a long report. Replies
+available. You can question a result from the console after the task
+finishes. A status check shows the current state without repeating the
+report. Open the subject to choose the recipient explicitly. Replies
 sent there stay in that subject.
 
 Ask for a separate task to start an independent subject in the same
