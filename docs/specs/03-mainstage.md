@@ -7,6 +7,10 @@ containing spaces. For example, ask `Review "~/projects/example app" for
 startup failures`. After dispatch, use the subject ID to distinguish related
 tasks in the same directory.
 
+The console can resume a subject through its existing Aeolus binding.
+It cannot discover or adopt an unrelated client session by directory.
+Questions about that capability should receive a direct reply.
+
 The console sends both turns and summaries through the
 [model service](10-model-providers.md). A shared set of strict schemas
 defines proposal tools and validates their returned arguments. The
@@ -59,8 +63,12 @@ subject when all previous dispatches share one directory. A clarification
 about a missing directory requires an explicit path.
 
 A reply to a project or subject clarification carries its exchange ID in
-`replyTo`. The daemon validates that link and combines the original user
-messages in order. Competing replies must claim the source chain
+`replyTo`. To supply a missing directory for earlier work, the reply must
+contain only the exact path, optionally quoted. A sentence mentioning that
+path cannot authorize the earlier task. A failed attempt stays visible in
+the transcript and is excluded from subsequent instructions.
+The daemon validates the link and combines the original request with the
+accepted clarification. Competing replies must claim the source chain
 transactionally, so two clients cannot dispatch the same request twice.
 An independent request omits the link. A model can reference the previous
 direct reply with `includePriorAnswer`. It remains untrusted context.

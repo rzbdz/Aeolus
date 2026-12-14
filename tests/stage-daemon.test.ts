@@ -290,7 +290,7 @@ test("clarify once, deliver original chain, same directory follow-up, status and
   const a = await f.ask(project);
   assert.equal(
     f.actions[0].body.text,
-    "  investigate slow startup  \n./relative\n" + project,
+    "  investigate slow startup  \n" + project,
   );
   const b = await f.ask("new task in " + project + " inspect packaging");
   assert.notEqual(a.subject, b.subject);
@@ -634,6 +634,46 @@ test("concurrent directory replies from two clients consume the same clarificati
   assert.equal(f.db.all("subjects").length, 1);
 });
 
+test("a directory in a new question cannot release an earlier request", async (t) => {
+  const f = await fixture(t, async (text, key, h) =>
+    resolveProject(key, h, text.includes(project) ? project : undefined),
+  );
+  const original = await f.ask("Investigate the failing tests");
+  assert.equal(original.clarify, "project");
+  for (const text of [
+    "Can you reuse a session in " + project + "?",
+    project + " already contains a session. Can you use it?",
+    "Review " + project + " instead",
+    '"' + project + '"\nDo not start yet.',
+  ]) {
+    const reply = await f.ask(text);
+    assert.equal(reply.clarify, "project");
+    assert.deepEqual(reply.sources, [original.id]);
+    assert.match(reply.answer!, /only the directory/);
+  }
+  assert.equal(f.actions.length, 0);
+  f.restart();
+  const resolved = await f.ask('"' + project + '"');
+  assert.equal(resolved.kind, "dispatch");
+  assert.deepEqual(resolved.sources, [original.id, resolved.id]);
+  assert.equal(f.actions.length, 1);
+  assert.equal(f.actions[0].body.text, original.text + "\n" + resolved.text);
+});
+
+test("a new request with its own target leaves a previous clarification behind", async (t) => {
+  const f = await fixture(t, async (text, key, h) =>
+    text.startsWith("Inspect") ? create(key) : resolveProject(key, h),
+  );
+  const original = await f.ask("Run all checks");
+  assert.equal(original.clarify, "project");
+  const next = await f.ask("Inspect " + project + " without running checks");
+  assert.deepEqual(next.sources, [next.id]);
+  assert.deepEqual(
+    f.actions.map((a) => a.body.text),
+    [next.text],
+  );
+});
+
 test("a mention of a question or subject ID is not an answer command", async (t) => {
   const f = await fixture(t, async (text, key) =>
     text.startsWith("one") || text.startsWith("two")
@@ -871,10 +911,7 @@ test("concurrent subject clarification replies resume only once, even after proj
   const resumed = await f.ask(project);
   assert.equal(resumed.subject, a.subject);
   assert.equal(f.db.all("subjects").length, 2);
-  assert.equal(
-    f.actions.at(-1)!.body.text,
-    [follow, "/var", project].join("\n"),
-  );
+  assert.equal(f.actions.at(-1)!.body.text, [follow, project].join("\n"));
 });
 
 test("guard compaction budgets, late result cursors, missing models and replay after completion", async (t) => {

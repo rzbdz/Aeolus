@@ -41,6 +41,20 @@ function pathEvidence(text: string, cwd?: string) {
   return !marker.test(before) && !marker.test(after);
 }
 
+// A path somewhere in a new question is not permission to run an old task.
+function directoryReply(text: string, cwd?: string) {
+  return (
+    !!cwd &&
+    [
+      cwd,
+      '"' + cwd + '"',
+      "'" + cwd + "'",
+      "`" + cwd + "`",
+      "“" + cwd + "”",
+    ].includes(text)
+  );
+}
+
 function word(text: string, name: string) {
   if (!name) return false;
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -141,7 +155,7 @@ export class Router {
     const choices = this.matches.length ? this.matches : this.topics;
     const answer =
       clarify === "project"
-        ? "Specify the project directory using an absolute path or ~/ path."
+        ? "To continue the earlier request, reply with only the directory (absolute or ~/). Quote paths containing spaces."
         : clarify === "dependency"
           ? "The previous request has no subject yet. Wait or specify a subject ID."
           : clarify === "question"
@@ -268,14 +282,15 @@ export class Router {
         if (includePriorAnswer && last?.kind !== "direct")
           return this.ask("dependency");
         const prior = replyTo || includePriorAnswer ? last : undefined;
-        const sources = [
-          ...(prior?.sources ?? (prior ? [prior.id] : [])),
-          x.id,
-        ];
+        const previous = prior?.sources ?? (prior ? [prior.id] : []);
+        const sources = [...previous, x.id];
         const reply = includePriorAnswer ? prior!.id : prior?.prior;
+        const resolvingProject = prior?.clarify === "project";
+        // Rejected directory attempts stay visible in the ledger but must
+        // never become instructions or select a different subject on retry.
         const ask = () => ({
-          ...this.ask("project", sources, reply),
-          subject: subjectId,
+          ...this.ask("project", resolvingProject ? previous : sources, reply),
+          subject: resolvingProject ? prior.subject : subjectId,
         });
         const target = this.topics.find((t) => t.id === subjectId);
         // A choice must satisfy both the original clarification and
@@ -300,10 +315,9 @@ export class Router {
         if (newTopic?.cwd && proposal.cwd && proposal.cwd !== newTopic.cwd)
           return ask();
         const cwd = newTopic?.cwd ?? proposal.cwd;
+        if (resolvingProject && !directoryReply(this.text, cwd)) return ask();
         const evidence =
-          prior && prior.clarify !== "project"
-            ? prior.text + "\n" + x.text
-            : x.text;
+          prior && !resolvingProject ? prior.text + "\n" + x.text : x.text;
         if (!pathEvidence(evidence, cwd)) return ask();
         let directory: string | undefined;
         if (newTopic?.sameProjectAs) {
@@ -323,15 +337,14 @@ export class Router {
           )
             return ask();
           directory = this.focus.cwd;
-        } else if (!cwd && (!target || prior?.clarify === "project"))
-          return ask();
+        } else if (!cwd && (!target || resolvingProject)) return ask();
         if (cwd) {
           try {
             directory = workspace(cwd).cwd;
           } catch {
             return {
               ...ask(),
-              answer: `Cannot use directory ${cwd}. Check the path and permissions. Quote paths containing spaces.`,
+              answer: `Cannot use directory ${cwd}. Check the path and permissions. Reply with only the directory. Quote paths containing spaces.`,
             };
           }
           if (target && directory !== target.cwd) return ask();

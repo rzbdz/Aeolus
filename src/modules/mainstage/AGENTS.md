@@ -8,6 +8,7 @@ the project's final result.
 - Build history from preceding exchanges. Never invent a pending result or silently duplicate dependent work.
 - Use the fast role. Keep the console independent of its launch directory.
 - Let the model identify paths and intent. Validate proposed paths against user text and the filesystem. Avoid language-specific suffix lists.
+- Require a standalone directory to release a pending project clarification. Exclude rejected replies from the instructions sent to an architect.
 - Prefer a matching subject for follow-ups. Resolve conflicts and missing targets before starting work.
 - Keep explicit answer and cancellation commands separate from model suggestions.
 - Retain full reports in the ledger. Pass bounded conclusions, direct replies and relevant references to inference.

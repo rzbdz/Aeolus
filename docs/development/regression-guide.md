@@ -10,6 +10,7 @@ or open question, required behavior and verification in the owning suite.
 | Failure mechanism | Required observation | Check |
 | --- | --- | --- |
 | A path parser consumes prose next to a directory, or defaults to the launcher directory | Accept only a validated target from the request or permitted subject evidence. Ask when unresolved. | [Routing](../../tests/stage-daemon.test.ts), path boundaries and conflicting projects |
+| A new question accidentally launches earlier work | Force an incorrect clarification link. Check for zero actions, then supply the directory alone and inspect the dispatched text after restart. | [Clarification tests](../../tests/stage-daemon.test.ts) |
 | A late reply rewrites a sibling or an unfinished dependency starts duplicate work | Complete B before A, then read both by identity. Keep ambiguous dependent actions pending clarification. | [Fork](../../tests/fork.test.ts) and [daemon routing](../../tests/stage-daemon.test.ts) |
 | Compaction crosses a pending exchange or loses a delayed project result | Share one compression, stop at the gap and deliver late events through their own cursor after restart. Reject oversized summaries without advancing either cursor. | [History](../../tests/stage-daemon.test.ts) |
 | Large reports are replayed on every inference | Keep full reports available to readers. Inspect bounded model input for both routing and compression. | [Concurrent reports](../../tests/stage-daemon.test.ts) |

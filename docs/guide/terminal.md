@@ -20,6 +20,12 @@ You can send a second request while the first is running. The console keeps
 each reply with its request. For a follow-up, open the relevant subject to
 avoid ambiguity when several tasks share a directory.
 
+When asked for a missing project, reply with just the directory to continue
+the original request. Quote a path containing spaces. A separate question
+about a directory does not confirm the earlier request. Aeolus can resume
+its own subjects. It cannot attach to a session started outside Aeolus
+by matching its directory.
+
 The console displays the full report for work it routed. For future
 requests Pi keeps the task reference, status and a short conclusion when
 available. Open the subject to discuss details of a long report. Replies
@@ -28,8 +34,6 @@ sent there stay in that subject.
 Ask for a separate task to start an independent subject in the same
 directory. If either a new or existing subject would work, say so.
 Pi chooses a target and Aeolus checks it against the supplied directory.
-Quote paths containing spaces. If the console asks for a missing path,
-reply with the directory.
 
 For cancellation or a reply to a waiting architect, the console shows the
 command to confirm the action. Enter `cancel RUN_ID` or
