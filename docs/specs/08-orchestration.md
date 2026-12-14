@@ -58,7 +58,10 @@ See [workspace coordination](09-workspaces.md) and
 
 After ten consecutive handoffs in one run, a further delegation pauses for
 a user decision. Replying starts a new sequence. Repeated tasks still
-require a different goal. The full run history remains available, while
-session handoffs include only the last three task descriptions per record.
+require a different goal. The full run history remains available. Each
+review is bound to the completed job. The selected reviewer receives
+the report even after an architect change. A later receiver can retrieve
+missing [job evidence](06-execution-policy.md#native-input-and-evidence)
+without resubmitting that job.
 Raw command output is read in chunks so even a single long line has a
 bounded retained tail.

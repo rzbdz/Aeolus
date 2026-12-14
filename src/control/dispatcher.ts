@@ -158,7 +158,7 @@ export class Dispatcher {
     }
     if (
       action === "cancel" &&
-      ["queued", "running", "waiting"].includes(r.status)
+      ["queued", "running", "waiting", "waiting_quota"].includes(r.status)
     ) {
       r.cancel = true;
       if (r.status === "running") {
@@ -257,14 +257,27 @@ export class Dispatcher {
       .filter((r) => r.status === "running" || r.status === "uncertain")
       .map((r) => this.db.subject(r.subject).key);
     for (const r of active) {
-      if (r.status !== "queued") continue;
+      if (r.status === "waiting_quota") {
+        if (
+          !this.handoffs ||
+          !this.quotas ||
+          !this.cfg.architect.autoHandoff ||
+          !this.handoffs.ready(this.quotas, this.architects, r)
+        )
+          continue;
+      } else if (r.status !== "queued") continue;
       if (r.parent && this.db.run(r.parent).status !== "delegated") continue;
       const s = this.db.subject(r.subject);
       if (held.some((key) => overlaps(key, s.key))) continue;
       const previous = r.attempt;
       try {
         this.start(r, s);
-        if (this.db.run(r.id).status === "running") held.push(s.key);
+        const planned = this.db.run(r.id);
+        if (
+          planned.status === "running" ||
+          (planned.status === "queued" && planned.handoffPending)
+        )
+          held.push(s.key);
       } catch (e) {
         this.db.tx(() => {
           const stored = this.db.run(r.id);

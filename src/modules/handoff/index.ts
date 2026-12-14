@@ -1,4 +1,5 @@
 import type { Config } from "../../core/config.ts";
+import { pause, verify } from "./wait.ts";
 import { Architects } from "../architects/index.ts";
 import type { Store, Subject, Run } from "../../core/db.ts";
 import { select, adopt } from "../sessions/index.ts";
@@ -25,7 +26,13 @@ export class Handoffs {
   private checks = new Map<string, Set<string>>();
   prune(active: Run[]) {
     for (const key of this.checks.keys())
-      if (!active.some((r) => r.id === key && r.status === "queued"))
+      if (
+        !active.some(
+          (r) =>
+            r.id === key &&
+            (r.status === "queued" || r.status === "waiting_quota"),
+        )
+      )
         this.checks.delete(key);
   }
   private checking(cfg: Config, quotas: Quotas, r: Run, adapter: string) {
@@ -50,8 +57,18 @@ export class Handoffs {
       .finally(() => pending.delete(adapter));
     return true;
   }
+  ready(quotas: Quotas, enabled: string[], r: Run) {
+    return (
+      enabled.some(
+        (name) =>
+          quotas.current(name).state === "available" || quotas.due(name),
+      ) ||
+      (r.quotaWait?.checkAt !== undefined && r.quotaWait.checkAt <= Date.now())
+    );
+  }
   prepare(db: Store, cfg: Config, quotas: Quotas, s: Subject, r: Run) {
     if (r.parent) return true;
+    if (r.cancel) return false;
     if (!cfg.architect.autoHandoff) {
       if (r.handoffPending)
         throw Error("Quota exhausted. Automatic handoff disabled.");
@@ -83,9 +100,10 @@ export class Handoffs {
       if (
         to === from &&
         !blocked &&
-        (!r.handoffPending || state === "available")
+        ((!r.handoffPending && !r.quotaWait) || state === "available")
       ) {
         this.checks.delete(r.id);
+        if (!verify(db, s, r)) return false;
         r.handoffPending = undefined;
         return true;
       }
@@ -94,6 +112,7 @@ export class Handoffs {
         continue;
       }
       this.checks.delete(r.id);
+      if (!verify(db, s, r)) return false;
       db.tx(() => {
         const session = s.session;
         adopt(db, s);
@@ -129,8 +148,10 @@ export class Handoffs {
       return true;
     }
     this.checks.delete(r.id);
-    if (enabled.every((name) => quotas.blocked(name)))
-      throw Error("Quota exhausted. No other architect is available.");
+    if (r.quotaWait || enabled.every((name) => quotas.blocked(name))) {
+      pause(db, s, r, quotas, enabled);
+      return false;
+    }
     throw Error("Architect availability unknown. No handoff.");
   }
 }

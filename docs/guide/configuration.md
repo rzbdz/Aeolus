@@ -254,3 +254,17 @@ Aeolus uses fresh evidence from active clients and checks idle candidates
 as needed. Unknown availability does not authorize a switch. A reset time
 schedules a check. Only a newer positive observation clears exhaustion,
 including after daemon restart.
+
+### When all architects are exhausted
+
+With automatic handoff enabled, a run waits for quota even if there is only
+one enabled architect. Aeolus checks again at a reported reset or after a
+minute when none was reported. An inconclusive check backs off to at most
+15 minutes. Waiting survives daemon restarts. No model turn starts just to
+check quota. Disabling automatic handoff or the quota module leaves existing
+waits paused until you enable them again or cancel the run.
+
+The status is `waiting_quota`. You can use `./bin/aeolus quota` to refresh
+idle clients or `./bin/aeolus cancel "$RUN_ID"` to stop waiting. If the
+[workspace check](../specs/09-workspaces.md#resuming-after-a-quota-wait)
+fails, review the project and answer the new question before work continues.

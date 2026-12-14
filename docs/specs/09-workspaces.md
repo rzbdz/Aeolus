@@ -44,3 +44,17 @@ Automated worktree management is a future option. It would need to record
 the base revision and owner, retain unfinished changes after failure, and
 verify the combined result before cleanup. v0.1 leaves branch creation,
 integration, and removal to the user.
+
+## Resuming after a quota wait
+
+A run waiting for quota keeps its subject but releases its workspace.
+The daemon compares the canonical checkout and a local fingerprint before
+launching another writer. For Git projects it includes branch, revision,
+index and worktree status plus metadata for changed and untracked files.
+Ignored paths are outside this comparison. For ordinary directories it
+walks entries without following symbolic links. Only a digest is retained.
+
+The check is bounded to 12,000 entries, one MiB of Git status and a short
+local time limit. A mismatch, an unsupported nested repository or a failed
+check requires a new user decision. Even a matching fingerprint cannot
+prove the absence of external effects or prevent edits after verification.

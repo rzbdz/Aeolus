@@ -136,8 +136,8 @@ export function prepare(
   packet.mode = s.resume ? "delta" : "checkpoint";
   const items = group(records);
   const selected: Work[] = [];
-  const prefix = r.review ? current + "\n" : "";
-  const suffix = r.review ? "" : "\nCurrent request:\n" + current;
+  const prefix = r.review ? review + r.review + "\n" : "";
+  const suffix = r.review && !r.answer ? "" : "\nCurrent request:\n" + current;
   const prior =
     from > 1
       ? db.db

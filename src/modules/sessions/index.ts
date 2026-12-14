@@ -15,6 +15,7 @@ export function finish(
   summary?: string,
 ) {
   r.status = status;
+  r.quotaWait = undefined;
   record(db, r, {
     kind: r.parent
       ? "job"

@@ -167,11 +167,14 @@ export class Router {
       .flatMap((t) => {
         const r = runs.findLast((r) => r.subject === t.id && !r.parent);
         if (inbox && r?.status !== "waiting") return [];
-        const detail = r?.question
-          ? questionKey(r) + " · " + r.question
-          : id
-            ? r?.result?.slice(-1500)
-            : "";
+        const detail =
+          r?.status === "waiting_quota"
+            ? "Waiting for architect quota · cancel " + r.id
+            : r?.question
+              ? questionKey(r) + " · " + r.question
+              : id
+                ? r?.result?.slice(-1500)
+                : "";
         return [
           [t.id, t.title, t.cwd, r?.status ?? "idle", detail]
             .filter(Boolean)

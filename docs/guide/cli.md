@@ -107,9 +107,9 @@ window lengths in minutes and reset times in Unix seconds when provided.
 
 The daemon queries idle adapters in parallel using Claude Code `get_usage`
 and Codex `account/rateLimits/read`. Automatic panel polls share a one-minute
-cache per adapter across terminals. Manual refresh and the CLI bypass the
-interval for idle adapters. Without a connected terminal there is no periodic
-polling.
+cache per adapter across terminals, subject to reset and retry times. Manual refresh and the CLI bypass the
+interval for idle adapters. A [run waiting for quota](configuration.md#when-all-architects-are-exhausted)
+can schedule its own checks even with no terminal connected.
 
 An architect running an Aeolus task supplies its own updates through
 `rate_limit_event` or `account/rateLimits/updated`. Even manual refresh

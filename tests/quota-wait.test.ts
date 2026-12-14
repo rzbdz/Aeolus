@@ -1,0 +1,446 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { setImmediate as flush } from "node:timers/promises";
+import { setup, calls } from "./fixture.ts";
+import type { Run, Subject } from "../src/core/db.ts";
+import type { Config } from "../src/core/config.ts";
+const root = mkdtempSync("/tmp/ae-wait-");
+process.env.AEOLUS_HOME = root + "/state";
+mkdirSync(root + "/state/workers", { recursive: true });
+after(() => rmSync(root, { recursive: true, force: true }));
+const { Store } = await import("../src/core/db.ts");
+const { testDispatcher } = await import("./runtime.ts");
+const { Router } = await import("../src/modules/mainstage/router.ts");
+const { fingerprint } = await import("../src/modules/recovery/workspace.ts");
+const { pause, verify } = await import("../src/modules/handoff/wait.ts");
+const { history } = await import("../src/modules/sessions/work.ts");
+const { id } = await import("../src/core/config.ts");
+const settings = {
+  architect: { adapter: "claude", enabled: ["claude"], autoHandoff: true },
+};
+const cfg: Config = { ...settings, dir: root, executors: {} };
+function subject(dir = mkdtempSync(root + "/project-")): Subject {
+  return {
+    cwd: dir,
+    key: dir,
+    adapter: "claude",
+    id: id(),
+    session: id(),
+    title: "Project",
+    resume: false,
+    turns: 0,
+  };
+}
+
+test("restart keeps a quota wait, fresh evidence resumes the same run without automatic replay", async (t) => {
+  const { follow, api, until, cwd, close, restart } = await setup(settings);
+  t.after(close);
+  const { runId, subjectId } = await follow("limited");
+  const parked = await until((s) => s.runs[0]?.status === "waiting_quota");
+  const previous = parked.runs[0];
+  assert(previous.quotaWait.checkAt > previous.quotaWait.since);
+  assert.equal(previous.ended, undefined);
+  assert(parked.events.some((e: any) => e.topic === "run.waiting_quota"));
+  await restart();
+  assert.deepEqual((await api("runs/" + runId)).quotaWait, previous.quotaWait);
+  assert.equal(calls(cwd).length, 1);
+  assert.equal(
+    (await api("subjects/" + subjectId + "/send", { text: "not delivered" }))
+      .delivery,
+    "rejected",
+  );
+  assert.equal((await api("quota")).claude.state, "available");
+  const done = await until((s) => s.runs[0].status === "completed");
+  assert.equal(done.runs.length, 1);
+  assert.equal(done.runs[0].id, runId);
+  assert.notEqual(done.runs[0].attempt, previous.attempt);
+  assert.equal(done.runs[0].quotaWait, undefined);
+  assert.equal(calls(cwd).length, 2);
+  assert.equal(calls(cwd)[0].session_id, calls(cwd)[1].session_id);
+  assert.match(calls(cwd)[1].input, /Continue the interrupted/);
+  assert.doesNotMatch(calls(cwd)[1].input, /not delivered/);
+  await api("quota");
+  assert.equal(calls(cwd).length, 2);
+});
+
+test("a quota lookup completing after cancellation cannot resurrect a parked run", async (t) => {
+  const { dir, cwd, follow, api, until, restart, close } =
+    await setup(settings);
+  t.after(close);
+  const { runId } = await follow("limited");
+  await until((s) => s.runs[0]?.status === "waiting_quota");
+  const path = dir + "/claude";
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      'return log({type:"control_response"',
+      `
+  if(request.subtype==="get_usage"){
+    fs.writeFileSync("probe-started","");
+    const check=setInterval(()=>{
+      if(fs.existsSync("release")){
+        clearInterval(check);
+        log({type:"control_response",response:{request_id,subtype:"success",response}})
+      }
+    },20)
+    return
+  }
+  return log({type:"control_response"`,
+    ),
+  );
+  const refresh = api("quota");
+  await until(() => existsSync(dir + "/state/probe-started"));
+  await api("runs/" + runId + "/cancel", {});
+  writeFileSync(dir + "/state/release", "");
+  assert.equal((await refresh).claude.state, "available");
+  await restart();
+  const stopped = await api("runs/" + runId);
+  assert.equal(stopped.status, "cancelled");
+  assert.equal(stopped.quotaWait, undefined);
+  assert.equal(calls(cwd).length, 1);
+});
+
+test("workspace edits during the wait require a fresh user decision before resumption", async (t) => {
+  const { follow, cwd, until, api, close } = await setup(settings);
+  t.after(close);
+  const { runId } = await follow("limited");
+  await until((s) => s.runs[0]?.status === "waiting_quota");
+  writeFileSync(cwd + "/new file", "external change");
+  await api("quota");
+  const review = await until((s) => s.runs[0]?.status === "waiting");
+  const { questionId, question } = review.runs[0];
+  assert.match(question, /workspace changed/);
+  assert.equal(calls(cwd).length, 1);
+  await api("runs/" + runId + "/answer", {
+    questionId,
+    text: "Keep the new file and continue",
+  });
+  await until((s) => s.runs[0].status === "completed");
+  assert.equal(calls(cwd).length, 2);
+  assert.match(calls(cwd)[1].input, /Keep the new file/);
+});
+
+test("a reset schedules one check, unknown results back off and do not unlock the workspace", async (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const d = testDispatcher(db, cfg);
+  const s = subject();
+  db.create(s);
+  const r = db.run(db.enqueue(s, "work", true).runId);
+  let now = 1700000000000;
+  t.mock.method(Date, "now", () => now);
+  d.quotas.record("claude", {
+    state: "exhausted",
+    checkedAt: now,
+    windows: [{ resetsAt: now / 1000 + 10 }],
+  });
+  const probe = t.mock.method(d.quotas, "refresh", async () => {
+    d.quotas.record("claude", {
+      state: "unknown",
+      checkedAt: now,
+      windows: [],
+    });
+    return {};
+  });
+  d.tick();
+  const wait = db.run(r.id);
+  assert.equal(wait.status, "waiting_quota");
+  assert.equal(wait.quotaWait?.checkAt, now + 10000);
+  assert.equal(wait.attempt, undefined);
+  assert.equal(probe.mock.callCount(), 0);
+  assert(
+    db
+      .snapshot()
+      .entries.some(
+        (e) => e.subject === "main" && e.routing?.status === "waiting_quota",
+      ),
+  );
+  assert.match(
+    new Router(db, {
+      id: id(),
+      seq: 1,
+      status: "running",
+      text: "status",
+    }).inspect(s.id).answer!,
+    /Waiting for architect quota/,
+  );
+  d.tick();
+  assert.equal(probe.mock.callCount(), 0);
+  now += 10000;
+  d.tick();
+  d.tick();
+  await flush();
+  d.tick();
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(db.run(r.id).quotaWait?.checkAt, now + 60000);
+  assert.equal(db.run(r.id).attempt, undefined);
+  const another = subject(s.cwd);
+  db.create(another);
+  const writer = db.run(db.enqueue(another, "other work").runId);
+  const live = {
+    ...writer,
+    status: "uncertain",
+    issue: "worker_lost",
+  } as const;
+  db.put("runs", live);
+  d.quotas.record("claude", {
+    state: "available",
+    checkedAt: ++now,
+    windows: [],
+  });
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting_quota");
+  assert.equal(db.run(r.id).attempt, undefined);
+  db.put("runs", { ...writer, status: "failed" });
+  writeFileSync(s.cwd + "/change", "edited");
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting");
+  assert(
+    history(db, s.id).some((e) => e.kind === "request" && e.text === r.text),
+  );
+});
+
+test("wait verification handles a missing baseline and preserves answers without a second wake", (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const d = testDispatcher(db, cfg);
+  const s = subject();
+  db.create(s);
+  const r: Run = {
+    id: id(),
+    subject: s.id,
+    text: "task",
+    answer: "only tests",
+    status: "queued",
+    notify: true,
+  };
+  pause(db, s, r, d.quotas, ["claude"]);
+  pause(db, s, r, d.quotas, ["claude"]);
+  assert.equal(db.active().filter((row) => row.id === r.id).length, 1);
+  r.quotaWait!.workspace = undefined;
+  assert(!verify(db, s, r));
+  assert.equal(r.status, "waiting");
+  assert.equal(r.answer, undefined);
+  assert(
+    history(db, s.id).some(
+      (e) => e.kind === "answer" && e.text === "only tests",
+    ),
+  );
+  assert(
+    db
+      .snapshot()
+      .entries.some(
+        (e) => e.subject === "main" && e.text.includes("workspace changed"),
+      ),
+  );
+  assert.equal(
+    d.handoffs.prepare(db, cfg, d.quotas, s, { ...r, cancel: true }),
+    false,
+  );
+});
+
+test("workspace stamps include revisions, staged and untracked changes without reading link targets", () => {
+  const s = subject();
+  mkdirSync(s.cwd + "/sub");
+  writeFileSync(s.cwd + "/sub/file", "initial");
+  symlinkSync("missing", s.cwd + "/link");
+  const mark = fingerprint(s);
+  assert(mark);
+  assert.equal(fingerprint(s), mark);
+  writeFileSync(s.cwd + "/sub/file", "changed");
+  assert.notEqual(fingerprint(s), mark);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd: s.cwd, stdio: "ignore" },
+    );
+  git("init", "-q");
+  const untracked = fingerprint(s);
+  assert(untracked);
+  git("add", "sub/file", "link");
+  const staged = fingerprint(s);
+  assert(staged);
+  assert.notEqual(staged, untracked);
+  git("commit", "-qm", "test");
+  const clean = fingerprint(s);
+  assert(clean);
+  assert.notEqual(clean, staged);
+  assert.equal(fingerprint(s), clean);
+  writeFileSync(s.cwd + "/sub/file", "modified");
+  const dirty = fingerprint(s);
+  assert(dirty);
+  assert.notEqual(dirty, clean);
+  writeFileSync(s.cwd + "/new file", "untracked");
+  assert.notEqual(fingerprint(s), dirty);
+  git("init", "-q", "nested");
+  assert.equal(fingerprint(s), undefined);
+  assert.equal(fingerprint({ ...s, cwd: s.cwd + "/sub/.." }), undefined);
+  assert.equal(fingerprint({ ...s, cwd: s.cwd + "/missing" }), undefined);
+});
+
+test("an outstanding process group prevents release on an exhausted result", (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const dispatcher = testDispatcher(db, cfg);
+  const s = subject();
+  db.create(s);
+  const r: Run = {
+    id: id(),
+    subject: s.id,
+    status: "running",
+    text: "task",
+    session: s.session,
+    attempt: id(),
+  };
+  db.put("runs", r);
+  db.put("attempts", { id: r.attempt!, run: r.id, started: Date.now() });
+  const path = root + "/state/workers/" + r.attempt;
+  writeFileSync(
+    path + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ result: "", error: "limit", exhausted: true }),
+  );
+  writeFileSync(path + ".pid", JSON.stringify({ pid: process.pid }));
+  dispatcher.observe(r);
+  assert.equal(db.run(r.id).status, "uncertain");
+  assert.equal(db.run(r.id).issue, "process_alive");
+  assert.equal(db.run(r.id).quotaWait, undefined);
+});
+
+test("a changed workspace prevents a wake onto a different architect and preserves the parked binding", (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const settings = {
+    ...cfg,
+    architect: { ...cfg.architect, enabled: ["claude", "codex"] },
+  };
+  const d = testDispatcher(db, settings);
+  const s = subject();
+  db.create(s);
+  const r = db.run(db.enqueue(s, "review").runId);
+  const now = Date.now();
+  d.quotas.record("claude", {
+    state: "exhausted",
+    checkedAt: now,
+    windows: [],
+  });
+  d.quotas.record("codex", { state: "exhausted", checkedAt: now, windows: [] });
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting_quota");
+  d.quotas.record("codex", {
+    state: "available",
+    checkedAt: now + 1,
+    windows: [],
+  });
+  writeFileSync(s.cwd + "/external", "edit");
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting");
+  assert.equal(db.run(r.id).handoff, undefined);
+  assert.equal(db.subject(s.id).adapter, "claude");
+  assert.equal(db.subject(s.id).session, s.session);
+});
+
+test("restart can reconcile a pending exhaustion without a worker quota file", (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const d = testDispatcher(db, cfg);
+  const s = subject();
+  db.create(s);
+  const r = db.run(db.enqueue(s, "progress").runId);
+  r.handoffPending = true;
+  r.exhaustedAt = Date.now();
+  r.attempt = id();
+  db.put("runs", r);
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting_quota");
+  assert(d.quotas.blocked("claude"));
+  d.cfg = { ...cfg, architect: { ...cfg.architect, autoHandoff: false } };
+  d.quotas.record("claude", {
+    state: "available",
+    checkedAt: r.exhaustedAt + 1,
+    windows: [],
+  });
+  d.tick();
+  assert.equal(db.run(r.id).status, "waiting_quota");
+  d.action("/v1/runs/" + r.id + "/cancel", {});
+  assert.equal(db.run(r.id).status, "cancelled");
+});
+
+test("workspace inspection stops at the time limit", (t) => {
+  const s = subject();
+  writeFileSync(s.cwd + "/file", "change");
+  let now = 0;
+  t.mock.method(performance, "now", () => (now += 2000));
+  assert.equal(fingerprint(s), undefined);
+});
+
+test("newer evidence wins even if an in-flight lookup throws", async (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const settings = {
+    ...cfg,
+    architect: { ...cfg.architect, enabled: ["claude", "codex"] },
+  };
+  const d = testDispatcher(db, settings);
+  const s = subject();
+  db.create(s);
+  const r = db.run(db.enqueue(s, "follow up").runId);
+  d.quotas.record("claude", {
+    state: "exhausted",
+    checkedAt: Date.now(),
+    windows: [],
+  });
+  t.mock.method(d.quotas, "refresh", async () => {
+    await flush();
+    throw Error("disconnected");
+  });
+  assert.equal(d.handoffs.prepare(db, settings, d.quotas, s, r), false);
+  d.quotas.record("codex", {
+    state: "available",
+    checkedAt: Date.now(),
+    windows: [],
+  });
+  await flush();
+  await flush();
+  assert.equal(d.quotas.current("codex").state, "available");
+});

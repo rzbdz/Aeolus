@@ -23,6 +23,7 @@ export function childGroupAlive(child?: { pid?: number; birth?: string }) {
 export function awaitingResult(r: Run) {
   return (
     r.status === "uncertain" &&
+    !!r.attempt &&
     (r.issue === "worker_lost" || r.issue === "launch_failed")
   );
 }

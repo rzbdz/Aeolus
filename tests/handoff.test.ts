@@ -84,7 +84,7 @@ test("a Codex usage cap probes idle Claude even without prior events, unlike tra
 test("never ping-pong between exhausted providers", async (t) => {
   const { create, done, cwd } = await start(t);
   const request = await create("double-limit");
-  const snap = await done(request.runId, "failed");
+  const snap = await done(request.runId, "waiting_quota");
   assert.equal(snap.runs[0].handoff.to, "codex");
   assert.equal(calls(cwd).length, 1);
   assert.equal(
@@ -103,7 +103,10 @@ for (const [label, enabled, input, availability] of [
   test("no cross-provider attempt for " + label, async (t) => {
     const { create, done, cwd } = await start(t, enabled, availability);
     const request = await create(input);
-    const snapshot = await done(request.runId, "failed");
+    const snapshot = await done(
+      request.runId,
+      availability === false ? "waiting_quota" : "failed",
+    );
     assert.equal(snapshot.subjects[0].adapter, "claude");
     assert(!existsSync(cwd + "/codex-calls"));
   });
@@ -116,14 +119,14 @@ test("a consumed answer is recorded once when the other architect has no quota",
     text: "denied",
     questionId: waiting.runs[0].questionId,
   });
-  const snapshot = await done(run.runId, "failed");
+  const snapshot = await done(run.runId, "waiting_quota");
   assert.deepEqual(
     snapshot.entries
       .filter((e: any) => e.text === "denied")
       .map((e: any) => e.role),
     ["You"],
   );
-  assert.equal(snapshot.runs[0].handoffPending, undefined);
+  assert.equal(snapshot.runs[0].handoffPending, true);
 });
 
 test("a single enabled architect never probes or transfers to a disabled replacement", async (t) => {
@@ -138,9 +141,9 @@ test("a single enabled architect never probes or transfers to a disabled replace
   );
   const { runId } = await follow("limited");
   const snap = await until((s) =>
-    s.runs.some((r: any) => r.id === runId && r.status === "failed"),
+    s.runs.some((r: any) => r.id === runId && r.status === "waiting_quota"),
   );
-  assert.match(snap.runs[0].result, /No other architect/);
+  assert(snap.runs[0].quotaWait.checkAt > snap.runs[0].quotaWait.since);
   assert.equal(snap.subjects[0].adapter, "claude");
   assert(!existsSync(dir + "/unexpected"));
 });

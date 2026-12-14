@@ -61,6 +61,7 @@ export type Run = {
   generation?: string;
   handoffPending?: boolean;
   exhaustedAt?: number;
+  quotaWait?: { since: number; checkAt?: number; workspace?: string };
   continuation?: boolean;
   answerId?: string;
   handoff?: {
@@ -103,6 +104,7 @@ export type Run = {
   status:
     | "queued"
     | "running"
+    | "waiting_quota"
     | "delegated"
     | "completed"
     | "cancelled"
@@ -276,7 +278,7 @@ export class Store {
     active = false,
   ): T[] {
     const where = active
-      ? " WHERE json_extract(body,'$.status') IN ('running','waiting','queued','uncertain','delegated')"
+      ? " WHERE json_extract(body,'$.status') IN ('running','waiting','waiting_quota','queued','uncertain','delegated')"
       : "";
     return this.db
       .prepare("SELECT body FROM " + table + where + " ORDER BY rowid")
