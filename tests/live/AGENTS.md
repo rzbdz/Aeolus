@@ -26,6 +26,17 @@ endpoint model ID and stops after at most four routing turns. It checks
 discovery, rename, detach and local deletion proposals. Never submit these
 proposals or supply confirmations from a live runner.
 
+The independent `--conversation MODEL_ID` mode checks eight turns in
+synthetic conversations. Stop on the first mismatch. Seed the selection
+locally, record only the proposed recipient and never run adoption or
+dispatch. Keep names, native IDs and personal messages out of requests.
+
+The independent `--adoption MODEL_ID` mode checks at most six turns.
+Verify repeated and rephrased availability questions, closure alone and
+closure with new work. Check the original text selected by the proposal,
+including constraints. Use a synthetic pending selection, stop on the first
+mismatch and never load native history or dispatch work.
+
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.
 

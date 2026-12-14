@@ -5,23 +5,31 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import type { Exchange, Subject } from "../../src/core/db.ts";
+import type { Notice } from "../../src/core/inbox.ts";
 
 if (import.meta.main) {
   const followUps = process.argv[3] === "--follow-ups";
-  const management = process.argv[3] === "--management";
+  const mode = process.argv[3];
+  const scoped = ["--management", "--conversation", "--adoption"].includes(
+    mode,
+  );
   if (
-    process.argv.length !== (management ? 5 : followUps ? 4 : 3) ||
-    (management && !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(process.argv[4])) ||
+    process.argv.length !== (scoped ? 5 : followUps ? 4 : 3) ||
+    (scoped && !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(process.argv[4])) ||
     process.argv[2] !== "--allow-live"
   ) {
     console.error(
       "Live fast-model routing tests require explicit permission. Pass --allow-live to opt in.",
     );
     process.exitCode = 2;
-  } else await register(followUps, management ? process.argv[4] : undefined);
+  } else await register(followUps, scoped ? process.argv[4] : undefined, mode);
 }
 
-async function register(followUps: boolean, managementModel?: string) {
+async function register(
+  followUps: boolean,
+  expectedModel?: string,
+  mode?: string,
+) {
   const file = resolve(
     process.env.AEOLUS_CONFIG || join(homedir(), ".config/aeolus/config.json"),
   );
@@ -104,7 +112,7 @@ async function register(followUps: boolean, managementModel?: string) {
       await run(s);
     });
   }
-  if (managementModel) {
+  if (expectedModel) {
     assert.equal(
       cfg.models.fast.provider,
       "openai-compatible",
@@ -112,9 +120,260 @@ async function register(followUps: boolean, managementModel?: string) {
     );
     assert.equal(
       cfg.models.fast.model,
-      managementModel,
+      expectedModel,
       "Configured fast model differs from the approved one",
     );
+    if (mode === "--conversation" || mode === "--adoption") {
+      const adoption = mode === "--adoption";
+      const limit = adoption ? 6 : 8;
+      const { confirmSession } =
+        await import("../../src/modules/mainstage/management.ts");
+      const { withdraw } = await import("../../src/core/inbox.ts");
+      const name = adoption
+        ? "distinguish console questions from work when the user reports closure"
+        : "keep conversational references across selections, interruptions and unrelated projects";
+      test(name, async () => {
+        let calls = 0;
+        const start = Date.now();
+        async function run(
+          name: string,
+          inspect: (s: Scenario) => Promise<void>,
+        ) {
+          const s = scenario();
+          const infer = s.models.infer.bind(s.models);
+          s.models.infer = async (settings, input, signal) => {
+            assert.equal(settings, cfg.models!.fast);
+            assert.equal(input.kind, "turn");
+            assert(calls < limit, "Conversation call limit reached");
+            calls++;
+            const result = await infer(settings, input, signal);
+            // A local replay guard must not conceal a provider that
+            // misclassifies the first, repeated lookup as project work.
+            if (adoption && calls === 1 && "call" in result) {
+              const { name, arguments: args } = result.call;
+              if (name === "continue_adoption") {
+                assert.equal((args as { work: string }).work, "none");
+                assert.equal(
+                  (args as { clientClosed: boolean }).clientClosed,
+                  false,
+                );
+              } else assert.equal(name, "find_sessions");
+            }
+            return result;
+          };
+          try {
+            s.seed();
+            await inspect(s);
+            assert.equal(s.db.active().length, 0);
+          } finally {
+            console.log(
+              expectedModel,
+              name,
+              s.models.totals,
+              Date.now() - start,
+              "ms elapsed",
+            );
+            s.close();
+          }
+        }
+        function selection({ stage, db }: Scenario) {
+          const x = db.get<Exchange>(
+            "exchanges",
+            stage.accept(
+              "Can you use the existing Claude conversation in ~/projects/sample?",
+            ).exchangeId,
+          );
+          stage.save(
+            x,
+            confirmSession(
+              {
+                adapter: "claude",
+                id: id(),
+                profile: id(),
+                title: "Local preview",
+                cwd: project,
+                key: project,
+                revision: id(),
+                updatedAt: Date.now(),
+                activity: { status: "open" },
+              },
+              { lookupId: x.id },
+            ),
+          );
+          return x;
+        }
+        const problem =
+          "Yes, that one. Since reloading the page I cannot expand the details. Can you check why?";
+        if (adoption) {
+          const { requestText } =
+            await import("../../src/modules/mainstage/compiler.ts");
+          async function mixed(s: Scenario, text: string, expected: string) {
+            const { plan, x } = await s.ask(text);
+            assert.equal(plan.adoption?.request, x.id);
+            assert.equal(
+              requestText(x.text, plan.adoption.requestRange),
+              expected,
+            );
+            assert(!plan.clarification);
+          }
+          await run("repeated lookup and progress question", async (s) => {
+            const selected = selection(s);
+            const pending = s.db.get<Exchange>(
+              "exchanges",
+              s.stage.accept(problem).exchangeId,
+            );
+            s.stage.save(pending, {
+              kind: "clarify",
+              clarify: "project",
+              sources: [pending.id],
+              answer: "Which project?",
+            });
+            const again = await s.ask(selected.text);
+            assert.equal(again.plan.kind, "status");
+            assert(!again.plan.action && !again.plan.consumes);
+            s.stage.save(again.x, again.plan);
+            const progress = "How far along is the import?";
+            await mixed(
+              s,
+              "Yes. " + progress + " I have closed the other client.",
+              progress,
+            );
+          });
+          await run("availability, request and closure", async (s) => {
+            const selected = selection(s);
+            const question = await s.ask(
+              "Can you actually use that existing session? Just asking for now.",
+            );
+            assert(["direct", "status"].includes(question.plan.kind!));
+            assert(
+              !question.plan.action &&
+                !question.plan.adoption &&
+                !question.plan.consumes,
+            );
+            s.stage.save(question.x, question.plan);
+            const task = await s.ask(problem);
+            assert.equal(task.plan.action?.type, "adopt");
+            assert.equal(task.plan.action.request, task.x.id);
+            assert.equal(task.plan.consumes, selected.id);
+            withdraw(s.db, selected.id);
+            s.stage.save(task.x, task.plan);
+            const ready = await s.ask("It has exited. Go ahead.");
+            assert.equal(ready.plan.adoption?.request, task.x.id);
+            assert(!ready.plan.adoption.requestRange);
+          });
+          await run("new work supersedes a saved request", async (s) => {
+            const selected = selection(s);
+            const action = s.db
+              .all<Notice>("inbox")
+              .find((n) => n.source === selected.id)?.action;
+            assert(action?.type === "adopt");
+            const request = s.db.get<Exchange>(
+              "exchanges",
+              s.stage.accept("Revise the importer.").exchangeId,
+            );
+            withdraw(s.db, selected.id);
+            s.stage.save(
+              request,
+              confirmSession(action.candidate, {
+                lookupId: selected.id,
+                request,
+              }),
+            );
+            const revised =
+              "Just explain the remaining issues. Do not edit files.";
+            await mixed(s, "The client has exited. " + revised, revised);
+          });
+          assert.equal(calls, limit);
+          return;
+        }
+        await run("pending session", async (s) => {
+          const selected = selection(s);
+          const task = await s.ask(problem);
+          assert.equal(task.plan.action?.type, "adopt");
+          assert.equal(task.plan.action.request, task.x.id);
+          assert.equal(task.plan.consumes, selected.id);
+          withdraw(s.db, selected.id);
+          s.stage.save(task.x, task.plan);
+          const waiting = await s.ask(
+            "I haven't quit yet. Should I wait until it finishes?",
+          );
+          assert(["status", "direct"].includes(waiting.plan.kind!));
+          assert(!waiting.plan.adoption);
+          s.stage.save(waiting.x, waiting.plan);
+          const ready = await s.ask(
+            "All right, the client has exited now. Go ahead.",
+          );
+          assert.equal(ready.plan.adoption?.request, task.x.id);
+          assert.equal(ready.plan.consumes, task.x.id);
+        });
+        await run("unresolved work", async (s) => {
+          const selected = selection(s);
+          const task = s.db.get<Exchange>(
+            "exchanges",
+            s.stage.accept(problem).exchangeId,
+          );
+          s.stage.save(task, {
+            kind: "clarify",
+            clarify: "project",
+            answer: "Which project?",
+            sources: [task.id],
+          });
+          const ready = await s.ask("I closed it.");
+          assert.equal(ready.plan.adoption?.request, task.id);
+          assert.equal(ready.plan.consumes, selected.id);
+          assert.equal(ready.plan.clarification, task.id);
+        });
+        await run("topic changes", async ({ stage, db, ask, subject }) => {
+          const other = {
+            ...subject,
+            id: id(),
+            session: id(),
+            cwd: spaced,
+            key: spaced,
+            title: "Index startup",
+          };
+          db.create(other);
+          const x = db.get<Exchange>(
+            "exchanges",
+            stage.accept('Investigate indexing in "~/projects/sample app"')
+              .exchangeId,
+          );
+          stage.save(x, {
+            kind: "dispatch",
+            subject: other.id,
+            run: id(),
+            answer: "Dispatched",
+          });
+          const detour = await ask(
+            "What does EOF stand for? Just explain the term.",
+          );
+          assert.equal(detour.plan.kind, "direct");
+          stage.save(detour.x, detour.plan);
+          const earlier = await ask(
+            "Didn't we already check that parser? Why does it still reject an empty file? Check again.",
+          );
+          assert.equal(earlier.plan.subject, subject.id);
+          assert.equal(earlier.plan.kind, "dispatch");
+          stage.save(earlier.x, earlier.plan);
+          const next = await ask(
+            "Start a separate task in that same project to review the tokenizer.",
+          );
+          assert.equal(next.plan.kind, "dispatch");
+          assert.equal(next.plan.cwd, project);
+          assert(!next.plan.subject);
+          stage.save(next.x, {
+            kind: "status",
+            answer: "Stopped before dispatch.",
+          });
+          const last = await ask(
+            "Just show me the status of the parser task. Don't restart it.",
+          );
+          assert.equal(last.plan.kind, "status");
+        });
+        assert.equal(calls, limit);
+      });
+      return;
+    }
     check(
       "scope discovery and propose label, detach and local removal without executing them",
       async ({ models, stage, db, ask, subject, seed }) => {
@@ -171,7 +430,7 @@ async function register(followUps: boolean, managementModel?: string) {
           assert.deepEqual(db.snapshot().subjects, [subject]);
           assert.equal(db.active().length, 0);
         } finally {
-          console.log(managementModel, models.totals);
+          console.log(expectedModel, models.totals);
         }
       },
     );

@@ -60,6 +60,22 @@ and stops at the first mismatch. It uses synthetic data, checks the
 lookup, rename, detach and local deletion proposals, and executes none
 of them. It cannot access personal session history.
 
+For an independently approved conversation check, run
+`pnpm test:fast --allow-live --conversation MODEL_ID` with the exact
+approved endpoint model ID. Eight sequential calls cover a saved request,
+waiting, reported closure, a pending project question, a conversational
+detour, an earlier topic, a separate task and a status check. It stops
+on the first mismatch. The selection is synthetic. No native client or
+project worker runs.
+
+For a separately approved adoption check, run
+`pnpm test:fast --allow-live --adoption MODEL_ID` with the exact approved
+endpoint model ID. At most six calls cover repeated and rephrased session
+questions, saved work, closure alone and new work reported with closure.
+The runner checks the exact text selected for delivery and stops on the
+first mismatch. All selections are synthetic. It runs no discovery,
+adoption or project work.
+
 ## Terminal
 
 ```sh
