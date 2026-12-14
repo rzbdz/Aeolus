@@ -1,5 +1,6 @@
 // Native architect CLIs receive deterministic responses from loopback.
 // Only the dedicated opt-in invocation may use a private Pi profile.
+import { reply } from "./replies.ts";
 import { setup } from "../tests/fixture.ts";
 import { join } from "node:path";
 import { createServer, type ServerResponse } from "node:http";
@@ -35,17 +36,6 @@ const tasks = [
 let turns = 0,
   piCalls = 0;
 const receipts: string[] = [];
-function stream(res: ServerResponse, events: any[], named = false) {
-  res.writeHead(200, { "content-type": "text/event-stream" });
-  for (const event of events)
-    res.write(
-      (named ? "event: " + event.type + "\n" : "") +
-        "data: " +
-        JSON.stringify(event) +
-        "\n\n",
-    );
-  res.end();
-}
 function architectReply(res: ServerResponse, b: any, raw: string) {
   const index = turns++;
   const call = index === 0 || index === 2;
@@ -53,88 +43,14 @@ function architectReply(res: ServerResponse, b: any, raw: string) {
   const args = { category: "code", task: tasks[n], resume: n === 1 };
   const text = index === 4 ? "Review completed" : "Staged";
   if (!call && index < 4) receipts.push(raw);
-  if (adapter === "claude") {
-    const usage = { input_tokens: 20, output_tokens: 10 };
-    stream(
-      res,
-      [
-        {
-          type: "message_start",
-          message: {
-            id: "msg_" + index,
-            type: "message",
-            role: "assistant",
-            model: b.model,
-            content: [],
-            stop_reason: null,
-            usage,
-          },
-        },
-        {
-          type: "content_block_start",
-          index: 0,
-          content_block: call
-            ? {
-                type: "tool_use",
-                name: "mcp__aeolus__delegate",
-                id: "toolu_" + index,
-                input: {},
-              }
-            : { type: "text", text: "" },
-        },
-        {
-          type: "content_block_delta",
-          index: 0,
-          delta: call
-            ? { type: "input_json_delta", partial_json: JSON.stringify(args) }
-            : { type: "text_delta", text },
-        },
-        { type: "content_block_stop", index: 0 },
-        {
-          type: "message_delta",
-          delta: { stop_reason: call ? "tool_use" : "end_turn" },
-          usage,
-        },
-        { type: "message_stop" },
-      ],
-      true,
-    );
-  } else {
-    const tool = b.tools.find((x: any) => x.name?.includes("aeolus"));
-    const item = call
-      ? {
-          type: "function_call",
-          name:
-            tool?.type === "namespace" ? "delegate" : "mcp__aeolus__delegate",
-          namespace: tool?.type === "namespace" ? tool.name : undefined,
-          id: "fc_" + index,
-          call_id: "call_" + index,
-          arguments: JSON.stringify(args),
-          status: "completed",
-        }
-      : {
-          type: "message",
-          role: "assistant",
-          id: "msg_" + index,
-          status: "completed",
-          content: [{ type: "output_text", text, annotations: [] }],
-        };
-    const response = {
-      id: "resp_" + index,
-      object: "response",
-      status: "completed",
-      output: [item],
-      usage: { input_tokens: 15, output_tokens: 4, total_tokens: 19 },
-    };
-    stream(res, [
-      {
-        type: "response.created",
-        response: { ...response, status: "in_progress", output: [] },
-      },
-      { type: "response.output_item.done", output_index: 0, item },
-      { type: "response.completed", response },
-    ]);
-  }
+  reply(
+    res,
+    adapter,
+    b,
+    index,
+    text,
+    call ? { name: "delegate", args } : undefined,
+  );
 }
 const server = createServer(async (req, res) => {
   let raw = "";

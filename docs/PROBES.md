@@ -130,6 +130,16 @@ the existing attempt-local stdio MCP transport for bounded evidence reads.
 Both clients already support it in the [delegation probes](#native-mcp-delegation).
 Keep evidence access independent of permission to delegate.
 
+Run `node probes/handoff.ts` with both CLIs installed. This offline check
+uses temporary homes, local model responses and scripted quota samples.
+It restarts the daemon between requests, compares a direct follow-up with
+a first transfer and two returns, and checks both native IDs. Each client
+reads the original wording once through `read_work` with delegation disabled.
+Five requests and two explicit tool follow-ups must produce seven model
+calls. The probe reports time to the first loopback request, the last user
+frame size and synthetic usage. These measurements cover client startup
+and transport. They cannot predict provider latency or token charges.
+
 ## Regression scenarios
 
 | Scenario | Expected behavior |
