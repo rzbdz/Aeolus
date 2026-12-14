@@ -96,6 +96,22 @@ takes precedence over an earlier suggestion. Labels change only in
 Aeolus. The project, native session and draft stay associated with the
 same subject ID.
 
+## Detach and restore
+
+Ask the console to hide a conversation from the subject list.
+
+```text
+Detach Parser investigation.
+Restore Parser investigation.
+```
+
+Select the target if necessary and confirm the requested change in
+`Space n`. Detaching hides the subject, its pending results and its
+open tabs in connected terminals. Local history, drafts and native
+bindings remain available for restoration. Shared console messages
+remain visible. Finish or resolve active work first. A new run or
+changed binding invalidates the old confirmation.
+
 ## Find a conversation
 
 | Keys | Use |

@@ -27,7 +27,7 @@ const schemas = {
   }),
   manage_subject: z.strictObject({
     exchangeId: value,
-    operation: z.enum(["rename", "regenerate"]),
+    operation: z.enum(["rename", "regenerate", "detach", "restore"]),
     subjectId: value.optional(),
     title: value.max(80).optional(),
   }),
@@ -51,7 +51,7 @@ const descriptions: Record<keyof typeof schemas, string> = {
     "Forward project work, corrections and questions about a result to its subjectId. Use newTopic for new work. Omit an unknown cwd.",
   clarify_target: "Ask which subject to use or wait for a pending dependency",
   manage_subject:
-    "Change an Aeolus conversation label. For rename, copy title exactly. Use regenerate to request a new title from content. Omit subjectId if ambiguous.",
+    "Manage an Aeolus conversation. Detach hides it with its history intact. Restore brings it back. For rename, copy title exactly. Use regenerate to request a new title from content. Omit subjectId if ambiguous.",
   find_sessions:
     "Only when asked to find or use an external client session in a named project. Copy cwd literally and include the requested adapter ID if named.",
   ask_user:

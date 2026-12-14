@@ -78,6 +78,30 @@ pub fn items(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 impl App {
+    pub fn update_snapshot(&mut self, next: Value) {
+        // Other clients can detach or delete a subject. Drop its in-memory
+        // editors without saving a stale draft or targeting the next tab.
+        let present =
+            |id: &str| id == "main" || items(&next["subjects"]).iter().any(|s| s["id"] == id);
+        let pinned = self.tabs[self.tab].id.clone();
+        let lost = !present(self.current());
+        self.tabs.retain(|d| present(&d.id));
+        self.parked.retain(|id, _| present(id));
+        self.tab = self.tabs.iter().position(|d| d.id == pinned).unwrap_or(0);
+        if lost {
+            self.preview = None;
+            self.tab = 0;
+            self.feed_target = None;
+            self.overlay.clear();
+            self.prompt = None;
+            self.recovery = None;
+            self.shortcuts = None;
+            self.focus(Focus::Read);
+            self.info = "Conversation removed from the subject list".into();
+        }
+        self.data = next;
+        self.selected = self.selected.min(self.tree().len().saturating_sub(1));
+    }
     pub fn draft(&self) -> &Draft {
         self.preview
             .as_ref()
@@ -716,4 +740,33 @@ impl App {
         }
         false
     }
+}
+
+#[test]
+fn a_missing_subject_closes_only_its_own_buffers_and_never_retargets_input() {
+    let mut app = App::default();
+    app.open("main".into());
+    app.open("first".into());
+    app.pin();
+    app.open("second".into());
+    app.pin();
+    app.open("parked".into());
+    app.dismiss();
+    app.insert_mode = true;
+    app.update_snapshot(json!({"subjects":[{"id":"second"}]}));
+    assert_eq!(app.current(), "second");
+    assert_eq!(app.tab, 1);
+    assert!(app.parked.is_empty());
+    assert!(app.insert_mode);
+    app.open("third".into());
+    app.insert_mode = true;
+    app.update_snapshot(json!({"subjects":[{"id":"second"}]}));
+    assert_eq!(app.current(), "main");
+    assert!(app.preview.is_none());
+    assert!(!app.insert_mode);
+    assert_eq!(app.tabs.len(), 2);
+    app.open("second".into());
+    app.update_snapshot(json!({"subjects":[]}));
+    assert_eq!(app.current(), "main");
+    assert_eq!(app.tabs.len(), 1);
 }

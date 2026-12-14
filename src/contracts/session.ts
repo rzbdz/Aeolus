@@ -25,12 +25,22 @@ export type Candidate = Omit<NativeSession, "messages"> & {
   cwd: string;
   key: string;
 };
+export type Operation = "detach" | "restore";
 export type Change =
-  { operation: "rename"; title: string } | { operation: "regenerate" };
+  | { operation: Operation }
+  | { operation: "rename"; title: string }
+  | { operation: "regenerate" };
 export type Target = { id: string; revision: string };
 export type Management = { type: "manage"; target: Target; change: Change };
 export type SessionJob = { type: "adopt"; candidate: Candidate } | Management;
+export type Confirmation = {
+  type: "confirmChange";
+  operation: Operation;
+  target: Target;
+  stamp: string;
+};
 export type SessionDecision =
+  | Confirmation
   | Extract<SessionJob, { type: "adopt" }>
   | { type: "selectSession"; options: Candidate[] }
   | { type: "selectSubject"; options: Target[]; change: Change };

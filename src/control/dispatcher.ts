@@ -154,7 +154,7 @@ export class Dispatcher {
     }
     if (kind === "subjects") {
       if (action === "rotate") {
-        const s = this.db.subject(key);
+        const s = this.db.managed(key);
         if (this.db.active().some((r) => r.subject === s.id)) {
           s.rotatePending = true;
           s.rotateTarget = s.adapter;
@@ -185,7 +185,7 @@ export class Dispatcher {
         };
         this.db.create(s);
       } else {
-        s = this.db.subject(key);
+        s = this.db.managed(key);
         let active = this.db
           .active()
           .find((r) => r.subject === key && !r.parent);

@@ -62,7 +62,7 @@ fn main() -> std::io::Result<()> {
                 redraw = true;
                 app.online = !v.is_null();
                 if app.online {
-                    app.data = v;
+                    app.update_snapshot(v);
                 }
             }
             if app.poll_quota(std::time::Instant::now()) {

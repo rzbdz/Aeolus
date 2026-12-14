@@ -9,6 +9,7 @@ export type Subject = {
   title: string;
   naming?: "awaiting" | "ready" | "running" | "generated" | "manual" | "failed";
   titleRevision?: string;
+  detached?: boolean;
   cwd: string;
   key: string;
   rotatePending?: boolean;
@@ -291,6 +292,11 @@ export class Store {
   subject(key: string) {
     return this.get<Subject>("subjects", key);
   }
+  managed(key: string) {
+    const s = this.subject(key);
+    if (s.detached) throw Error("Conversation detached. Restore it first.");
+    return s;
+  }
   run(key: string) {
     return this.get<Run>("runs", key);
   }
@@ -363,10 +369,28 @@ export class Store {
     this.event("message", subject);
     return messageId;
   }
+  pendingNotices() {
+    return this.db
+      .prepare(
+        `SELECT i.body FROM inbox i
+      LEFT JOIN subjects s ON json_extract(i.body,'$.subject')=s.id
+      WHERE json_extract(s.body,'$.detached') IS NOT 1 ORDER BY i.rowid`,
+      )
+      .all()
+      .map((r) => JSON.parse(String(r.body)) as Notice);
+  }
   snapshot() {
-    const subjects = this.all<Subject>("subjects");
+    const allSubjects = this.all<Subject>("subjects");
+    const detached = new Set(
+      allSubjects.filter((s) => s.detached).map((s) => s.id),
+    );
+    const subjects = allSubjects.filter((s) => !s.detached);
     const keys = new Map(subjects.map((s) => [s.id, s.key]));
-    const runs = this.all<Run>("runs");
+    const allRuns = this.all<Run>("runs");
+    const runs = allRuns.filter((r) => !detached.has(r.subject));
+    const hidden = new Set(
+      allRuns.filter((r) => detached.has(r.subject)).map((r) => r.id),
+    );
     const titles = new Map(subjects.map((s) => [s.id, s.title]));
     const labels = new Map(runs.map((r) => [r.id, titles.get(r.subject)]));
     const writers = runs.filter(
@@ -374,10 +398,21 @@ export class Store {
     );
     return {
       throughSeq: this.seq(),
-      inbox: this.all<Notice>("inbox").map(({ action, ...item }) => item),
-      exchanges: this.all<Exchange>("exchanges").map(({ job, ...x }) => x),
+      inbox: this.pendingNotices().map(({ action, ...item }) => item),
+      exchanges: this.all<Exchange>("exchanges").map(({ job, ...x }) => {
+        if (x.subject && detached.has(x.subject)) {
+          delete x.subject;
+          delete x.run;
+          delete x.inputId;
+        }
+        if (x.candidates)
+          x.candidates = x.candidates.filter((id) => keys.has(id));
+        return x;
+      }),
       subjects,
-      inputs: this.all<NativeInput>("inputs"),
+      inputs: this.all<NativeInput>("inputs").filter(
+        (i) => !detached.has(i.subject),
+      ),
       runs: runs.map(({ policy, ...run }) => {
         if (run.status !== "queued") return run;
         const key = keys.get(run.subject)!;
@@ -386,11 +421,17 @@ export class Store {
           .map((w) => w.id);
         return { ...run, blockedBy };
       }),
-      entries: this.all<Entry>("entries").map((e) => {
-        if (e.subject === "main" && e.run && labels.has(e.run))
-          e.role = labels.get(e.run)!;
-        return e;
-      }),
+      entries: this.all<Entry>("entries")
+        .filter((e) =>
+          e.subject === "main"
+            ? !e.run || !hidden.has(e.run)
+            : !detached.has(e.subject),
+        )
+        .map((e) => {
+          if (e.subject === "main" && e.run && labels.get(e.run) !== undefined)
+            e.role = labels.get(e.run)!;
+          return e;
+        }),
       events: this.db
         .prepare("SELECT * FROM events ORDER BY seq DESC LIMIT 30")
         .all(),

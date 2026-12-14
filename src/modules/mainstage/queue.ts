@@ -9,6 +9,8 @@ import {
   selectSubject,
   rename,
   currentTarget,
+  proposeChange,
+  changeVisibility,
 } from "./management.ts";
 import { answerText } from "../../contracts/question.ts";
 import { publish, withdraw, type Notice } from "../../core/inbox.ts";
@@ -123,6 +125,12 @@ export class MainStage {
         body.choices !== undefined
       )
         throw Error("Explicit confirmation required");
+      if (item.action.type === "confirmChange") {
+        const plan = changeVisibility(this.db, item.action);
+        const result = this.accept("Confirm " + item.action.operation);
+        this.save(this.db.get<Exchange>("exchanges", result.exchangeId), plan);
+        return result;
+      }
       if (item.action.type === "adopt") {
         withdraw(this.db, item.source);
         return this.accept("Adopt selected session", undefined, item.action);
@@ -148,7 +156,7 @@ export class MainStage {
   accept(text: string, respondingTo?: string, job?: SessionJob) {
     if (typeof text !== "string" || !text.trim())
       throw Error("Enter a message");
-    if (!this.cfg.models?.fast)
+    if (!job && !this.cfg.models?.fast)
       throw Error("Configure models.fast to route new work");
     const seq = Number(
       this.db.db
@@ -198,6 +206,8 @@ export class MainStage {
     if (plan.management) {
       const { target, change } = plan.management;
       const s = currentTarget(this.db, target);
+      if (change.operation === "detach" || change.operation === "restore")
+        return proposeChange(this.db, s, change.operation);
       if (change.operation === "regenerate")
         plan.title = await this.titles.suggest(this.cfg.models!.fast!, s.id);
       return plan;

@@ -3,7 +3,7 @@ export type { Exchange } from "../../core/db.ts";
 export type Proposal =
   | {
       name: "manage_subject";
-      operation: "rename" | "regenerate";
+      operation: "rename" | "regenerate" | "detach" | "restore";
       exchangeId: string;
       subjectId?: string;
       title?: string;

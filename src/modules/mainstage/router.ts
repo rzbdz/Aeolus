@@ -99,7 +99,12 @@ export class Router {
     this.adapters = adapters;
     this.db = db;
     this.x = x;
-    this.previous = db.all<Exchange>("exchanges").filter((p) => p.seq < x.seq);
+    const subjects = db.all<Topic>("subjects");
+    this.topics = subjects.filter((t) => !t.detached);
+    const hidden = new Set(subjects.filter((t) => t.detached).map((t) => t.id));
+    this.previous = db
+      .all<Exchange>("exchanges")
+      .filter((p) => p.seq < x.seq && (!p.subject || !hidden.has(p.subject)));
     this.last = this.previous.findLast((p) =>
       x.respondingTo
         ? p.id === x.respondingTo
@@ -108,7 +113,6 @@ export class Router {
     const focus = this.previous.findLast(
       (p) => p.subject && ["dispatch", "answer", "managed"].includes(p.kind!),
     );
-    this.topics = db.all<Topic>("subjects");
     this.focus = this.topics.find((t) => t.id === focus?.subject);
     this.text = x.text.trim();
     // Bind an addressed answer to the user's earlier words. Neither model
@@ -226,7 +230,7 @@ export class Router {
     if (inbox) {
       const labels = new Map(this.topics.map((t) => [t.id, t.title]));
       const items = this.db
-        .all<Notice>("inbox")
+        .pendingNotices()
         .map((item) =>
           [item.kind, labels.get(item.subject) ?? "Console", item.text].join(
             " · ",
@@ -334,14 +338,18 @@ export class Router {
         const text = title
           ? this.text.slice(0, at) + this.text.slice(at + title.length)
           : this.text;
-        const labels = this.topics.filter((t) => word(text, t.title));
-        const paths = this.topics.filter(
+        const topics =
+          operation === "restore"
+            ? this.db.all<Subject>("subjects").filter((t) => t.detached)
+            : this.topics;
+        const labels = topics.filter((t) => word(text, t.title));
+        const paths = topics.filter(
           (t) =>
             pathEvidence(text, t.cwd) ||
             (t.cwd.startsWith(homedir() + "/") &&
               pathEvidence(text, "~" + t.cwd.slice(homedir().length))),
         );
-        const ids = this.topics.filter((t) => word(text, t.id));
+        const ids = topics.filter((t) => word(text, t.id));
         const identified = ids.length ? ids : labels;
         const hasPath = !pathEvidence(text);
         const matches = !hasPath
@@ -353,9 +361,9 @@ export class Router {
           throw Error("No matching conversation in that project.");
         const options = matches.length
           ? matches
-          : subjectId && subjectId === this.focus?.id
+          : operation !== "restore" && subjectId && subjectId === this.focus?.id
             ? [this.focus]
-            : this.topics;
+            : topics;
         if (subjectId && !options.some((t) => t.id === subjectId))
           throw Error(
             "Unknown or conflicting subject. Specify its title or ID.",
@@ -494,7 +502,9 @@ export class Router {
           const projects = new Set(
             this.previous.flatMap((p) =>
               p.kind === "dispatch" && p.subject
-                ? [this.db.subject(p.subject).cwd]
+                ? this.topics
+                    .filter((t) => t.id === p.subject)
+                    .map((t) => t.cwd)
                 : [],
             ),
           );

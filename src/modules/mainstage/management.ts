@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Subject, Store } from "../../core/db.ts";
 import { id } from "../../core/config.ts";
 import type {
@@ -5,8 +6,10 @@ import type {
   Target,
   Change,
   Management,
+  Operation,
+  Confirmation,
 } from "../../contracts/session.ts";
-import type { Notice } from "../../core/inbox.ts";
+import { withdraw, type Notice } from "../../core/inbox.ts";
 import type { Plan } from "./router.ts";
 import { answerText } from "../../contracts/question.ts";
 
@@ -141,10 +144,100 @@ export function currentTarget(db: Store, t: Target) {
 export function rename(db: Store, job: Management, suggestion?: string) {
   const s = currentTarget(db, job.target);
   const change = job.change;
+  if (
+    s.detached ||
+    (change.operation !== "rename" && change.operation !== "regenerate")
+  )
+    throw Error("Cannot rename this conversation.");
   s.title = change.operation === "rename" ? change.title : suggestion!;
   s.naming = change.operation === "rename" ? "manual" : "generated";
   s.titleRevision = id();
   db.put("subjects", s);
   db.event("subject.renamed", s.id);
   return s;
+}
+
+function stamp(db: Store, s: Subject, operation: Operation) {
+  if ((operation === "restore") !== !!s.detached)
+    throw Error("Conversation visibility changed.");
+  if (s.rotatePending || db.active().some((r) => r.subject === s.id))
+    throw Error("Finish or resolve the active work first.");
+  const last = db.db
+    .prepare(
+      `SELECT id FROM runs WHERE json_extract(body,'$.subject')=? ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(s.id);
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        s.id,
+        s.title,
+        s.titleRevision,
+        s.cwd,
+        s.adapter,
+        s.generation,
+        s.session,
+        s.detached,
+        last?.id,
+      ]),
+    )
+    .digest("hex");
+}
+
+export function proposeChange(
+  db: Store,
+  s: Subject,
+  operation: Operation,
+): Plan {
+  const restore = operation === "restore";
+  return {
+    kind: "confirm",
+    action: {
+      type: "confirmChange",
+      target: target(s),
+      operation,
+      stamp: stamp(db, s, operation),
+    },
+    answer: [
+      (restore ? "Restore" : "Detach") + " this conversation?",
+      s.title,
+      s.cwd,
+      s.adapter + " · " + s.id,
+      restore
+        ? "Return this conversation to the subject list with its saved history and draft. No work starts."
+        : "Hide this conversation and its pending results. Keep history, drafts and native sessions for restoration.",
+    ].join("\n"),
+  };
+}
+
+function invalidate(db: Store, subject: string) {
+  for (const item of db.all<Notice>("inbox")) {
+    const a = item.action;
+    if (
+      (a?.type === "confirmChange" && a.target.id === subject) ||
+      (a?.type === "selectSubject" && a.options.some((t) => t.id === subject))
+    )
+      withdraw(db, item.source);
+  }
+  for (const x of db.all<import("../../core/db.ts").Exchange>("exchanges"))
+    if (x.clarify && (x.subject === subject || x.candidates?.includes(subject)))
+      withdraw(db, x.id);
+}
+
+export function changeVisibility(db: Store, action: Confirmation): Plan {
+  const s = currentTarget(db, action.target);
+  if (stamp(db, s, action.operation) !== action.stamp)
+    throw Error("Conversation changed. Review it again.");
+  const restore = action.operation === "restore";
+  invalidate(db, s.id);
+  s.detached = restore ? undefined : true;
+  if (s.naming === "running" || s.naming === "ready") s.naming = "failed";
+  s.titleRevision = id();
+  db.put("subjects", s);
+  db.event(restore ? "subject.restored" : "subject.detached", s.id);
+  return {
+    kind: "managed",
+    subject: restore ? s.id : undefined,
+    answer: (restore ? "Restored" : "Detached") + " · " + s.title,
+  };
 }

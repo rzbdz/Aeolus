@@ -56,6 +56,14 @@ export function withdraw(db: Store, source: string) {
 export function markRead(db: Store, key: string) {
   const item = db.get<Notice>("inbox", key);
   if (
+    db.db
+      .prepare(
+        "SELECT 1 FROM subjects WHERE id=? AND json_extract(body,'$.detached')=1",
+      )
+      .get(item.subject)
+  )
+    throw Error("Conversation detached. Restore it first.");
+  if (
     item.kind !== "unread" &&
     (item.kind !== "review" || item.requiresResolution)
   )

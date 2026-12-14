@@ -71,7 +71,9 @@ export class History {
            THEN json_extract(e.body,'$.text')
            ELSE NULL END result
       FROM entries e JOIN runs r ON r.id=json_extract(e.body,'$.run')
+      LEFT JOIN subjects s ON s.id=json_extract(r.body,'$.subject')
       WHERE e.rowid>? AND json_extract(e.body,'$.subject')='main'
+        AND json_extract(s.body,'$.detached') IS NOT 1
         AND json_type(e.body,'$.routing') IS NOT 'null' ORDER BY e.rowid`,
       )
       .all(summaryLimit, summaryLimit, start.eventThrough)) {

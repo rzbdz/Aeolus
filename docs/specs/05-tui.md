@@ -8,6 +8,10 @@ The header shows the TUI build version when there is room next to the tabs
 and counters. A `-dirty` suffix indicates tracked changes at build time.
 Press `Space h` for the build revision and license, even when offline.
 
+When another client detaches a subject or removes it, discard the
+corresponding preview, pins and cached editors. Return to the console in
+NORMAL if the active editor disappeared. Keep other drafts intact.
+
 ## Panels and tabs
 
 Press Space to show available actions in the lower-right corner. The menu

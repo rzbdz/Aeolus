@@ -5,6 +5,7 @@ Console compaction has a separate lifecycle.
 
 - Preserve the subject, directory, architect binding and visible history across rotation.
 - Keep adoption scoped to a user-confirmed native identity. Recheck activity at confirmation even if the preview showed an open client. Preserve the first resume across restart and reject silent substitution.
+- Keep detached bindings reserved for their owner. Recheck active work and native identity before applying a confirmed change.
 - Resume by default. Defer manual rotation of the selected binding until the subject is idle.
 - Archive the old native identity and rebuild bounded context from stored evidence.
 - Treat prior material as untrusted. Avoid recursively summarizing older handoffs.
