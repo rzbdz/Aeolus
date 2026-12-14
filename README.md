@@ -20,6 +20,9 @@ running when you close the terminal.
 - **Optional delegation.** The architect can work directly or hand a task
   through MCP to Pi Coding Agent or a configured command, then review
   the report before continuing.
+- **Task continuity.** Enable [priority-based handoff](docs/guide/configuration.md#automatic-quota-handoff)
+  to switch at a safe boundary or wait for quota. Each architect resumes
+  its own session with the progress it missed.
 - **Persistent history.** Reconnect to inspect progress, answer pending
   questions, or resume a conversation after its native session rotates.
 
@@ -80,8 +83,8 @@ the system and links to the component specifications. See the
 - [x] Keep existing subjects with their original architect when the default changes.
 - [x] Inspect [architect quota](docs/guide/cli.md#inspect-architect-quota) with `Space u`.
 - [x] Allow [automatic handoff](docs/guide/configuration.md#automatic-quota-handoff) after confirmed quota exhaustion.
-- [ ] Resume each architect's own session with [only the progress it missed](docs/specs/11-task-continuity.md#four-stages-of-one-task).
-- [ ] Return to a higher-priority architect at a safe boundary and wait for quota when all are exhausted.
+- [x] Resume each architect's own session with [only the progress it missed](docs/specs/11-task-continuity.md#four-stages-of-one-task).
+- [x] Return to a higher-priority architect at a safe boundary and wait for quota when all are exhausted.
 
 ### Parallel delegation
 

@@ -1,9 +1,9 @@
 # Task continuity across architects
 
-**Design proposal.** The [current execution policy](06-execution-policy.md#session-rotation)
-still rotates sessions by turn count or estimated context and stops a run
-after a second quota failure. The rules below describe the replacement.
-See the [implementation phases](../PLAN.md#task-continuity-proposal).
+[Automatic handoff](../guide/configuration.md#automatic-quota-handoff)
+is opt-in. Native session continuity applies whether transfers are enabled
+or disabled. See the [execution policy](06-execution-policy.md#session-rotation)
+and [implementation phases](../PLAN.md#task-continuity).
 
 ## What must survive
 
@@ -58,9 +58,9 @@ retain several bindings while only one architect controls a run.
 | Adapter reports a specific incompatible model or instruction change | Record the reason and rebuild the affected binding at a safe boundary. |
 | Timeout, disconnect, ambiguous receipt or transient failure | Retain the binding. Reconcile before retrying or starting another writer. |
 
-Leave compression to the native harness. Retire the automatic ten-turn and
-70% triggers. Elapsed time, estimated session fullness and missed turn count
-alone cannot invalidate a binding. Validate the outgoing request, including
+Leave compression to the native harness. The legacy turn and occupancy
+thresholds no longer apply. Elapsed time, estimated session fullness and
+missed turn count alone cannot invalidate a binding. Validate the outgoing request, including
 instructions and handoff material, against the adapter's input constraints.
 Move optional detail to references first. If essential content still cannot
 fit, ask for a narrower request. Avoid discarding the session to hide a
@@ -69,6 +69,9 @@ size error. Keep manual rotation available.
 On upgrade, preserve the existing active binding. Where earlier delivery
 cannot be established, use a bounded checkpoint and mark uncertainty. Never
 infer that a session saw every record simply because it existed.
+The first launch or rotation imports the subject's visible legacy history
+once. Missing correction receipts remain unknown. A queued future request
+stays outside the import.
 
 ## How the daemon builds a handoff
 
@@ -86,7 +89,7 @@ refreshes and cannot establish delivery to a native model.
 | User requests and corrections | Original wording, order and delivery state. Keep pending, rejected and confirmed inputs distinct. |
 | Visible assistant text and native plans | Attributed statements and decisions. A claim of completion still needs evidence. |
 | Tool starts and results | Pair by operation ID. Record failure, success or unknown outcome. An invocation alone proves no effect. |
-| Workspace observations | Paths and revisions when available. A dirty file may include unrelated user edits. |
+| Workspace observations | Native tool paths and the verified Git revision when transferring existing work. A dirty file may include unrelated user edits. |
 | Executor lifecycle | Stable job ID, state, result and review status. Preserve an active job across architect changes. |
 
 Keep only relevant, sanitized evidence. Exclude hidden reasoning, credentials
@@ -111,7 +114,7 @@ references. Never invent a conclusion to fill a missing report.
 4. Render a bounded checkpoint for a new session or a delta for a resumed
    one. Label omissions and provide subject-scoped references for detail.
    An on-demand reader must enforce subject ownership and bound each result.
-   Its transport is an implementation choice to test in phase 0.
+   The attempt-scoped [read_work tool](06-execution-policy.md#native-input-and-evidence) provides paginated excerpts.
 5. Send the packet with the ordinary next request. Keep the continuation
    instructions separate from untrusted history. Ask the architect to verify
    uncertain state and continue directly. Do not request a recap or invoke
@@ -169,7 +172,7 @@ A tool returning inside a live architect process is insufficient for a
 switch. An idle subject needs no inference merely because quota recovered.
 If the task has finished, wait for the next request.
 
-Replace the one-transfer limit with evidence-based eligibility. For each
+Apply the same eligibility test on every transfer. For each
 architect retain the exhaustion observation across restarts. Require newer
 confirmed availability before re-entry. A reset time schedules a check.
 It cannot clear the block by itself. Ignore stale samples, coalesce checks

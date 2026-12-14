@@ -37,6 +37,12 @@ cargo build --locked --manifest-path tui/Cargo.toml
 
 ## Recover an interrupted request
 
+On upgrade, Aeolus preserves each subject's native session and imports
+its visible history when work next starts. Older history lacks per-session
+receipts. Check the original project before repeating any uncertain steps.
+Schema 4 also stores quota observations and pending checks. Keep a complete
+backup of the previous state if you may need to downgrade.
+
 If the terminal disconnects, reconnect using the same `AEOLUS_HOME`.
 If the daemon stopped, restart it and inspect `./bin/aeolus status`.
 Compare the run and input records with the native session and actual
@@ -46,6 +52,11 @@ An `uncertain` run can keep its workspace reserved. Confirm that execution
 has stopped before releasing the reservation. Follow the
 [manual recovery procedure](../specs/01-runtime-and-control.md#recovery)
 and request only the remaining work.
+
+A [quota wait](configuration.md#when-all-architects-are-exhausted) releases
+the workspace. Reconnect to inspect the next check, or cancel the run with
+`X` in the subject. If the workspace changed during the wait, answer the
+new question before the architect continues.
 
 ### Review an uncertain run in the terminal
 
