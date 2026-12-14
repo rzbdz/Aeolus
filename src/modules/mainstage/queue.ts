@@ -1,4 +1,6 @@
-import type { SessionJob } from "../../contracts/session.ts";
+import { cleanFiles } from "../../core/cleanup.ts";
+import { claim, completeRemoval, prepareRemoval, release } from "./removal.ts";
+import type { Removal, SessionJob } from "../../contracts/session.ts";
 import { Architects } from "../architects/index.ts";
 import { attach, loadSelected, discover } from "../sessions/external.ts";
 import { Titles } from "./titles.ts";
@@ -85,13 +87,24 @@ export class MainStage {
         }
       }
       for (const x of db.pendingExchanges())
-        if (x.status === "running") this.interrupt(x);
+        if (x.status === "running" || x.job?.type === "remove")
+          this.interrupt(x);
     });
+    cleanFiles(db);
   }
   stop() {
     this.lifetime.abort();
   }
   interrupt(x: Exchange) {
+    if (x.job?.type === "remove") {
+      release(this.db, x.job, x.id);
+      this.save(x, {
+        kind: "interrupted",
+        answer:
+          "Deletion interrupted. Local history kept. Check the native client before trying again. The request was not repeated.",
+      });
+      return;
+    }
     this.save(x, {
       kind: "interrupted",
       answer: "Console stopped before completion. The request was not resent.",
@@ -126,6 +139,22 @@ export class MainStage {
       )
         throw Error("Explicit confirmation required");
       if (item.action.type === "confirmChange") {
+        if (item.action.operation === "delete") {
+          const request = item.action;
+          const review = request.includeNative && !request.nativeRevision;
+          const job: Removal = {
+            type: review ? "reviewRemoval" : "remove",
+            request,
+          };
+          const result = this.accept(
+            review ? "Review native deletion" : "Confirm deletion",
+            undefined,
+            job,
+          );
+          claim(this.db, job, result.exchangeId);
+          withdraw(this.db, item.source);
+          return result;
+        }
         const plan = changeVisibility(this.db, item.action);
         const result = this.accept("Confirm " + item.action.operation);
         this.save(this.db.get<Exchange>("exchanges", result.exchangeId), plan);
@@ -190,6 +219,15 @@ export class MainStage {
   }
   private async prepare(x: Exchange): Promise<Plan> {
     const signal = this.lifetime.signal;
+    if (x.job?.type === "remove" || x.job?.type === "reviewRemoval")
+      return prepareRemoval(
+        this.db,
+        this.cfg,
+        this.architects,
+        signal,
+        x.job,
+        x.id,
+      );
     if (x.job?.type === "adopt") {
       const attachment = await loadSelected(
         this.db,
@@ -206,6 +244,8 @@ export class MainStage {
     if (plan.management) {
       const { target, change } = plan.management;
       const s = currentTarget(this.db, target);
+      if (change.operation === "delete")
+        return proposeChange(this.db, s, "delete", change.includeNative);
       if (change.operation === "detach" || change.operation === "restore")
         return proposeChange(this.db, s, change.operation);
       if (change.operation === "regenerate")
@@ -243,9 +283,24 @@ export class MainStage {
   merge(exchangeId: string, plan: Plan) {
     const db = this.db;
     if (!db.db.isOpen || this.lifetime.signal.aborted) return;
+    let cleanup = false;
     db.tx(() => {
       const x = db.get<Exchange>("exchanges", exchangeId);
       if (x.status !== "running") return;
+      if (x.job?.type === "remove") {
+        if (plan.kind === "managed") {
+          completeRemoval(db, x.job, x.id);
+          cleanup = true;
+        } else {
+          release(db, x.job, x.id);
+          plan.answer =
+            "Local history kept. " +
+            plan.answer +
+            (x.job.request.includeNative
+              ? " Check the native client before trying again."
+              : "");
+        }
+      }
       if (plan.management) {
         const subject = rename(db, plan.management, plan.title);
         plan.kind = "managed";
@@ -332,6 +387,7 @@ export class MainStage {
       }
       this.save(x, plan);
     });
+    if (cleanup) cleanFiles(db, exchangeId);
   }
   save(
     x: Exchange,

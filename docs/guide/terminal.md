@@ -112,6 +112,37 @@ bindings remain available for restoration. Shared console messages
 remain visible. Finish or resolve active work first. A new run or
 changed binding invalidates the old confirmation.
 
+## Delete a conversation
+
+Ask in the console and check the confirmation in `Space n`. Press
+`Y` to approve, `N` to decline or Esc to leave the decision pending.
+An ordinary chat reply cannot approve deletion.
+
+```text
+Delete the Parser investigation conversation.
+```
+
+The default removes local subject history, run records, saved bindings
+and its draft. It keeps the project and every native conversation.
+`Space b d` only closes a pinned tab.
+
+To remove the current native conversation as well, say so explicitly.
+
+```text
+Delete Parser investigation and its current native session too.
+```
+
+1. Confirm the target to request a native check. This step deletes nothing.
+2. Close other clients and review the second prompt. Verify the project,
+   client and exact native ID before confirming permanent removal.
+
+Claude Code removal covers one local JSONL transcript. Codex removal
+requests deletion of one thread. Older generations, other clients,
+executor histories, attachments, shared console messages and backups
+have separate lifetimes. If verification fails, local history stays
+available. Check the native client after an interrupted deletion.
+See [recovery](maintenance.md#session-removal) for details.
+
 ## Find a conversation
 
 | Keys | Use |

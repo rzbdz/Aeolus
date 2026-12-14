@@ -326,7 +326,9 @@ export class Router {
       case "inbox_list":
         return this.inspect(undefined, true);
       case "manage_subject": {
-        const { operation, title, subjectId } = proposal;
+        const { operation, title, subjectId, includeNative } = proposal;
+        if (operation !== "delete" && includeNative !== undefined)
+          throw Error("Unexpected native scope");
         if (
           operation === "rename"
             ? !title || !validTitle(title) || !this.text.includes(title)
@@ -370,7 +372,11 @@ export class Router {
           );
         return chooseSubject(
           options,
-          operation === "rename" ? { operation, title: title! } : { operation },
+          operation === "rename"
+            ? { operation, title: title! }
+            : operation === "delete"
+              ? { operation, includeNative }
+              : { operation },
         );
       }
       case "find_sessions": {

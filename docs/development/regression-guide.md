@@ -13,6 +13,7 @@ or open question, required behavior and verification in the owning suite.
 | A later task changes the recipient of an earlier answer | Answer two console questions across restart. Preserve the user's original directory and reject a proposal for another subject. | [Addressed replies](../../tests/console-questions.test.ts) |
 | A new question accidentally launches earlier work | Force an incorrect clarification link. Check for zero actions, then supply the directory alone and inspect the dispatched text after restart. | [Clarification tests](../../tests/stage-daemon.test.ts) |
 | A late reply rewrites a sibling or an unfinished dependency starts duplicate work | Complete B before A, then read both by identity. Keep ambiguous dependent actions pending clarification. | [Fork](../../tests/fork.test.ts) and [daemon routing](../../tests/stage-daemon.test.ts) |
+| A late summary restores a deleted result | Pause compression, confirm local deletion and release the summary. Check that the old snapshot is discarded without sending it again. | [Removal](../../tests/removal.test.ts) |
 | Compaction crosses a pending exchange or loses a delayed project result | Share one compression, stop at the gap and deliver late events through their own cursor after restart. Reject oversized summaries without advancing either cursor. | [History](../../tests/stage-daemon.test.ts) |
 | Large reports are replayed on every inference | Keep full reports available to readers. Inspect bounded model input for both routing and compression. | [Concurrent reports](../../tests/stage-daemon.test.ts) |
 | A challenge to a completed result repeats the report | Check status twice with a long report and no conclusion. Verify the correction reaches the same subject once, with only the current input. | [Console routing](../../tests/stage-daemon.test.ts) and [opt-in follow-ups](../PROBES.md#live-fast-model-routing) |
@@ -24,6 +25,8 @@ or open question, required behavior and verification in the owning suite.
 
 | Failure mechanism | Required observation | Check |
 | --- | --- | --- |
+| Automatic naming races a manual rename | The manual title survives delayed inference, another turn and a restart. | [Titles](../../tests/titles.test.ts) |
+| An old confirmation affects new work or deletion replays after a crash | Check the binding again, reject active work and interrupt pending native writes on restart. | [Visibility](../../tests/visibility.test.ts) and [removal](../../tests/removal.test.ts) |
 | A directory match starts a new conversation with no native history | Confirm a particular native ID, reject staleness and verify the first resume does not fall back to creation. | [Adoption](../../tests/adoption.test.ts) and [native probe](../PROBES.md#local-session-capabilities) |
 | A running session disappears from search | Show observed activity and a verified terminal when available. Check opening and closing the client, including a writer invisible to a second App Server. | [Client listings](../../tests/session-clients.test.ts), [adoption](../../tests/adoption.test.ts) and [tmux](../../tui/tests/tmux.py) |
 | Follow-up launches a second writer or an unconfirmed send is replayed | Steer the active native turn, preserve attempt and receipt identity across restart, surface uncertainty. | [Daemon](../../tests/daemon.test.ts) and [native input](../../tests/native.test.ts) |

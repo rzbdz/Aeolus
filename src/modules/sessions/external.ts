@@ -177,3 +177,39 @@ export function attach(
   db.event("session.adopted", subject.id);
   return subject;
 }
+
+// Only the active binding can be named in a removal confirmation. Keep
+// parked generations, executor sessions and every other project intact.
+export function removable(
+  db: Store,
+  cfg: Config,
+  catalog: Architects,
+  s: Subject,
+) {
+  const access = catalog.enabled(cfg).find((c) => c.id === s.adapter)?.sessions;
+  if (
+    !access?.removal ||
+    !s.profile ||
+    s.profile !== access.profile() ||
+    !s.resume
+  )
+    throw Error(
+      "Cannot verify this client's deletion scope. Use local deletion only.",
+    );
+  if (
+    workspace(s.cwd).key !== s.key ||
+    db.active().some((r) => overlaps(db.subject(r.subject).key, s.key))
+  )
+    throw Error("Project changed or in use. Review the conversation again.");
+  const others = [
+    ...db.all<Subject>("subjects").filter((other) => other.id !== s.id),
+    ...db.all<Binding>("sessions"),
+  ];
+  if (
+    others.some(
+      (other) => other.adapter === s.adapter && other.session === s.session,
+    )
+  )
+    throw Error("This native session has another binding.");
+  return { access, removal: access.removal };
+}

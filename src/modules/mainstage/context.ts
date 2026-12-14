@@ -196,7 +196,11 @@ export class History {
           state.through,
           state.eventThrough,
         );
-      if (update.changes) this.db.event("mainstage.compacted", String(through));
+      // Deletion can invalidate the snapshot while inference is in flight.
+      // Never retry that snapshot against a newer generation.
+      if (!update.changes)
+        throw Error("Console history changed during compaction. Try again.");
+      this.db.event("mainstage.compacted", String(through));
     });
   }
 }

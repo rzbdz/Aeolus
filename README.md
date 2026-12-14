@@ -82,6 +82,7 @@ the system and links to the component specifications. See the
 - [x] Track individual replies and pending decisions in the [inbox](docs/guide/terminal.md#work-through-the-inbox).
 - [x] [Answer questions](docs/guide/terminal.md#answer-a-question) from the console or a project architect.
 - [x] [Name conversations](docs/guide/terminal.md#name-a-conversation) from their contents or a manual label.
+- [x] [Delete a conversation](docs/guide/terminal.md#delete-a-conversation) with a separate confirmation for native history.
 - [x] [Detach and restore](docs/guide/terminal.md#detach-and-restore) a subject without losing its history.
 - [x] [Adopt an existing local session](docs/guide/terminal.md#adopt-a-local-session) after explicit confirmation.
 

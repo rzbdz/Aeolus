@@ -111,6 +111,20 @@ supports_websockets=false
                 const exchangeId = /exchangeId=([\w-]+)/.exec(
                   request.system,
                 )![1];
+                if (request.text.startsWith("Delete "))
+                  return {
+                    model,
+                    output: {
+                      call: {
+                        name: "manage_subject",
+                        arguments: {
+                          exchangeId,
+                          operation: "delete",
+                          includeNative: true,
+                        },
+                      },
+                    },
+                  };
                 return {
                   model,
                   output: {
@@ -192,6 +206,50 @@ supports_websockets=false
         console.log(
           adapter,
           "resumed original ID with both previous messages and one follow-up",
+        );
+        // The disposable profile is the only possible deletion target.
+        assert.equal(process.env.HOME, root);
+        assert.equal(process.env.CODEX_HOME, profile);
+        assert.equal(process.env.CLAUDE_CONFIG_DIR, join(root, ".claude"));
+        const removal = stage.accept(
+          "Delete " + subject!.id + " and the native session too",
+        );
+        let current = removal.exchangeId;
+        for (let step = 0; step < 2; step++) {
+          await until(() => !db.pendingExchanges().length);
+          const snapshot = db.snapshot();
+          const prompt = snapshot.inbox.find((n) => n.source === current);
+          assert.equal(prompt?.kind, "confirmation", prompt?.text);
+          if (step)
+            assert(
+              snapshot.entries
+                .find((e) => e.id === prompt!.id)!
+                .text.includes(originalId),
+            );
+          current = db.tx(() =>
+            dispatcher.action("/v1/inbox/" + prompt!.id + "/answer", {
+              questionId: prompt!.questionId,
+              decision: "approve",
+            }),
+          ).exchangeId!;
+        }
+        await until(() => !db.pendingExchanges().length);
+        assert.equal(
+          db.snapshot().subjects.length,
+          0,
+          db.snapshot().exchanges.at(-1)!.answer,
+        );
+        const check = await catalog
+          .get(adapter)
+          .sessions!.find(
+            { cfg, cwd, signal: new AbortController().signal },
+            originalId,
+          );
+        assert.deepEqual(check, []);
+        assert.equal(requests.length, before + 2);
+        console.log(
+          adapter,
+          "removed only the approved disposable session without another model call",
         );
       } finally {
         stage.stop();

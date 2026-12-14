@@ -10,6 +10,7 @@ export type Subject = {
   naming?: "awaiting" | "ready" | "running" | "generated" | "manual" | "failed";
   titleRevision?: string;
   detached?: boolean;
+  removing?: string;
   cwd: string;
   key: string;
   rotatePending?: boolean;
@@ -190,7 +191,7 @@ export class Store {
       const version = Number(
         this.db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 5) throw Error("Database created by a newer version");
+      if (version > 6) throw Error("Database created by a newer version");
       if (version < 2) {
         // The first schema used local profile names for a single native adapter.
         this.db.exec(`
@@ -211,6 +212,10 @@ export class Store {
         CREATE TABLE quota_state(adapter TEXT PRIMARY KEY, body TEXT NOT NULL);
         PRAGMA user_version=4;`);
       if (version < 5) migrateInbox(this);
+      if (version < 6)
+        this.db
+          .exec(`CREATE TABLE IF NOT EXISTS local_cleanup(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+        PRAGMA user_version=6;`);
     });
   }
   tx<T>(f: () => T): T {
@@ -294,6 +299,7 @@ export class Store {
   }
   managed(key: string) {
     const s = this.subject(key);
+    if (s.removing) throw Error("Conversation deletion is in progress.");
     if (s.detached) throw Error("Conversation detached. Restore it first.");
     return s;
   }

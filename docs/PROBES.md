@@ -202,7 +202,8 @@ billing path blocks release regardless of aggregate accuracy.
 Run `node probes/sessions.ts` with both clients installed. It creates an
 external session in each disposable profile, confirms adoption, sends a
 follow-up through a detached worker and checks the actual request for
-the original visible exchange. Responses come from loopback. The fast
+the original visible exchange. It then confirms native deletion separately
+and checks that the selected ID no longer appears. Responses come from loopback. The fast
 provider returns a scripted proposal.
 
 Use disposable home and client profile directories, a synthetic project

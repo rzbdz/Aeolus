@@ -29,19 +29,26 @@ export type Candidate = Omit<NativeSession, "messages"> & {
   cwd: string;
   key: string;
 };
-export type Operation = "detach" | "restore";
+export type Operation = "detach" | "restore" | "delete";
 export type Change =
-  | { operation: Operation }
+  | { operation: "detach" | "restore" }
+  | { operation: "delete"; includeNative?: boolean }
   | { operation: "rename"; title: string }
   | { operation: "regenerate" };
 export type Target = { id: string; revision: string };
 export type Management = { type: "manage"; target: Target; change: Change };
-export type SessionJob = { type: "adopt"; candidate: Candidate } | Management;
+export type Removal =
+  | { type: "reviewRemoval"; request: Confirmation }
+  | { type: "remove"; request: Confirmation };
+export type SessionJob =
+  { type: "adopt"; candidate: Candidate } | Management | Removal;
 export type Confirmation = {
   type: "confirmChange";
   operation: Operation;
   target: Target;
   stamp: string;
+  includeNative?: boolean;
+  nativeRevision?: string;
 };
 export type SessionDecision =
   | Confirmation

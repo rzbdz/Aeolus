@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Subject, Store } from "../../core/db.ts";
+import type { Exchange, Subject, Store } from "../../core/db.ts";
 import { id } from "../../core/config.ts";
 import type {
   Candidate,
@@ -136,6 +136,7 @@ export function selectSubject(
 
 export function currentTarget(db: Store, t: Target) {
   const s = db.subject(t.id);
+  if (s.removing) throw Error("Conversation deletion is in progress.");
   if (target(s).revision !== t.revision)
     throw Error("Conversation changed. Request the change again.");
   return s;
@@ -157,7 +158,7 @@ export function rename(db: Store, job: Management, suggestion?: string) {
   return s;
 }
 
-function stamp(db: Store, s: Subject, operation: Operation) {
+export function stamp(db: Store, s: Subject, operation: Operation) {
   if ((operation === "restore") !== !!s.detached)
     throw Error("Conversation visibility changed.");
   if (s.rotatePending || db.active().some((r) => r.subject === s.id))
@@ -176,6 +177,7 @@ function stamp(db: Store, s: Subject, operation: Operation) {
         s.cwd,
         s.adapter,
         s.generation,
+        s.profile,
         s.session,
         s.detached,
         last?.id,
@@ -188,6 +190,7 @@ export function proposeChange(
   db: Store,
   s: Subject,
   operation: Operation,
+  includeNative?: boolean,
 ): Plan {
   const restore = operation === "restore";
   return {
@@ -197,20 +200,32 @@ export function proposeChange(
       target: target(s),
       operation,
       stamp: stamp(db, s, operation),
+      includeNative,
     },
     answer: [
-      (restore ? "Restore" : "Detach") + " this conversation?",
+      (operation === "delete"
+        ? includeNative
+          ? "Review deletion of this conversation and its current native session"
+          : "Delete this local conversation"
+        : restore
+          ? "Restore"
+          : "Detach") + "?",
       s.title,
       s.cwd,
       s.adapter + " · " + s.id,
-      restore
-        ? "Return this conversation to the subject list with its saved history and draft. No work starts."
-        : "Hide this conversation and its pending results. Keep history, drafts and native sessions for restoration.",
+      operation === "delete"
+        ? "Remove local history, run records, bindings and drafts. Keep project files and shared console messages." +
+          (includeNative
+            ? "\nNext, verify the current native session and confirm again. Nothing is deleted at this step."
+            : " Keep all native sessions. This cannot be undone.")
+        : restore
+          ? "Return this conversation to the subject list with its saved history and draft. No work starts."
+          : "Hide this conversation and its pending results. Keep history, drafts and native sessions for restoration.",
     ].join("\n"),
   };
 }
 
-function invalidate(db: Store, subject: string) {
+export function invalidate(db: Store, subject: string) {
   for (const item of db.all<Notice>("inbox")) {
     const a = item.action;
     if (
@@ -219,7 +234,7 @@ function invalidate(db: Store, subject: string) {
     )
       withdraw(db, item.source);
   }
-  for (const x of db.all<import("../../core/db.ts").Exchange>("exchanges"))
+  for (const x of db.all<Exchange>("exchanges"))
     if (x.clarify && (x.subject === subject || x.candidates?.includes(subject)))
       withdraw(db, x.id);
 }

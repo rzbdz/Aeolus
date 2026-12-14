@@ -126,6 +126,12 @@ With no known activity, the adapter also checks the selected thread with
 Lookup starts no model turns. See [local observations](../PROBES.md#local-session-capabilities)
 and [confirmation requirements](12-session-management.md#discover-and-adopt).
 
+Native removal is a separate, optional capability. The adapter describes
+the exact effect for confirmation and receives one ID and revision. It
+must check the selected session again before acting. Claude Code removes
+the verified transcript directly. Project purge and worktree removal
+have wider effects. Codex uses `thread/delete` with the verified ID.
+
 ## Shared response protocol
 
 Ordinary result text ends a turn. For a long answer the architect can
