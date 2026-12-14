@@ -30,6 +30,11 @@ Narrow terminals have less space for adjacent panels. Ctrl+H and Ctrl+L
 never open a hidden sidebar. Closing a tab leaves the subject and its
 running work intact. Drafts survive restarts. The client persists their recipient and request ID before sending, and clears them on acceptance.
 
+A subject marked `Waiting for quota` keeps its draft. Enter expands the
+run details with the next check when known. Press `X` in NORMAL mode to
+cancel the run. Use [Usage](../guide/cli.md#inspect-architect-quota) for
+individual availability.
+
 ## Reading and copying
 
 Ctrl+K focuses the transcript. The highlighted line and cursor mark the

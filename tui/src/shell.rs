@@ -109,7 +109,14 @@ impl App {
                 r["subject"] == id
                     && matches!(
                         r["status"].as_str(),
-                        Some("running" | "waiting" | "uncertain" | "queued" | "delegated")
+                        Some(
+                            "running"
+                                | "waiting"
+                                | "waiting_quota"
+                                | "uncertain"
+                                | "queued"
+                                | "delegated"
+                        )
                     )
             })
             .min_by_key(|r| match r["status"].as_str() {
@@ -272,6 +279,14 @@ impl App {
     pub fn request(&mut self) -> Result<(String, Value), String> {
         if self.uncertain().is_some() {
             return Err("Needs review. Draft kept. Press Esc then Space r.".into());
+        }
+        if self
+            .active(self.current())
+            .is_some_and(|r| r["status"] == "waiting_quota")
+        {
+            return Err(
+                "Waiting for quota. Draft kept. Press Esc then X to cancel the run.".into(),
+            );
         }
         let recipient = self.recipient();
         let (path, mut body) = recipient.clone();

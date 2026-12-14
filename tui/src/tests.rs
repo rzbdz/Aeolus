@@ -1782,3 +1782,25 @@ fn disabling_quota_closes_usage_and_suspends_prefetch() {
     a.data["quotaEnabled"] = json!(true);
     assert!(a.poll_quota(now));
 }
+
+#[test]
+fn quota_wait_keeps_the_run_cancellable_and_the_draft_unsent() {
+    let mut a = app(json!({
+      "subjects":[{"id":"s","title":"Project"}],
+      "runs":[{"id":"r","subject":"s","status":"waiting_quota","quotaWait":{"checkAt":1},"started":10}]
+    }));
+    a.open("s".into());
+    assert_eq!(a.active("s").unwrap()["id"], "r");
+    assert!(screen(&a, 120).contains("Waitingforquota"));
+    press(&mut a, Enter);
+    assert!(screen(&a, 120).contains("Nextquotacheckin0s"));
+    a.data["runs"][0]["quotaWait"] = json!({});
+    assert!(screen(&a, 120).contains("Waitingforfreshquotaevidence"));
+    press(&mut a, Char('i'));
+    a.paste("keep this");
+    assert!(a.request().unwrap_err().contains("Draft kept"));
+    a.data["runs"][0]["status"] = json!("completed");
+    let (path, body) = a.request().unwrap();
+    assert_eq!(path, "subjects/s/send");
+    assert_eq!(body["text"], "keep this");
+}

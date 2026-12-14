@@ -80,6 +80,10 @@ different question.
 See the [terminal reference](../specs/05-tui.md) for more motions and
 clipboard behavior, or the [CLI guide](cli.md) for scripted operations.
 
+While a subject shows `Waiting for quota`, open it and press Enter for
+the next scheduled check. Press `X` to cancel the wait. Aeolus keeps
+drafts unsent until the [wait ends](configuration.md#when-all-architects-are-exhausted).
+
 ## Diagnose a delay
 
 Open a subject, focus the reader with Ctrl+K and press Enter to expand

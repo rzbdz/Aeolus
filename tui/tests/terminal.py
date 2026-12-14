@@ -85,7 +85,7 @@ def output_disconnect(home):
                 os.close(fd)
 
 
-def smoke(home, tmux=False, codex=False, handoff=False):
+def smoke(home, tmux=False, codex=False, handoff=False, quota_wait=False):
     state = home / "state"
     project = home / "project A"
     project.mkdir()
@@ -102,7 +102,8 @@ def smoke(home, tmux=False, codex=False, handoff=False):
             'print(json.dumps(dict(type="rate_limit_event", rate_limit_info=dict(status="rejected", errorCode="credits_required"))))\n'
             'print(json.dumps(dict(type="result", is_error=True, result="quota exhausted",'))
         target = home / "codex"
-        target.write_text(f"#!{NODE}\n" + CODEX)
+        target_code = CODEX.replace("ordinaryUsageAllowed: true", "ordinaryUsageAllowed: false") if quota_wait else CODEX
+        target.write_text(f"#!{NODE}\n" + target_code)
         target.chmod(0o700)
     stub.chmod(0o700)
     env = dict(HOME=str(home), PATH=str(home), TERM="xterm-256color",
@@ -191,6 +192,25 @@ dest.write_bytes(sys.stdin.buffer.read())
         send("\x0a")  # Ctrl+J, distinct from Enter (CR).
         expect("ft")
         send('iReview "~/project A"\r')
+        if quota_wait:
+            expect("Waiting for architect quota")
+            send("\x0b\r")
+            expect("Waiting for quota")
+            send("\r")
+            expect("Next quota check")
+            send("ikeep-me\r")
+            expect("Draft kept")
+            send("\x1b")
+            expect("NORMAL")
+            send("X")
+            expect("Accepted")
+            snap = json.loads(subprocess.check_output(
+                [NODE, ROOT / "bin/aeolus", "status"], env=env))
+            assert snap["runs"][0]["status"] == "cancelled"
+            assert not snap["inputs"]
+            send("\x03")
+            assert ui.wait(timeout=4) == 0
+            return
         expect("fixture-result")
         send("\x0b\r")
         expect("Directory")
@@ -277,3 +297,5 @@ if __name__ == "__main__":
         smoke(Path(temp), codex=True)
     with tempfile.TemporaryDirectory(prefix="aeolus-pty-handoff-", dir="/tmp") as temp:
         smoke(Path(temp), handoff=True)
+    with tempfile.TemporaryDirectory(prefix="aeolus-pty-quota-", dir="/tmp") as temp:
+        smoke(Path(temp), handoff=True, quota_wait=True)
