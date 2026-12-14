@@ -14,24 +14,38 @@ export async function router() {
     )?.[1];
     const text = data.messages.at(-1).content[0].text;
     const cwd = text.split('"')[1] ?? text.split(" ").at(-1);
-    const [name, args] = text.startsWith("Find a Claude session in ")
-      ? ["find_sessions", { exchangeId, cwd, adapter: "claude" }]
-      : text === "Offer targets"
-        ? [
-            "ask_user",
-            {
-              exchangeId,
-              question: "Which targets?",
-              choices: ["Core", "Terminal"],
-              multiple: true,
-            },
-          ]
-        : text === "Core\nTerminal"
-          ? ["subject_list", {}]
-          : [
-              "dispatch_to_subject",
-              { exchangeId, newTopic: { title: "Inspect project", cwd } },
-            ];
+    const management = {
+      "Rename Inspect project to Compiler review": {
+        operation: "rename",
+        title: "Compiler review",
+      },
+      "Detach Compiler review": { operation: "detach" },
+      "Restore Compiler review": { operation: "restore" },
+      "Delete Compiler review": { operation: "delete" },
+    } as const;
+    const [name, args] = Object.hasOwn(management, text)
+      ? [
+          "manage_subject",
+          { exchangeId, ...management[text as keyof typeof management] },
+        ]
+      : text.startsWith("Find a Claude session in ")
+        ? ["find_sessions", { exchangeId, cwd, adapter: "claude" }]
+        : text === "Offer targets"
+          ? [
+              "ask_user",
+              {
+                exchangeId,
+                question: "Which targets?",
+                choices: ["Core", "Terminal"],
+                multiple: true,
+              },
+            ]
+          : text === "Core\nTerminal"
+            ? ["subject_list", {}]
+            : [
+                "dispatch_to_subject",
+                { exchangeId, newTopic: { title: "Inspect project", cwd } },
+              ];
     const tool = {
       index: 0,
       id: "call",
