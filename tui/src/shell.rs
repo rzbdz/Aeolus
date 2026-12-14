@@ -1,4 +1,5 @@
 mod drafts;
+mod inbox;
 use crate::daemon;
 use ratatui::crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers as M};
 use ratatui_textarea::{CursorMove, TextArea};
@@ -31,6 +32,7 @@ pub struct Draft {
     pub id: String,
     pub(crate) reader: std::cell::RefCell<crate::reader::Reader>,
     pub details: bool,
+    pub(crate) seek: std::cell::RefCell<Option<String>>,
     pub text: TextArea<'static>,
     // Pin the recipient while typing, even when another client answers a question.
     recipient: Option<(String, Value)>,
@@ -49,6 +51,8 @@ pub struct App {
     pub focus: Focus,
     pub pane_move: Option<PaneDirection>,
     pub selected: usize,
+    pub(crate) inbox_target: Option<String>,
+    pub(crate) viewed: std::cell::Cell<Option<String>>,
     pub tree_open: bool,
     pub shortcuts: Option<ShortcutMenu>,
     pub insert_mode: bool,
@@ -148,18 +152,12 @@ impl App {
         )
     }
     pub fn group(&self, id: &str) -> usize {
-        match self.active(id).and_then(|r| r["status"].as_str()) {
-            Some("waiting" | "uncertain") => 0,
-            Some(_) => 1,
-            None if items(&self.data["runs"])
-                .iter()
-                .rev()
-                .find(|r| r["subject"] == id && r["parent"].is_null())
-                .is_some_and(|r| r["status"] == "failed") =>
-            {
-                0
-            }
-            None => 2,
+        if self.count(id) > 0 {
+            0
+        } else if self.active(id).is_some() {
+            1
+        } else {
+            2
         }
     }
     pub fn tree(&self) -> Vec<String> {
@@ -168,6 +166,9 @@ impl App {
             .rev()
             .filter_map(|s| s["id"].as_str().map(String::from))
             .collect();
+        if self.count("main") > 0 {
+            ids.insert(0, "main".into());
+        }
         ids.sort_by_key(|id| self.group(id));
         ids
     }
@@ -484,21 +485,8 @@ impl App {
                 return false;
             }
             if self.overlay == "Inbox" {
-                let ids = self.tree();
-                let n = ids.iter().take_while(|id| self.group(id) == 0).count();
-                self.selected = self.selected.min(n.saturating_sub(1));
-                match k.code {
-                    Down | Char('j') => {
-                        self.selected = (self.selected + 1).min(n.saturating_sub(1));
-                        return false;
-                    }
-                    Up | Char('k') => {
-                        self.selected = self.selected.saturating_sub(1);
-                        return false;
-                    }
-                    Enter if n > 0 => self.open(ids[self.selected].clone()),
-                    _ => {}
-                }
+                self.inbox_key(k.code);
+                return false;
             }
             self.overlay.clear();
             return false;
@@ -545,10 +533,7 @@ impl App {
                     self.overlay = "Architect quota".into();
                 }
                 (ShortcutMenu::Root, Char('h')) => self.overlay = "Help".into(),
-                (ShortcutMenu::Root, Char('n')) => {
-                    self.selected = 0;
-                    self.overlay = "Inbox".into()
-                }
+                (ShortcutMenu::Root, Char('n')) => self.show_inbox(),
                 (_, Esc) => {}
                 _ => return false,
             }
@@ -650,7 +635,16 @@ impl App {
             }
             Enter if self.focus == Focus::Tree => {
                 if let Some(id) = self.tree().get(self.selected) {
-                    self.open(id.clone())
+                    if let Some(item) = self
+                        .inbox()
+                        .iter()
+                        .find(|row| row["subject"] == *id)
+                        .cloned()
+                    {
+                        self.open_notice(&item);
+                    } else {
+                        self.open(id.clone());
+                    }
                 }
             }
             Enter if self.current() == "main" => {

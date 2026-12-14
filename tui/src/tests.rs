@@ -137,6 +137,7 @@ fn narrow_tree_and_disconnected_drafts() {
 fn jump_to_question_and_guard_stale_draft() {
     let mut a = app(json!({
         "subjects":[{"id":"s","title":"Question"},{"id":"f","title":"Failed"}],
+        "inbox":[{"kind":"review","subject":"f","id":"failed"},{"kind":"question","id":"ask","subject":"s","questionId":"q1"}],
         "runs":[{"id":"r","subject":"s","status":"waiting","questionId":"q1"},{"id":"e","subject":"f","status":"failed"}]
     }));
     press(&mut a, Esc);
@@ -1540,7 +1541,7 @@ fn draft_motion_and_empty_panels() {
     for c in " n".chars() {
         press(&mut a, Char(c));
     }
-    assert!(screen(&a, 110).contains("Nosubjectsneedinput"));
+    assert!(screen(&a, 110).contains("Nopendingitems"));
     press(&mut a, Esc);
     a.open("s".into());
     press(&mut a, Char('L'));
@@ -1892,4 +1893,77 @@ fn quota_wait_keeps_the_run_cancellable_and_the_draft_unsent() {
     let (path, body) = a.request().unwrap();
     assert_eq!(path, "subjects/s/send");
     assert_eq!(body["text"], "keep this");
+}
+
+#[test]
+fn inbox_counts_messages_and_seeks_a_specific_reply_after_reordering() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Project"}],
+        "runs":[{"subject":"s","status":"running"}],
+        "entries":[
+            {"id":"console","subject":"main","role":"Console","text":"One thought"},
+            {"id":"old","subject":"s","role":"Architect","text":"First finding"},
+            {"id":"new","subject":"s","role":"Architect","text":"Later finding"}
+        ],
+        "inbox":[
+            {"id":"console","subject":"main","kind":"unread","text":"One thought"},
+            {"id":"old","subject":"s","kind":"unread","text":"First finding"},
+            {"id":"new","subject":"s","kind":"unread","text":"Later finding"}
+        ]
+    }));
+    keys(&mut a, " e");
+    let t = screen(&a, 140);
+    assert!(t.contains("Inbox3") && t.contains("Running1") && t.contains("2·Project"));
+    keys(&mut a, " nj");
+    let t = screen(&a, 44);
+    assert!(t.contains("Firstfinding") && t.contains("Laterfinding"));
+    assert_eq!(a.take_read(), None);
+    a.data["inbox"].as_array_mut().unwrap().swap(1, 2);
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "s");
+    assert!(a.preview.is_some());
+    assert_eq!(a.take_read(), None);
+    screen(&a, 80);
+    assert_eq!(a.take_read().unwrap().0, "inbox/old/read");
+    keys(&mut a, "jyy");
+    assert_eq!(a.clipboard.take().unwrap(), "First finding");
+    screen(&a, 120);
+    assert_eq!(a.take_read(), None);
+    keys(&mut a, "p n");
+    press(&mut a, Enter);
+    screen(&a, 120);
+    assert_eq!(a.current(), "main");
+    assert_eq!(a.take_read().unwrap().0, "inbox/console/read");
+    keys(&mut a, " nj");
+    press(&mut a, Enter);
+    screen(&a, 120);
+    assert!(a.preview.is_none());
+    assert_eq!(a.current(), "s");
+    assert_eq!(a.take_read().unwrap().0, "inbox/new/read");
+}
+#[test]
+fn stale_inbox_selection_never_opens_another_item_or_acknowledges_a_question() {
+    let mut a = app(json!({
+        "subjects":[{"id":"s","title":"Pending"}],
+        "inbox":[{"id":"old","subject":"s","kind":"unread"},{"id":"q","subject":"s","kind":"question"}],
+        "entries":[{"id":"q","subject":"s","role":"Architect","text":"Which destination?"}]
+    }));
+    keys(&mut a, " n");
+    a.data["inbox"].as_array_mut().unwrap().remove(0);
+    press(&mut a, Enter);
+    assert_eq!(a.current(), "main");
+    assert_eq!(a.overlay, "Inbox");
+    press(&mut a, Enter);
+    screen(&a, 80);
+    assert_eq!(a.current(), "s");
+    assert_eq!(a.take_read(), None);
+    for (kind, resolve, online) in [("review", true, true), ("unread", false, false)] {
+        a.data["inbox"][0]["kind"] = json!(kind);
+        a.data["inbox"][0]["requiresResolution"] = json!(resolve);
+        a.online = online;
+        keys(&mut a, " n");
+        press(&mut a, Enter);
+        screen(&a, 80);
+        assert_eq!(a.take_read(), None);
+    }
 }

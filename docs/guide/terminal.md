@@ -48,7 +48,7 @@ command to confirm the action. Enter `cancel RUN_ID` or
 | --- | --- |
 | `Space e` | Toggle the subject tree. On wide screens, use Ctrl+H to focus it. |
 | `Space f` | Toggle activity. Use Ctrl+L to focus the right panel. |
-| `Space n` | Find subjects waiting for input. |
+| `Space n` | List unread replies, questions, confirmations and reviews. |
 | `Space u` (quota enabled) | Check [architect quota](cli.md#inspect-architect-quota) without blocking the editor. |
 | `j` / `k`, then Enter | Select an item and open its preview. |
 | `p` / Esc | Pin a preview as a tab or dismiss it. |
@@ -58,6 +58,19 @@ command to confirm the action. Enter `cancel RUN_ID` or
 Return to NORMAL mode before using shortcuts. Pin or dismiss the preview
 before opening a sidebar. Ctrl+H and Ctrl+L move between visible panes.
 At an outer edge, Aeolus can pass navigation to the adjacent tmux pane.
+
+## Work through the inbox
+
+`Space e` groups subjects and shows their pending counts. The console
+appears there when it has pending items. `Space n` lists each item with
+its age, origin and a preview. Select with `j` or `k` and press Enter to
+open that message. Opening the list leaves all items pending. The header
+counts messages, so one subject can have several items.
+
+Opening a reply or failure acknowledges that item across connected
+clients. A question remains until answered or cancelled. Uncertain work
+requires [review](maintenance.md). Activity and delivery receipts stay
+out of the inbox.
 
 ## Read and reply
 

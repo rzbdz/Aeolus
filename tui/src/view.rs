@@ -1,4 +1,5 @@
 mod activity;
+mod inbox;
 mod quota;
 use crate::{
     shell::{App, Draft, Focus, ShortcutMenu, items},
@@ -110,6 +111,21 @@ fn reader(f: &mut Frame, app: &App, draft: &Draft, rect: Rect, active: bool) {
     }
     let mut reader = draft.reader.borrow_mut();
     reader.sync(&lines, &starts, width);
+    if active
+        && !inner.is_empty()
+        && let Some(key) = draft.seek.take()
+        && let Some(index) = items(&app.data["entries"])
+            .iter()
+            .position(|e| e["subject"] == id && e["id"] == key)
+        && reader.locate(crate::transcript::Message::Entry(index))
+        && app.inbox().iter().any(|i| {
+            i["id"] == key
+                && matches!(i["kind"].as_str(), Some("unread" | "review"))
+                && i["requiresResolution"] != true
+        })
+    {
+        app.viewed.set(Some(key));
+    }
     reader.paint(f, inner, &lines, active);
 }
 fn editor(f: &mut Frame, app: &App, draft: &Draft, area: Rect, active: bool) {
@@ -134,7 +150,11 @@ fn tree(f: &mut Frame, app: &App, rect: Rect, ids: &[String], counts: [usize; 3]
             format!(" ▾ {name} {}", counts[n]).fg([DANGER, WARN, MUTED][n]),
         ));
         for (i, id) in ids.iter().enumerate().filter(|(_, id)| app.group(id) == n) {
-            let t = format!("   ◎ {}", app.title(id));
+            let t = if n == 0 {
+                format!("   {} · {}", app.count(id), app.title(id))
+            } else {
+                format!("   ◎ {}", app.title(id))
+            };
             tree.push(Line::from(if i == app.selected {
                 sel = tree.len();
                 t.bg(SELECT).bold()
@@ -172,11 +192,10 @@ fn preview(f: &mut Frame, app: &App, d: &Draft, area: Rect) {
     reader(f, app, d, body, app.focus == Focus::Read);
     editor(f, app, d, input, true);
 }
-fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
+fn menus(f: &mut Frame, app: &App, middle: Rect) {
     if app.shortcuts.is_none() && app.overlay.is_empty() {
         return;
     }
-    let mut selected = 0;
     let mut lines: Vec<Line> = vec![];
     let (label, r) = if let Some(menu) = app.shortcuts {
         let title = match menu {
@@ -236,14 +255,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
         } else if app.overlay == "Architect quota" {
             return quota::draw(f, app);
         } else if app.overlay == "Inbox" {
-            selected = app.selected;
-            for (i, s) in ids.iter().take_while(|s| app.group(s) == 0).enumerate() {
-                let l = Line::from(app.title(s));
-                lines.push(if i == selected { l.bg(SELECT) } else { l })
-            }
-            if lines.is_empty() {
-                lines.push(" No subjects need input".into())
-            }
+            return inbox::draw(f, app, middle);
         } else {
             lines.extend([
                 concat!(
@@ -280,8 +292,7 @@ fn menus(f: &mut Frame, app: &App, middle: Rect, ids: &[String]) {
     f.render_widget(
         Paragraph::new(lines)
             .block(panel(label, true))
-            .wrap(Wrap { trim: false })
-            .scroll(((selected as u16 + 3).saturating_sub(r.height), 0)),
+            .wrap(Wrap { trim: false }),
         r,
     );
 }
@@ -296,8 +307,22 @@ pub fn render(f: &mut Frame, app: &App) {
     ])
     .areas(area);
     let ids = app.tree();
-    let counts = std::array::from_fn(|n| ids.iter().filter(|s| app.group(s) == n).count());
+    let counts = [
+        app.inbox().len(),
+        ids.iter()
+            .filter(|id| {
+                app.active(id)
+                    .is_some_and(|r| !matches!(r["status"].as_str(), Some("uncertain" | "waiting")))
+            })
+            .count(),
+        ids.iter().filter(|id| app.group(id) == 2).count(),
+    ];
     header(f, app, top, counts);
+    let counts = [
+        counts[0],
+        ids.iter().filter(|id| app.group(id) == 1).count(),
+        counts[2],
+    ];
     let base = app.preview.is_none();
     let compact = middle.width < 100;
     let right = if app.feed {
@@ -362,5 +387,5 @@ pub fn render(f: &mut Frame, app: &App) {
         ]),
         status,
     );
-    menus(f, app, middle, &ids);
+    menus(f, app, middle);
 }

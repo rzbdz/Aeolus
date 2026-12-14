@@ -212,6 +212,22 @@ dest.write_bytes(sys.stdin.buffer.read())
             assert ui.wait(timeout=4) == 0
             return
         expect("fixture-result")
+        send(" n")
+        expect("Unread", "fixture-result")
+        snap = json.loads(subprocess.check_output(
+            [NODE, ROOT / "bin/aeolus", "status"], env=env))
+        assert len(snap["inbox"]) == 1
+        send("\r")
+        expect("Directory")
+        for _ in range(30):
+            snap = json.loads(subprocess.check_output(
+                [NODE, ROOT / "bin/aeolus", "status"], env=env))
+            if not snap["inbox"]:
+                break
+            time.sleep(0.05)
+        assert not snap["inbox"]
+        send("\x1b")
+        time.sleep(0.2)
         send("\x0b\r")
         expect("Directory")
         if codex:

@@ -154,6 +154,16 @@ impl Reader {
             self.viewport = Viewport::Unseen;
         }
     }
+    pub(crate) fn locate(&mut self, message: Message) -> bool {
+        let Some(index) = self.rows.iter().position(|row| row.message == message) else {
+            return false;
+        };
+        self.cancel();
+        self.cursor = (index, 0);
+        let top = self.rows[..index].iter().map(|row| row.wraps.len()).sum();
+        self.viewport = Viewport::Scrolled(top);
+        true
+    }
     fn end(&self) -> Pos {
         let r = self.bottom();
         (
