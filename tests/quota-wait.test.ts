@@ -444,3 +444,64 @@ test("newer evidence wins even if an in-flight lookup throws", async (t) => {
   await flush();
   assert.equal(d.quotas.current("codex").state, "available");
 });
+
+test("an offline daemon reconciles an expired exhaustion receipt before requesting fresh availability", async (t) => {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const d = testDispatcher(db, cfg);
+  const s = subject();
+  s.generation = id();
+  s.through = 0;
+  db.create(s);
+  const r = db.run(db.enqueue(s, "original task").runId);
+  const attempt = (r.attempt = id());
+  r.generation = s.generation;
+  r.session = s.session;
+  r.status = "running";
+  db.put("runs", r);
+  const { prepare } = await import("../src/modules/sessions/index.ts");
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    started: Date.now() - 90000,
+    generation: s.generation,
+    packet,
+    request: source,
+  });
+  const path = root + "/state/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "completed" }));
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ result: "", error: "limit", exhausted: true }),
+  );
+  writeFileSync(
+    path + ".quota",
+    JSON.stringify({
+      state: "exhausted",
+      checkedAt: Date.now() - 80000,
+      windows: [],
+    }),
+  );
+  const probe = t.mock.method(d.quotas, "refresh", async () => {
+    d.quotas.record("claude", {
+      state: "unknown",
+      checkedAt: Date.now(),
+      windows: [],
+    });
+    return {};
+  });
+  d.tick();
+  await flush();
+  d.tick();
+  const waiting = db.run(r.id);
+  assert.equal(waiting.status, "waiting_quota");
+  assert.equal(waiting.continuation, true);
+  assert.equal(waiting.attempt, attempt);
+  assert.equal(probe.mock.callCount(), 1);
+  assert(d.quotas.blocked("claude"));
+  assert.equal(db.subject(s.id).through, 1);
+});

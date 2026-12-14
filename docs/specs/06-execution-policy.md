@@ -62,7 +62,9 @@ replaced after a confirmed quota failure. Transient throttling, error text,
 timeouts and uncertain delivery never trigger an automatic retry. Executor
 runs do not switch. The dispatcher checks workspace ownership and cancellation
 again after the availability lookup. Observations expire after one minute or
-at the first reported reset, whichever comes first.
+at the first reported reset, whichever comes first. If the daemon was
+offline at exhaustion, the completed attempt still establishes that the
+architect stopped. The dispatcher requires fresh availability to resume.
 
 A transaction parks the original binding and records the change on the
 same run and subject. The new architect gets a checkpoint with user requests,

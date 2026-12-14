@@ -659,7 +659,8 @@ export class Dispatcher {
           this.handoffs &&
           this.cfg.architect.autoHandoff &&
           quota?.state === "exhausted" &&
-          this.quotas?.current(s.adapter).state === "exhausted"
+          this.quotas &&
+          (a.packet || this.quotas.current(s.adapter).state === "exhausted")
         ) {
           if (out.nativeSession) s.session = out.nativeSession;
           this.db.put("subjects", s);
