@@ -20,6 +20,10 @@ test("native input keeps one run across restart and defers rotation until idle",
       s.subjects[0].session !== before.subjects[0].session,
   );
   assert.equal(done.runs.length, 1);
+  assert.deepEqual(done.inbox.map((i: any) => i.text).sort(), [
+    "ok another",
+    "ok slow",
+  ]);
   assert.deepEqual(
     done.entries.find((e: any) => e.text === "ok another").commandIds,
     [b.inputId],
@@ -58,12 +62,18 @@ test("answers consume a single question, cancellation and manual rotation", asyn
   const path = "subjects/" + a.subjectId,
     answer = "runs/" + a.runId + "/answer";
   const questionId = v.runs[0].questionId;
+  assert.equal(v.inbox.length, 1);
+  assert.equal(v.inbox[0].questionId, questionId);
+  await assert.rejects(api("inbox/" + v.inbox[0].id + "/read", {}), /response/);
   const r = await api(path + "/send", { text: "more" });
   assert.equal(r.delivery, "rejected");
   await assert.rejects(api(answer, { text: "first", questionId: "stale" }));
   await api(answer, { text: "reject-answer", questionId });
   const again = await until((s) => s.runs[0].status === "waiting");
   assert.equal(again.runs[0].questionId, questionId);
+  assert.equal(again.inbox.length, 1);
+  assert.equal(again.inbox[0].questionId, questionId);
+  assert.notEqual(again.inbox[0].id, v.inbox[0].id);
   assert(
     again.events.some(
       (e: any) => e.topic === "run.answer_queued" && e.entity === a.runId,

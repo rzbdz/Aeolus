@@ -1,3 +1,4 @@
+import { markRead, publish, withdraw } from "../core/inbox.ts";
 import { executors } from "../modules/executors/index.ts";
 import type { Handoffs } from "../modules/handoff/index.ts";
 import type { Quotas, Quota } from "../modules/quota/index.ts";
@@ -43,6 +44,7 @@ type Receipt = {
   subjectId?: string;
   runId?: string;
   inputId?: string;
+  itemId?: string;
   delivery?: "sending" | "rejected";
 };
 
@@ -120,6 +122,7 @@ export class Dispatcher {
       ("cwd" in b && (kind !== "subjects" || key))
     )
       throw Error("Session settings cannot be overridden");
+    if (kind === "inbox" && action === "read") return markRead(this.db, key);
     if (kind === "mainstage") {
       if (!this.stage)
         throw Error("Main console module disabled or unavailable");
@@ -201,6 +204,7 @@ export class Dispatcher {
       r.consecutiveHandoffs = 0;
       // Keep the question recoverable until the native CLI accepts the reply.
       r.notify ||= notify;
+      withdraw(this.db, r.id);
       this.db.event("run.answer_queued", r.id);
       this.db.put("runs", r);
     } else if (
@@ -550,6 +554,7 @@ export class Dispatcher {
       r.issue = out.issue;
       if (r.status === "uncertain") {
         r.result = undefined;
+        withdraw(this.db, r.id);
         this.db.event("run.reconciled", r.id);
       }
       a.finished = Date.now();
@@ -626,7 +631,7 @@ export class Dispatcher {
           owner: a.generation,
           outcome: "reported",
         });
-        this.db.entry(
+        const key = this.db.entry(
           s.id,
           "Architect",
           reply.text,
@@ -634,6 +639,14 @@ export class Dispatcher {
           reply.commandIds[0],
           reply.commandIds,
         );
+        if (!r.parent)
+          publish(this.db, {
+            id: key,
+            source: key,
+            subject: s.id,
+            kind: "unread",
+            text: reply.text,
+          });
         if (r.notify)
           this.db.entry(
             "main",
@@ -643,6 +656,7 @@ export class Dispatcher {
             undefined,
             reply.commandIds,
             null,
+            key,
           );
       }
       if (a.generation && confirmed)

@@ -1,3 +1,4 @@
+import { publish, withdraw } from "../../core/inbox.ts";
 import { estimate, History } from "./context.ts";
 import type { Store } from "../../core/db.ts";
 import { id, type Config } from "../../core/config.ts";
@@ -200,6 +201,28 @@ export class MainStage {
       status: "done",
     };
     this.db.put("exchanges", completed);
-    this.db.entry("main", "Console", answer!, x.id);
+    const key = this.db.entry("main", "Console", answer!, x.id);
+    if (kind === "dispatch") {
+      for (const source of sources ?? []) withdraw(this.db, source);
+    }
+    if (
+      kind === "direct" ||
+      kind === "failed" ||
+      kind === "interrupted" ||
+      kind === "clarify"
+    ) {
+      publish(this.db, {
+        id: key,
+        source: x.id,
+        subject: "main",
+        text: answer!,
+        kind:
+          kind === "direct"
+            ? "unread"
+            : kind === "clarify"
+              ? "question"
+              : "review",
+      });
+    }
   }
 }

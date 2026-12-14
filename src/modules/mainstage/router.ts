@@ -1,3 +1,4 @@
+import type { Notice } from "../../core/inbox.ts";
 import { homedir } from "node:os";
 import type { Store, Run, Subject } from "../../core/db.ts";
 import type { Exchange, Proposal } from "./types.ts";
@@ -175,12 +176,22 @@ export class Router {
     };
   }
   inspect(id?: string, inbox = false): Plan {
+    if (inbox) {
+      const labels = new Map(this.topics.map((t) => [t.id, t.title]));
+      const items = this.db
+        .all<Notice>("inbox")
+        .map((item) =>
+          [item.kind, labels.get(item.subject) ?? "Console", item.text].join(
+            " · ",
+          ),
+        );
+      return { kind: "status", answer: items.join("\n") || "No pending items" };
+    }
     const runs = this.db.all<Run>("runs");
     const lines = this.topics
       .filter((t) => !id || t.id === id)
       .flatMap((t) => {
         const r = runs.findLast((r) => r.subject === t.id && !r.parent);
-        if (inbox && r?.status !== "waiting") return [];
         const detail =
           r?.status === "waiting_quota"
             ? "Waiting for architect quota · cancel " + r.id
@@ -194,9 +205,7 @@ export class Router {
       });
     return {
       kind: "status",
-      answer:
-        lines.join("\n") ||
-        (inbox ? "No pending questions" : "No matching subjects"),
+      answer: lines.join("\n") || "No matching subjects",
     };
   }
 

@@ -15,6 +15,7 @@ process.env.AEOLUS_HOME = join(root, "private");
 process.env.AEOLUS_CONFIG = join(root, "config", "config.json");
 mkdirSync(project);
 after(() => rmSync(root, { recursive: true, force: true }));
+const { finish } = await import("../src/modules/sessions/index.ts");
 const { Store } = await import("../src/core/db.ts");
 const { loadModels } = await import("../src/core/models.ts");
 const { MainStage } = await import("../src/modules/mainstage/queue.ts");
@@ -766,10 +767,11 @@ test("read-only tools, untrusted targets, cancellation disambiguation and negati
     if (text === "pending") return { name: "inbox_list", args: {} };
     return { name: "dispatch_to_subject", args: { exchangeId, subjectId } };
   });
+  assert.match((await f.ask("pending")).answer!, /No pending/);
   assert.equal((await f.ask("continue")).clarify, "subject");
   assert.match((await f.ask("cancel")).answer!, /No cancellable/);
   assert.match((await f.ask("list jobs")).answer!, /No matching/);
-  assert.match((await f.ask("pending")).answer!, /No pending/);
+  assert.match((await f.ask("pending")).answer!, /question · Console/);
   const subjects = [subjectId, id()].map((key, i) => {
     const subject = {
       id: key,
@@ -785,7 +787,8 @@ test("read-only tools, untrusted targets, cancellation disambiguation and negati
     const run = f.db.run(f.db.enqueue(subject, "original").runId);
     if (i) {
       run.question = "Allow?";
-      run.status = "waiting";
+      run.questionId = id();
+      finish(f.db, run, "waiting", run.question);
     } else run.result = "first evidence";
     f.db.put("runs", run);
     return subject;

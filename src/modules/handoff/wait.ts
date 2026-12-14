@@ -1,3 +1,4 @@
+import { notifyRun } from "../../core/inbox.ts";
 import { id } from "../../core/config.ts";
 import type { Store, Subject, Run } from "../../core/db.ts";
 import { fingerprint } from "../recovery/workspace.ts";
@@ -69,11 +70,21 @@ export function verify(db: Store, s: Subject, r: Run) {
     text: r.question,
   });
   db.put("runs", r);
-  db.entry(s.id, "Quota", r.question, r.id);
+  const key = db.entry(s.id, "Quota", r.question, r.id);
+  notifyRun(db, r, key, r.question);
   if (r.notify)
-    db.entry("main", s.title, r.question, r.id, undefined, undefined, {
-      status: r.status,
-    });
+    db.entry(
+      "main",
+      s.title,
+      r.question,
+      r.id,
+      undefined,
+      undefined,
+      {
+        status: r.status,
+      },
+      key,
+    );
   db.event("run.waiting", r.id);
   return false;
 }

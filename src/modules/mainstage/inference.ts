@@ -38,7 +38,7 @@ const descriptions: Record<keyof typeof schemas, string> = {
   cancel_run: "Show the cancellation command only if explicitly asked",
   subject_list: "Show subjects and their status",
   subject_status: "Show only the current run state when explicitly requested.",
-  inbox_list: "Show pending questions",
+  inbox_list: "Show unread replies, questions, confirmations and reviews",
 };
 const definitions = (Object.keys(schemas) as (keyof typeof schemas)[]).map(
   (name) => {

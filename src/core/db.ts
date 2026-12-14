@@ -1,3 +1,4 @@
+import { migrateInbox, type Notice } from "./inbox.ts";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { home, id, identity, overlaps } from "./config.ts";
@@ -126,6 +127,7 @@ export type Run = {
 // A null routing record marks a display-only reply. Legacy entries lack the field.
 export type RoutingResult = { status: Run["status"]; summary?: string };
 export type Entry = {
+  id?: string;
   routing?: RoutingResult | null;
   subject: string;
   role: string;
@@ -174,7 +176,7 @@ export class Store {
       const version = Number(
         this.db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 4) throw Error("Database created by a newer version");
+      if (version > 5) throw Error("Database created by a newer version");
       if (version < 2) {
         // The first schema used local profile names for a single native adapter.
         this.db.exec(`
@@ -194,6 +196,7 @@ export class Store {
         this.db.exec(`
         CREATE TABLE quota_state(adapter TEXT PRIMARY KEY, body TEXT NOT NULL);
         PRAGMA user_version=4;`);
+      if (version < 5) migrateInbox(this);
     });
   }
   tx<T>(f: () => T): T {
@@ -257,7 +260,13 @@ export class Store {
   }
   get<T>(
     table:
-      "subjects" | "runs" | "attempts" | "exchanges" | "inputs" | "sessions",
+      | "inbox"
+      | "subjects"
+      | "runs"
+      | "attempts"
+      | "exchanges"
+      | "inputs"
+      | "sessions",
     key: string,
   ): T {
     const row = this.db
@@ -274,7 +283,13 @@ export class Store {
   }
   all<T>(
     table:
-      "subjects" | "runs" | "entries" | "exchanges" | "inputs" | "sessions",
+      | "inbox"
+      | "subjects"
+      | "runs"
+      | "entries"
+      | "exchanges"
+      | "inputs"
+      | "sessions",
     active = false,
   ): T[] {
     const where = active
@@ -317,9 +332,11 @@ export class Store {
     inputId?: string,
     commandIds?: string[],
     routing?: RoutingResult | null,
+    messageId: string = id(),
   ) {
     this.db.prepare("INSERT INTO entries VALUES(?)").run(
       JSON.stringify({
+        id: messageId,
         subject,
         role,
         text,
@@ -331,6 +348,7 @@ export class Store {
       }),
     );
     this.event("message", subject);
+    return messageId;
   }
   snapshot() {
     const subjects = this.all<Subject>("subjects");
@@ -341,6 +359,7 @@ export class Store {
     );
     return {
       throughSeq: this.seq(),
+      inbox: this.all<Notice>("inbox"),
       exchanges: this.all<Exchange>("exchanges"),
       subjects,
       inputs: this.all<NativeInput>("inputs"),

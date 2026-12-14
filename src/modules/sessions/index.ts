@@ -1,3 +1,4 @@
+import { notifyRun } from "../../core/inbox.ts";
 import { record } from "./work.ts";
 import { replace, select, advance } from "./bindings.ts";
 export { replace, select, advance };
@@ -68,7 +69,8 @@ export function finish(
     : status === "uncertain"
       ? "Needs review"
       : "Architect";
-  db.entry(r.subject, role, message, r.id, undefined, commandIds);
+  const key = db.entry(r.subject, role, message, r.id, undefined, commandIds);
+  notifyRun(db, r, key, message);
   if (r.notify)
     db.entry(
       "main",
@@ -78,6 +80,7 @@ export function finish(
       undefined,
       commandIds,
       { status, summary },
+      key,
     );
   db.event("run." + status, r.id);
 }
