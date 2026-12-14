@@ -45,6 +45,28 @@ type Receipt = {
   inputId?: string;
   delivery?: "sending" | "rejected";
 };
+
+function settlePacket(
+  db: Store,
+  r: Run,
+  a: Attempt,
+  status: "confirmed" | "rejected" | "unknown",
+) {
+  if (!a.packet) return;
+  a.packet.status = status;
+  db.put("attempts", a);
+  const owner = status === "confirmed" ? a.generation : undefined;
+  if (a.request)
+    delivery(db, r.subject, a.request, owner ? "completed" : status, owner);
+  if (r.review && r.child)
+    delivery(
+      db,
+      r.subject,
+      a.id + ":review",
+      owner ? "received" : status,
+      owner,
+    );
+}
 interface Collaboration {
   prepare(r: Run, cfg: Config): string | undefined;
   delegate(
@@ -206,7 +228,11 @@ export class Dispatcher {
       r.checked = true;
       this.end(r, "failed", "Confirmed stopped");
       const s = this.db.subject(r.subject);
-      if (!r.parent && !s.resume && s.session === r.session) {
+      if (
+        !r.parent &&
+        !s.resume &&
+        (r.generation ? s.generation === r.generation : s.session === r.session)
+      ) {
         // A writer can have created its native session before losing its receipt.
         this.sessions.replace(this.db, s, "Unconfirmed initial session");
       }
@@ -283,8 +309,18 @@ export class Dispatcher {
           const stored = this.db.run(r.id);
           if (stored.attempt !== previous) {
             held.push(s.key);
-            r.issue = "launch_failed";
-            this.sessions.finish(this.db, r, "uncertain", String(e));
+            const pending = this.db.db
+              .prepare("SELECT body FROM attempts WHERE id=?")
+              .get(stored.attempt!);
+            if (pending)
+              settlePacket(
+                this.db,
+                stored,
+                JSON.parse(String(pending.body)),
+                "unknown",
+              );
+            stored.issue = "launch_failed";
+            this.sessions.finish(this.db, stored, "uncertain", String(e));
           } else if (stored.answer) this.rejectAnswer(stored, String(e));
           else this.end(stored, "failed", String(e));
         });
@@ -419,8 +455,7 @@ export class Dispatcher {
           origin: "daemon",
           kind: "review",
           operation: child.id,
-          outcome: "started",
-          owner: a.generation,
+          outcome: "pending",
           text: "Review executor report",
         });
         this.db.put("runs", child);
@@ -440,8 +475,10 @@ export class Dispatcher {
     const path = base(r),
       a = this.db.get<Attempt>("attempts", r.attempt!);
     if (
-      a.generation &&
-      (a.generation !== this.db.subject(r.subject).generation || a.run !== r.id)
+      (a.packet && a.packet.generation !== a.generation) ||
+      (a.generation &&
+        (a.generation !== this.db.subject(r.subject).generation ||
+          a.run !== r.id))
     )
       return;
     const out = read<Outcome>(path + ".done");
@@ -471,18 +508,6 @@ export class Dispatcher {
           a.offset = offset;
           this.db.put("attempts", a);
         }
-        if (a.request && (out || lost)) {
-          const receipt = read<Record<string, string>>(path + ".inputs")?.[
-            a.id
-          ];
-          delivery(
-            this.db,
-            r.subject,
-            a.request,
-            receipt ?? "unknown",
-            receipt === "completed" ? a.generation : undefined,
-          );
-        }
       }
       const unresolved = reconcile(this.db, r, !!out, lost);
       const session = read<string>(path + ".session");
@@ -504,10 +529,7 @@ export class Dispatcher {
         this.db.event("run.progress", r.id);
       }
       if (lost) {
-        if (a.packet) {
-          a.packet.status = "unknown";
-          this.db.put("attempts", a);
-        }
+        settlePacket(this.db, r, a, "unknown");
         r.issue = "worker_lost";
         return this.sessions.finish(
           this.db,
@@ -531,7 +553,18 @@ export class Dispatcher {
       r.activityAt = a.finished;
       a.usage = out.usage;
       a.commandIds = out.commandIds;
-      this.db.put("attempts", a);
+      const receipt = read<Record<string, string>>(path + ".inputs")?.[a.id];
+      const confirmed =
+        receipt === "completed" && !out.unconfirmed && !unresolved;
+      if (a.packet) {
+        const status = confirmed
+          ? "confirmed"
+          : receipt === "rejected"
+            ? "rejected"
+            : "unknown";
+        settlePacket(this.db, r, a, status);
+        if (status === "unknown" && !r.cancel) out.unconfirmed = true;
+      } else this.db.put("attempts", a);
       if (out.usage && typeof out.usage === "object") {
         const totals: Record<string, number> = {
           ...(r.usage as Record<string, number>),
@@ -550,17 +583,6 @@ export class Dispatcher {
       ) {
         s.nativeUsage = out.totals;
         this.db.put("subjects", s);
-      }
-      const receipt = read<Record<string, string>>(path + ".inputs")?.[a.id];
-      if (a.packet) {
-        a.packet.status =
-          receipt === "completed" && !out.unconfirmed && !unresolved
-            ? "confirmed"
-            : receipt === "rejected"
-              ? "rejected"
-              : "unknown";
-        if (a.packet.status === "unknown" && !r.cancel) out.unconfirmed = true;
-        this.db.put("attempts", a);
       }
       if (
         !r.parent &&
@@ -584,26 +606,13 @@ export class Dispatcher {
         this.db.event("session.replaced", r.id);
         return;
       }
-      if (
-        a.generation &&
-        receipt === "completed" &&
-        !out.unconfirmed &&
-        !unresolved
-      ) {
+      if (a.generation && confirmed) {
         if (out.nativeSession) r.session = s.session = out.nativeSession;
         s.resume = true;
         s.seed = undefined;
         s.nativeUsage = out.totals ?? s.nativeUsage;
         this.db.put("subjects", s);
       }
-      if (
-        r.answer &&
-        !r.cancel &&
-        !out.unconfirmed &&
-        !unresolved &&
-        receipt === "rejected"
-      )
-        return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       for (const reply of out.replies ?? []) {
         record(this.db, r, {
           source: a.id + ":reply:" + reply.commandIds.join(","),
@@ -632,12 +641,7 @@ export class Dispatcher {
             null,
           );
       }
-      if (
-        a.generation &&
-        receipt === "completed" &&
-        !out.unconfirmed &&
-        !unresolved
-      )
+      if (a.generation && confirmed)
         this.sessions.advance(this.db, s, a.packet?.through);
       if (
         !r.parent &&
@@ -655,10 +659,13 @@ export class Dispatcher {
         ) {
           if (out.nativeSession) s.session = out.nativeSession;
           this.db.put("subjects", s);
-          if (r.answer) {
+          if (r.answer && receipt !== "rejected") {
             this.db.entry(r.subject, "You", r.answer, r.id, undefined, [a.id]);
-            r.answer = undefined;
+            r.question = r.questionId = r.answer = r.answerId = undefined;
           }
+          // The report is durable evidence. A later receiver may already
+          // know it, so let its cursor decide whether it needs the result.
+          if (confirmed && r.child) r.review = undefined;
           record(this.db, r, {
             source: a.id + ":quota",
             kind: "interruption",
@@ -667,7 +674,7 @@ export class Dispatcher {
             outcome: "exhausted",
           });
           r.exhaustedAt = quota.checkedAt;
-          r.continuation = receipt !== "rejected";
+          r.continuation ||= receipt !== "rejected";
           r.handoffPending = true;
           r.status = "queued";
           this.db.put("runs", r);
@@ -675,6 +682,14 @@ export class Dispatcher {
           return;
         }
       }
+      if (
+        r.answer &&
+        !r.cancel &&
+        !out.unconfirmed &&
+        !unresolved &&
+        receipt === "rejected"
+      )
+        return this.rejectAnswer(r, out.error ?? "CLI rejected the input");
       if (r.answer)
         this.db.entry(
           r.subject,
@@ -707,7 +722,8 @@ export class Dispatcher {
           s.turns++;
           s.context = out.context;
           s.seed = undefined;
-        } else if (!s.resume) s.session = id();
+        } else if (!s.resume && r.cancel)
+          this.sessions.replace(this.db, s, "Cancelled initial attempt");
         this.db.put("subjects", s);
       }
       // An already published result wins over a late cancellation request.

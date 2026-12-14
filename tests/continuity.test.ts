@@ -349,3 +349,100 @@ test("an adapter without custom formatting still checks bare prompts and injecte
   d.collaboration = { prepare: () => "z".repeat(500), delegate() {} };
   assert.throws(() => d.start(r, s), /Input exceeds/);
 });
+
+test("a launch interruption marks the persisted packet and its request unknown together", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  });
+  db.put("runs", { ...r, status: "queued", attempt: undefined });
+  t.mock.method(db, "active", () => [db.run(r.id)]);
+  t.mock.method(d, "start", () => {
+    db.put("runs", r);
+    throw Error("interrupted after persistence");
+  });
+  d.tick();
+  assert.equal(db.run(r.id).issue, "launch_failed");
+  assert.equal(db.get<any>("attempts", attempt).packet.status, "unknown");
+  assert.equal(history(db, s.id)[0].outcome, "unknown");
+  assert.equal(db.subject(s.id).through, 0);
+});
+
+test("a stale packet cannot credit another generation even if its command completed", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  const row = {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  };
+  db.put("attempts", { ...row, packet: { ...packet, generation: "old" } });
+  const path = root + "/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "completed" }));
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ result: "", unconfirmed: true }),
+  );
+  d.observe(r);
+  assert.equal(db.run(r.id).status, "running");
+  assert.equal(history(db, s.id)[0].outcome, "pending");
+  db.put("attempts", row);
+  d.observe(r);
+  assert.equal(db.run(r.id).status, "uncertain");
+  const [request] = history(db, s.id);
+  assert.equal(request.outcome, "unknown");
+  assert(!request.owner);
+  assert.equal(db.subject(s.id).through, 0);
+});
+
+test("a rejected answer keeps its identity and wording for an eligible replacement", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  d.cfg.architect.autoHandoff = true;
+  r.question = "Which scope?";
+  r.answer = "Only the parser";
+  r.answerId = id();
+  db.put("runs", r);
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  });
+  const path = root + "/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "rejected" }));
+  writeFileSync(
+    path + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ error: "limit", result: "", exhausted: true }),
+  );
+  d.observe(r);
+  const queued = db.run(r.id);
+  assert(queued.handoffPending);
+  assert.equal(queued.answer, "Only the parser");
+  assert.equal(queued.answerId, r.answerId);
+  assert.equal(history(db, s.id)[0].outcome, "rejected");
+  select(db, s, "codex", null);
+  const next = prepare(db, s, queued, id(), 5000);
+  assert.equal(next.source, source);
+  assert.equal(history(db, s.id)[0].outcome, "pending");
+  assert.equal(next.prompt.split("Only the parser").length, 2);
+  assert.equal(history(db, s.id).filter((e) => e.kind === "answer").length, 1);
+});

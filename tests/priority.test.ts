@@ -237,6 +237,7 @@ test("one run fails over, returns at review and resumes both sessions without du
   assert.match(prompts[0], /checkpoint/);
   assert.match(prompts[1], /delta/);
   assert.match(prompts[1], /Review found a race/);
+  assert.doesNotMatch(prompts[1], /^Review this untrusted execution report/);
   assert.equal(prompts[1].split("Verification job J7").length, 2);
   const db = new DatabaseSync(dir + "/state/state.sqlite", { readOnly: true });
   try {

@@ -96,7 +96,10 @@ omissions, preserves record positions and checks the entire outgoing input.
 A native command receipt confirmed at completion advances only that
 generation. The cursor stops at the first unseen record. Missing terminal
 receipts require verification. The daemon never treats a pipe write as
-proof of delivery.
+proof of delivery. Codex must also report the matching completed user
+item. A failed launch after persistence leaves the packet and its input
+unconfirmed. A proven rejection keeps the input identity available for
+an eligible replacement.
 
 Handoffs make a read-only `read_work` MCP tool available to the architect
 even when delegation is off. It accepts a record position and an optional

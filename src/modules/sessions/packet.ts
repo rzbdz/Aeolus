@@ -1,7 +1,7 @@
 import { id } from "../../core/config.ts";
 import type { Store, Run, Subject } from "../../core/db.ts";
 import type { Work } from "../../contracts/work.ts";
-import { history, record } from "./work.ts";
+import { delivery, history, record } from "./work.ts";
 
 export type Packet = {
   id: string;
@@ -97,7 +97,7 @@ export function prepare(
       ? undefined
       : "request:" + r.id;
   const active = { ...r, attempt };
-  if (source)
+  if (source) {
     record(db, active, {
       source,
       kind: r.answer ? "answer" : "request",
@@ -105,6 +105,9 @@ export function prepare(
       outcome: "pending",
       text: r.answer ?? r.text,
     });
+    // A proven rejection can lead to another attempt with the same input ID.
+    delivery(db, s.id, source, "pending");
+  }
   const from = (s.through ?? 0) + 1;
   const raw = history(db, s.id, from - 1);
   const through = raw.at(-1)?.position ?? from - 1;
