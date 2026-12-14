@@ -21,6 +21,11 @@ The separate `--follow-ups` mode runs one sequential scenario with at most
 four fast turns. It blocks summary requests and stops on the first routing
 mismatch. Check the scoped lookup proposal and target IDs. Never execute native discovery in the live runner.
 
+The independent `--management MODEL_ID` mode requires the exact approved
+endpoint model ID and stops after at most four routing turns. It checks
+discovery, rename, detach and local deletion proposals. Never submit these
+proposals or supply confirmations from a live runner.
+
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.
 

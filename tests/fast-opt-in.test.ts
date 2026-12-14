@@ -16,6 +16,10 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
     ["--allow-live=false"],
     ["--allow-live", "extra"],
     ["--follow-ups"],
+    ["--management", "fixture"],
+    ["--allow-live", "--management"],
+    ["--allow-live", "--management", "--other"],
+    ["--allow-live", "--management", "fixture", "extra"],
     ["--allow-live", "--follow-ups", "extra"],
   ]) {
     const result = spawnSync(

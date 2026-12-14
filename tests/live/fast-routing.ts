@@ -8,18 +8,20 @@ import type { Exchange, Subject } from "../../src/core/db.ts";
 
 if (import.meta.main) {
   const followUps = process.argv[3] === "--follow-ups";
+  const management = process.argv[3] === "--management";
   if (
-    process.argv.length !== (followUps ? 4 : 3) ||
+    process.argv.length !== (management ? 5 : followUps ? 4 : 3) ||
+    (management && !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(process.argv[4])) ||
     process.argv[2] !== "--allow-live"
   ) {
     console.error(
       "Live fast-model routing tests require explicit permission. Pass --allow-live to opt in.",
     );
     process.exitCode = 2;
-  } else await register(followUps);
+  } else await register(followUps, management ? process.argv[4] : undefined);
 }
 
-async function register(followUps: boolean) {
+async function register(followUps: boolean, managementModel?: string) {
   const file = resolve(
     process.env.AEOLUS_CONFIG || join(homedir(), ".config/aeolus/config.json"),
   );
@@ -86,6 +88,7 @@ async function register(followUps: boolean) {
       ask,
       subject,
       close() {
+        stage.stop();
         models.stop();
         db.db.close();
         rmSync(home, { recursive: true, force: true });
@@ -100,6 +103,79 @@ async function register(followUps: boolean) {
       t.after(s.close);
       await run(s);
     });
+  }
+  if (managementModel) {
+    assert.equal(
+      cfg.models.fast.provider,
+      "openai-compatible",
+      "Expected an endpoint fast provider",
+    );
+    assert.equal(
+      cfg.models.fast.model,
+      managementModel,
+      "Configured fast model differs from the approved one",
+    );
+    check(
+      "scope discovery and propose label, detach and local removal without executing them",
+      async ({ models, stage, db, ask, subject, seed }) => {
+        const infer = models.infer.bind(models);
+        models.infer = (settings, input, signal) => {
+          assert.equal(settings, cfg.models!.fast);
+          assert.equal(input.kind, "turn", "Unexpected extra inference");
+          assert(models.totals.calls < 4, "Management call limit reached");
+          return infer(settings, input, signal);
+        };
+        try {
+          const discovery = await ask(
+            "I have a Claude session in ~/projects/sample. Can you use it?",
+          );
+          assert.deepEqual(discovery.plan.lookup, {
+            cwd: project,
+            adapter: "claude",
+          });
+          stage.save(discovery.x, {
+            kind: "status",
+            answer: "Stopped before discovery.",
+          });
+          console.log("Matched a scoped lookup");
+          subject.title = "Parser review";
+          seed();
+          for (const [text, operation] of [
+            [
+              "Rename the Parser review conversation to Export checks",
+              "rename",
+            ],
+            [
+              "Detach the Parser review conversation from Aeolus and keep its history.",
+              "detach",
+            ],
+            [
+              "Delete the Parser review conversation from Aeolus only. Keep the native session.",
+              "delete",
+            ],
+          ]) {
+            const { plan, x } = await ask(text);
+            assert.equal(plan.management?.target.id, subject.id);
+            const change = plan.management!.change;
+            assert.equal(change.operation, operation);
+            if (change.operation === "rename")
+              assert.equal(change.title, "Export checks");
+            if (change.operation === "delete") assert(!change.includeNative);
+            stage.save(x, {
+              kind: "status",
+              answer: "Stopped before execution.",
+            });
+            console.log("Matched", operation);
+          }
+          assert.equal(models.totals.calls, 4);
+          assert.deepEqual(db.snapshot().subjects, [subject]);
+          assert.equal(db.active().length, 0);
+        } finally {
+          console.log(managementModel, models.totals);
+        }
+      },
+    );
+    return;
   }
   if (followUps) {
     check(

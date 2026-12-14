@@ -53,6 +53,13 @@ repeated correction. This mode stops at the first mismatch, rejects
 compression and allows at most four fast calls. Stop before native discovery
 and record the usage totals. The two modes run independently.
 
+For an independently approved session management check, run
+`pnpm test:fast --allow-live --management MODEL_ID` with the exact
+approved endpoint model ID. The runner makes at most four requests
+and stops at the first mismatch. It uses synthetic data, checks the
+lookup, rename, detach and local deletion proposals, and executes none
+of them. It cannot access personal session history.
+
 ## Terminal
 
 ```sh
