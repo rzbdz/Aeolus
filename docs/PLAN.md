@@ -45,6 +45,26 @@ inference from project work. The following tracks have different outcomes.
 
 A broader live comparison still requires [explicit approval](PROBES.md#console-provider-evaluation).
 
+## Task continuity proposal
+
+These phases describe the [proposed design](specs/11-task-continuity.md).
+Each phase has an observable exit condition. The current release limits
+above still apply.
+
+| Phase | Scope | Evidence required before proceeding |
+| --- | --- | --- |
+| 0 | Probe Claude Code and Codex CLI with disposable sessions | Identify observable events, input acknowledgement, resume errors, compaction signals and available usage counters for each client. Record gaps. |
+| 1 | Record subject work passively | Recover a partial turn after process loss. Distinguish reported conclusions, verified outcomes and unresolved operations without an extra model call. |
+| 2 | Keep native bindings and delivery cursors | Restore independent bindings after restart. Resume by default and replace only the affected session on a confirmed rotation condition. |
+| 3 | Build checkpoints and deltas locally | Reproduce the [four-stage trace](specs/11-task-continuity.md#four-stages-of-one-task), including the second return to Codex. Test missing receipts, evidence retrieval and interrupted writes. |
+| 4 | Select by priority at safe boundaries | Demonstrate failover, non-preemptive failback, stable ties and repeated transfers using fresh evidence. Keep one writer. |
+| 5 | Wait for quota and recover | Restart while waiting, cancel a pending wake-up and verify that a reset triggers a fresh check before any work starts. |
+
+Use the [test matrix](development/testing.md). Keep local fixtures in CI.
+Live provider comparisons require separate approval. Compare time to first
+useful action, repeated work and reported input, cache and output usage
+against the same task without a transfer. Record missing data as unknown.
+
 ## Possible extensions
 
 Future work may improve recovery diagnostics and parallel

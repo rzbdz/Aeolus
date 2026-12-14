@@ -80,6 +80,8 @@ the system and links to the component specifications. See the
 - [x] Keep existing subjects with their original architect when the default changes.
 - [x] Inspect [architect quota](docs/guide/cli.md#inspect-architect-quota) with `Space u`.
 - [x] Allow [automatic handoff](docs/guide/configuration.md#automatic-quota-handoff) after confirmed quota exhaustion.
+- [ ] Resume each architect's own session with [only the progress it missed](docs/specs/11-task-continuity.md#four-stages-of-one-task).
+- [ ] Return to a higher-priority architect at a safe boundary and wait for quota when all are exhausted.
 
 ### Parallel delegation
 

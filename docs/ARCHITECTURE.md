@@ -89,6 +89,15 @@ describes how the daemon keeps those steps separate.
 A tab is a client view. Closing it releases no workspace and cancels no run.
 A directory alone cannot distinguish two subjects in the same checkout.
 
+### Proposed task continuity
+
+The [continuity proposal](specs/11-task-continuity.md) keeps work history
+on the subject and a separate native session and delivery cursor for each
+architect. The daemon records observable work. The receiving architect
+interprets that evidence and continues the task. This leaves console
+history and executor sessions independent. See the [current execution
+policy](specs/06-execution-policy.md#session-rotation) for shipped behavior.
+
 ## Source map
 
 | Area | Responsibility | Reference |
