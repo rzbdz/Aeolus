@@ -83,8 +83,11 @@ requires tmux. Rebuild the debug binary before running them.
 - The pane test starts a separate tmux server on a temporary socket. It
   checks movement between three panes with each sidebar open and closed.
   A second server hosts a scripted busy client and the built terminal.
-  The test checks the pane location and requires fresh approval when the
-  client writes on exit. The router uses loopback responses.
+  One test checks the pane location and requires fresh manual approval
+  when the client writes on exit. Another sends the saved request by
+  reporting closure. A third repeats the lookup and asks a new question
+  while reporting closure. Both dispatch cases check the receipt, resumed
+  ID and exact input. The router uses loopback responses.
 
 ## Native MCP delegation
 

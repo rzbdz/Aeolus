@@ -42,8 +42,9 @@ a retained draft and cancellation.
 Run `node --test tests/{inbox,console-questions,interaction,session-clients,adoption,titles,visibility,removal}.test.ts`
 in a shell with brace expansion. Check terminal question delivery, pending
 items, title changes, detach, restoration and deletion in the PTY suite.
-The tmux suite checks discovery in a real pane with a scripted client
-and confirms adoption after that client closes.
+The tmux suite checks discovery in a real pane with a scripted client,
+manual confirmation and delivery of a saved request after reported
+closure. Verify that a second project does not redirect the request.
 Exercise [installed client resume and deletion](../PROBES.md#local-session-capabilities)
 separately. Keep the probe on disposable profiles and loopback responses.
 

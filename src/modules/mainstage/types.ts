@@ -10,6 +10,13 @@ export type Proposal =
       title?: string;
     }
   | { name: "find_sessions"; exchangeId: string; cwd: string; adapter?: string }
+  | {
+      name: "continue_adoption";
+      exchangeId: string;
+      clientClosed: boolean;
+      work: "none" | "saved" | "current";
+      taskText?: string;
+    }
   | { name: "direct"; text: string }
   | {
       name: "dispatch_to_subject";

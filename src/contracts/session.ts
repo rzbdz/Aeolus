@@ -52,8 +52,17 @@ export type Management = { type: "manage"; target: Target; change: Change };
 export type Removal =
   | { type: "reviewRemoval"; request: Confirmation }
   | { type: "remove"; request: Confirmation };
-export type SessionJob =
-  { type: "adopt"; candidate: Candidate } | Management | Removal;
+export type Adoption = {
+  type: "adopt";
+  candidate: Candidate;
+  // The discovery question is a console operation, never project work.
+  lookupId?: string;
+  // Original user exchange. Mixed messages select [start, end) in UTF-16
+  // code units. Older decisions and single-purpose requests use the full turn.
+  request?: string;
+  requestRange?: [number, number];
+};
+export type SessionJob = Adoption | Management | Removal;
 export type Confirmation = {
   type: "confirmChange";
   operation: Operation;
@@ -64,6 +73,6 @@ export type Confirmation = {
 };
 export type SessionDecision =
   | Confirmation
-  | Extract<SessionJob, { type: "adopt" }>
+  | Adoption
   | { type: "selectSession"; options: Candidate[] }
   | { type: "selectSubject"; options: Target[]; change: Change };

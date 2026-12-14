@@ -42,10 +42,15 @@ never acknowledges a message. Schema 5 imports current waiting and
 uncertain runs and each subject's latest failure where applicable.
 
 For a question, send the displayed `questionId` along with the answer.
-Choices refer to the original stored labels. A console confirmation
-requires `decision` set to `approve` or `decline` with its own question
+Choices refer to the original stored labels. The inbox endpoint requires
+`decision` set to `approve` or `decline` with the confirmation's question
 ID. Declining an ordinary console question closes it. Cancelling a run
 uses the run control endpoint. A model cannot submit a decision.
+
+A [report of client closure](12-session-management.md#discover-and-adopt)
+arrives as a new console exchange. The daemon rechecks the selected
+session before claiming the pending request. A successful claim retires
+the corresponding inbox items for all clients.
 
 ## Follow changes
 

@@ -1,4 +1,11 @@
-import type { Management } from "../../contracts/session.ts";
+import type { Adoption, Management } from "../../contracts/session.ts";
+import {
+  adoptionContext,
+  adoptionHint,
+  replyToAdoption,
+  selectionStatus,
+  type PendingAdoption,
+} from "./adoption.ts";
 import { chooseSubject } from "./management.ts";
 import { validTitle } from "./titles.ts";
 import type { Lookup, Attachment } from "../sessions/external.ts";
@@ -25,6 +32,9 @@ export type Plan = Pick<
   management?: Management;
   lookup?: Lookup;
   attachment?: Attachment;
+  adoption?: Adoption;
+  requestRange?: Adoption["requestRange"];
+  clarification?: string;
   consumes?: string;
   form?: Form;
   action?: Decision;
@@ -96,6 +106,8 @@ export class Router {
   active: Run[];
   questions: Run[];
   focus?: Topic;
+  readonly adoption?: PendingAdoption;
+  private readonly selecting: boolean;
   private readonly recent: Topic[];
   matches: Topic[];
   named: Topic[];
@@ -120,15 +132,28 @@ export class Router {
         ? p.id === x.respondingTo
         : p.status === "done" && p.kind !== "status",
     );
+    const { pending, selections } = adoptionContext(
+      this.previous,
+      x.respondingTo ? [] : db.all<Notice>("inbox"),
+    );
+    this.adoption = pending;
+    // The last external selection supersedes the earlier implicit focus
+    // without making an unconfirmed session a routable subject.
     const byId = new Map(this.topics.map((t) => [t.id, t]));
     const recent = new Set<Topic>();
+    let selecting = false;
     for (let i = this.previous.length - 1; i >= 0 && recent.size < 8; i--) {
       const p = this.previous[i];
+      if (selections.has(p.id)) {
+        selecting = !recent.size;
+        break;
+      }
       if (p.subject && ["dispatch", "answer", "managed"].includes(p.kind!)) {
         const t = byId.get(p.subject);
         if (t) recent.add(t);
       }
     }
+    this.selecting = selecting;
     this.recent = [...recent];
     this.focus = this.recent[0];
     this.text = x.text.trim();
@@ -181,6 +206,7 @@ export class Router {
     this.offered = new Set(visible.map(questionKey));
     if (current) this.offered.add(current.id);
     return JSON.stringify({
+      pendingAdoption: this.adoption && adoptionHint(this.adoption),
       reply:
         this.x.respondingTo && this.last
           ? {
@@ -336,6 +362,10 @@ export class Router {
     const { x, last } = this;
     if ("exchangeId" in proposal && proposal.exchangeId !== x.id)
       throw Error("Mismatched console exchange");
+    // Replaying the original lookup cannot replace a saved request, create
+    // another selection or become a project instruction on a routing error.
+    if (this.adoption?.lookup?.text.trim() === this.text)
+      return selectionStatus(this.adoption);
     switch (proposal.name) {
       case "direct":
         return { kind: "direct", answer: proposal.text };
@@ -403,6 +433,24 @@ export class Router {
         const named = this.adapters.filter((id) => word(request, id));
         const client = adapter ?? (named.length === 1 ? named[0] : undefined);
         return { lookup: { cwd: workspace(cwd).cwd, adapter: client } };
+      }
+      case "continue_adoption": {
+        const pending = this.adoption;
+        if (!pending) throw Error("No unique pending session.");
+        const cwd = pending.action.candidate.cwd;
+        const fits = (text: string) =>
+          pathEvidence(text) || namesWorkspace(text, cwd);
+        if (
+          this.named.length ||
+          !fits(x.text) ||
+          (proposal.work === "saved" &&
+            proposal.clientClosed &&
+            pending.unresolved &&
+            (!fits(pending.unresolved.text) ||
+              this.topics.some((t) => word(pending.unresolved!.text, t.id))))
+        )
+          throw Error("The request conflicts with the selected session.");
+        return replyToAdoption(pending, x, proposal);
       }
       case "ask_user": {
         const { name, exchangeId, ...question } = proposal;
@@ -489,6 +537,17 @@ export class Router {
           subject: resolvingProject ? prior.subject : subjectId,
         });
         const target = this.topics.find((t) => t.id === subjectId);
+        if (
+          this.selecting &&
+          !prior &&
+          !this.matches.length &&
+          pathEvidence(this.text)
+        )
+          return {
+            kind: "status",
+            answer:
+              "A session selection is pending in Space n. Close the original client before continuing. No work has started.",
+          };
         // A choice must satisfy both the original clarification and
         // the explicit IDs in this message. Titles alone are only hints.
         if (prior?.subject && prior.subject !== subjectId)

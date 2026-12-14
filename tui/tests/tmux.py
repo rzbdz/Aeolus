@@ -83,7 +83,7 @@ def test_handoff():
             os.close(master)
 
 
-def test_open_session():
+def test_open_session(mode="manual"):
     # A real terminal and pane with a scripted client and loopback router.
     node = shutil.which("node")
     with tempfile.TemporaryDirectory(prefix="aeolus-discover-", dir="/tmp") as tmp:
@@ -112,9 +112,20 @@ def test_open_session():
             message=dict(role="user", content="Earlier task"))))
         listing = home / "agents.json"
         stub = home / "claude"
-        stub.write_text(f"#!{sys.executable}\nimport sys\n"
-                        f"assert sys.argv[1:] == ['agents','--json','--cwd',{str(project)!r}]\n"
-                        f"print(open({str(listing)!r}).read())\n")
+        calls = home / "calls"
+        stub.write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1] == 'agents':
+    assert sys.argv[1:] == ['agents','--json','--cwd',{str(project)!r}]
+    print(open({str(listing)!r}).read())
+else:
+    msg = json.loads(sys.stdin.readline())
+    with open({str(calls)!r}, 'a') as output:
+        print(json.dumps([sys.argv, msg]), file=output)
+    uid = msg["uuid"]
+    print(json.dumps(dict(type="result", result="Details checked", user_message_uuids=[uid])))
+    print(json.dumps(dict(type="command_lifecycle", state="completed", command_uuid=uid)))
+""")
         stub.chmod(0o700)
         pid = run("-f", "/dev/null", "new-session", "-d", "-s", "sample",
                   "-c", str(project), "-x", "100", "-y", "32", "-P", "-F",
@@ -142,16 +153,40 @@ def test_open_session():
                 raise AssertionError((parts, text))
 
             expect("Press i to type", "●")
-            run("send-keys", "-t", ui, "-l", "iFind a Claude session in " + str(project))
-            run("send-keys", "-t", ui, "Enter")
+            def send(text):
+                run("send-keys", "-t", ui, "-l", "i" + text)
+                run("send-keys", "-t", ui, "Enter")
+
+            lookup = "Find a Claude session in " + str(project)
+            send(lookup)
             expect("Adopt this session?", "Busy", "sample:0.0", native)
-            run("send-keys", "-t", ui, "Space", "n", "Enter")
-            expect("Y approve", "Busy", "sample:0.0", native)
+            if mode == "mixed":
+                send(lookup)
+                expect("selected in Space n", "Close the other client first")
+                request = "How far along is the import?"
+                reply = request + " The other client has closed."
+            elif mode == "saved":
+                request = "Yes, that one. Check why the details do not expand."
+                send(request)
+                expect("Your request is saved", "sample:0.0", "Tell me when")
+                reply = "I have closed the other terminal."
+            else:
+                run("send-keys", "-t", ui, "Space", "n", "Enter")
+                expect("Y approve", "Busy", "sample:0.0", native)
+            assert not calls.exists()
             run("kill-window", "-t", "sample:0")
             with transcript.open("a") as stream:
                 stream.write("\n" + json.dumps(dict(
                     type="custom-title", sessionId=native, customTitle="Final title")))
             listing.write_text("[]")
+            if mode != "manual":
+                send(reply)
+                expect("Details checked", "Request · " + request)
+                [line] = calls.read_text().splitlines()
+                args, msg = json.loads(line)
+                assert args[args.index("--resume") + 1] == native
+                assert msg["message"]["content"] == request
+                return
             run("send-keys", "-t", ui, "Y")
             expect("Session changed", "Final title")
             run("send-keys", "-t", ui, "Space", "n", "Enter")
@@ -169,3 +204,5 @@ def test_open_session():
 if __name__ == "__main__":
     test_handoff()
     test_open_session()
+    test_open_session("saved")
+    test_open_session("mixed")

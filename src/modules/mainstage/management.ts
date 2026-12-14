@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Exchange, Subject, Store } from "../../core/db.ts";
 import { id } from "../../core/config.ts";
 import type {
+  Adoption,
   Candidate,
   Target,
   Change,
@@ -12,6 +13,7 @@ import type {
 import { withdraw, type Notice } from "../../core/inbox.ts";
 import type { Plan } from "./router.ts";
 import { answerText } from "../../contracts/question.ts";
+import { requestText } from "./compiler.ts";
 
 function updated(c: Candidate) {
   return new Date(c.updatedAt).toISOString().slice(0, 16) + "Z";
@@ -32,14 +34,31 @@ function describe(c: Candidate) {
   // Keep the whole ID even when two long display labels coincide.
   return label.slice(0, 120) + " · " + c.id;
 }
-export function confirmSession(c: Candidate, refreshed = false): Plan {
+export function confirmSession(
+  c: Candidate,
+  options: Pick<Adoption, "lookupId" | "requestRange"> & {
+    refreshed?: boolean;
+    request?: Exchange;
+  } = {},
+): Plan {
+  const { refreshed, lookupId, request, requestRange } = options;
   return {
     kind: "confirm",
-    action: { type: "adopt", candidate: c },
+    action: {
+      type: "adopt",
+      candidate: c,
+      lookupId,
+      request: request?.id,
+      requestRange,
+    },
     answer: [
       refreshed
         ? "Session changed. Review the updated session before adopting it."
-        : "Adopt this session?",
+        : request
+          ? c.activity
+            ? "Close the other client first. Your request is saved."
+            : "Adopt this session and send your request?"
+          : "Adopt this session?",
       [c.adapter, c.title].filter(Boolean).join(" · "),
       "Project   " + c.cwd,
       "Session   " + c.id,
@@ -47,15 +66,30 @@ export function confirmSession(c: Candidate, refreshed = false): Plan {
       ...(c.activity?.terminal ? ["Terminal  " + c.activity.terminal] : []),
       "Updated   " + updated(c),
       "",
-      c.activity
-        ? "Close the other client before confirming. Aeolus will check again."
-        : "Close any other client using this session first.",
-      "Aeolus will resume this session on your next message. No work starts now.",
+      ...(request
+        ? [
+            "Your request",
+            requestText(request.text, requestRange),
+            "",
+            c.activity
+              ? "Tell me when you have closed it. I will check again and send the saved request once. You can also approve here after closing it."
+              : "Close any other client first. Approving will resume this session and send the request above.",
+          ]
+        : [
+            c.activity
+              ? "Close the other client before confirming. Aeolus will check again. You can tell me what to do while you wait."
+              : "Close any other client using this session first.",
+            "Aeolus will resume this session on your next message. No work starts now.",
+          ]),
       "The fast model will receive a short excerpt to suggest a title.",
     ].join("\n"),
   };
 }
-export function discovered(options: Candidate[], unavailable: string[]): Plan {
+export function discovered(
+  options: Candidate[],
+  unavailable: string[],
+  lookupId: string,
+): Plan {
   const warning = unavailable.length
     ? "Unavailable: " + unavailable.join(", ") + ".\n"
     : "";
@@ -65,7 +99,7 @@ export function discovered(options: Candidate[], unavailable: string[]): Plan {
       answer: warning + "No eligible external sessions found.",
     };
   if (options.length === 1) {
-    const plan = confirmSession(options[0]);
+    const plan = confirmSession(options[0], { lookupId });
     plan.answer = warning + plan.answer;
     return plan;
   }
@@ -89,6 +123,7 @@ export function selectSession(
   const selection = answerText(item.form, body);
   return confirmSession(
     item.action.options[item.form!.choices.indexOf(selection)],
+    { lookupId: item.source },
   );
 }
 

@@ -1,6 +1,11 @@
 import { cleanFiles } from "../../core/cleanup.ts";
 import { claim, completeRemoval, prepareRemoval, release } from "./removal.ts";
-import type { Removal, SessionJob } from "../../contracts/session.ts";
+import {
+  SessionOccupied,
+  type Adoption,
+  type Removal,
+  type SessionJob,
+} from "../../contracts/session.ts";
 import { Architects } from "../architects/index.ts";
 import { attach, loadSelected, discover } from "../sessions/external.ts";
 import { Titles } from "./titles.ts";
@@ -15,6 +20,7 @@ import {
   changeVisibility,
 } from "./management.ts";
 import { answerText } from "../../contracts/question.ts";
+import { excerpt } from "../../contracts/work.ts";
 import { publish, withdraw, type Notice } from "../../core/inbox.ts";
 import { estimate, History } from "./context.ts";
 import type { Store } from "../../core/db.ts";
@@ -217,6 +223,49 @@ export class MainStage {
     }
     this.titles.tick(this.cfg.models?.fast);
   }
+  private async adopt(job: Adoption, afterClose: boolean): Promise<Plan> {
+    const request = job.request
+      ? this.db.get<Exchange>("exchanges", job.request)
+      : undefined;
+    const { lookupId, requestRange } = job;
+    const preview = { lookupId, request, requestRange };
+    try {
+      const attachment = await loadSelected(
+        this.db,
+        this.cfg,
+        this.architects,
+        this.lifetime.signal,
+        job.candidate,
+        afterClose,
+      );
+      if ("review" in attachment)
+        return confirmSession(attachment.review, {
+          ...preview,
+          refreshed: true,
+        });
+      return request
+        ? { kind: "dispatch", attachment, sources: [request.id], requestRange }
+        : { kind: "managed", attachment };
+    } catch (error) {
+      if (!(error instanceof SessionOccupied)) throw error;
+      return confirmSession(
+        { ...job.candidate, activity: error.activity },
+        preview,
+      );
+    }
+  }
+  private claims(x: Exchange, plan: Plan) {
+    const sources: string[] = [];
+    for (const source of [plan.consumes, plan.clarification]) {
+      if (!source || source === x.respondingTo) continue;
+      const pending = this.db.db
+        .prepare("SELECT 1 FROM inbox WHERE source=?")
+        .get(source);
+      if (!pending) throw Error("Request already accepted or dismissed.");
+      sources.push(source);
+    }
+    return sources;
+  }
   private async prepare(x: Exchange): Promise<Plan> {
     const signal = this.lifetime.signal;
     if (x.job?.type === "remove" || x.job?.type === "reviewRemoval")
@@ -228,19 +277,18 @@ export class MainStage {
         x.job,
         x.id,
       );
-    if (x.job?.type === "adopt") {
-      const attachment = await loadSelected(
-        this.db,
-        this.cfg,
-        this.architects,
-        signal,
-        x.job.candidate,
-      );
-      if ("review" in attachment)
-        return confirmSession(attachment.review, true);
-      return { kind: "managed", attachment };
-    }
+    if (x.job?.type === "adopt") return this.adopt(x.job, false);
     const plan: Plan = x.job ? { management: x.job } : await this.branch(x);
+    if (plan.adoption) {
+      // Don't open the selected session after a decline during inference.
+      this.claims(x, plan);
+      const { consumes, clarification } = plan;
+      return {
+        ...(await this.adopt(plan.adoption, true)),
+        consumes,
+        clarification,
+      };
+    }
     if (plan.management) {
       const { target, change } = plan.management;
       const s = currentTarget(this.db, target);
@@ -261,7 +309,7 @@ export class MainStage {
       signal,
       plan.lookup,
     );
-    return discovered(options, unavailable);
+    return discovered(options, unavailable, x.id);
   }
   async branch(x: Exchange): Promise<Plan> {
     const fast = this.cfg.models?.fast;
@@ -276,8 +324,16 @@ export class MainStage {
       x,
       router.previous,
       router.hints(),
+      !!router.adoption,
     );
-    const result = await infer(this.models, fast, x.text, x.id, history);
+    const result = await infer(
+      this.models,
+      fast,
+      x.text,
+      x.id,
+      history,
+      !!router.adoption,
+    );
     return router.resolve(result);
   }
   merge(exchangeId: string, plan: Plan) {
@@ -307,6 +363,9 @@ export class MainStage {
         plan.subject = subject.id;
         plan.answer = "Renamed · " + subject.title;
       }
+      // Consume the exact decisions from the routing snapshot. A concurrent
+      // decline, replacement or second reply invalidates the whole operation.
+      for (const source of this.claims(x, plan)) withdraw(db, source);
       if (plan.attachment) {
         const subject = attach(db, this.cfg, plan.attachment);
         plan.subject = subject.id;
@@ -314,13 +373,6 @@ export class MainStage {
           "Adopted · " +
           subject.title +
           " · Your next message will resume the original session.";
-      }
-      if (plan.consumes && plan.consumes !== x.respondingTo) {
-        const pending = db.db
-          .prepare("SELECT 1 FROM inbox WHERE source=?")
-          .get(plan.consumes);
-        if (!pending) throw Error("Request already accepted or dismissed.");
-        withdraw(db, plan.consumes);
       }
       if (
         plan.kind === "dispatch" ||
@@ -336,7 +388,13 @@ export class MainStage {
         const body =
           plan.kind === "dispatch"
             ? {
-                text: compile(db, plan.sources!, plan.prior, plan.refs),
+                text: compile(
+                  db,
+                  plan.sources!,
+                  plan.prior,
+                  plan.refs,
+                  plan.requestRange,
+                ),
                 ...(!plan.subject ? { cwd: plan.cwd, title: plan.title } : {}),
               }
             : plan.kind === "answer"
@@ -384,6 +442,8 @@ export class MainStage {
                   : "Dispatched · " +
                     db.subject(plan.subject!).title +
                     " · Press Enter to view";
+        if (plan.attachment)
+          plan.answer += "\n\nRequest · " + excerpt(body.text!, 160);
       }
       this.save(x, plan);
     });

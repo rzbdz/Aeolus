@@ -57,15 +57,29 @@ Can you use my existing Claude session in ~/projects/example?
    client reports active work. **Open** means the client still has the
    session open. When available, **Terminal** shows the tmux pane or
    terminal device so you can find the client.
-3. Let any work finish and close the other client. Press `Y` in the
-   confirmation dialog to adopt or `N` to decline. Aeolus checks again.
-   Some clients update their history on exit. If **Session changed**
-   appears with an updated confirmation, review it in `Space n` and
-   confirm again. This checks only the chosen ID and uses no extra
-   routing call. If the client is still open, close it and search again.
-4. Open the new subject and send your follow-up. This first request
-   resumes the selected ID. If it fails, check the original profile and
-   session before trying again.
+3. If that client is open, describe the work in the console. For example,
+   "Yes, that one. Check why the table stopped expanding after a refresh."
+   Look for **Your request is saved**. No work starts while you wait.
+   A new request for that session replaces the saved one. Check the
+   displayed text before continuing.
+4. Let the client finish and close it. **Reporting closure authorizes
+   Aeolus to resume the selected session and send your request.** Aeolus
+   rechecks the client first. If it is still open, the request stays
+   pending. Tell the console again after closing it.
+
+Asking again whether you can use the session leaves your saved work
+intact. Say "I closed it" to send that work. To change the request, you
+can say "I closed it. How far along is the import? Leave the files alone."
+Only the progress question and its constraint go to the project. Check
+**Request** under the dispatch receipt for a preview of what was sent.
+The conversation title may describe earlier work.
+
+You can also use `Space n` and Enter to review a pending decision. Press
+`Y` to adopt and send any displayed request, or `N` to decline. Approving
+without a saved request only adopts the session. Send your next message
+from the console or the subject. If **Session changed** appears, review
+the updated confirmation before approving. A failed first resume leaves
+the original binding intact.
 
 The search covers enabled clients in the requested directory. Include
 the client name to limit the search to one. Aeolus shows up to twelve

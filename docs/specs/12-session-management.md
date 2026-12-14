@@ -71,17 +71,50 @@ if the client is still open. Keep these details local to the search.
 A user can review an open session and close the other client before
 confirming. Aeolus never closes it for them.
 
-Even a single candidate requires consent. On confirmation, check client
-activity again along with native identity, profile, revision, workspace
-and ownership. Refuse an open session, a changed record or a competing
-claim. A client may append records on exit. If a previously open session
-closed with a new revision, offer that same ID for fresh confirmation.
-Discard the stale approval and the returned messages. Do not repeat the
-model request or broaden the search. Local client metadata cannot prove
-the absence of an external writer on another host.
+With one pending selection, the fast model can interpret a follow-up
+without receiving the native identifier. Retain the lookup exchange ID
+separately from the work request. Asking again about availability leaves
+the selection and any saved work intact. Reject a replay of the original
+lookup as project work even if inference proposes it.
 
-Confirmation creates one subject bound to the original native ID. It
-starts no project work. Retain only bounded visible conversation evidence,
+Bind new work to its console exchange ID. Replacing the request invalidates
+its previous approval prompt. Keep the latest request in the inbox across
+restarts and console compaction. Remind the user to close the client.
+Never poll, interrupt the client or start a worker while waiting.
+
+When the user reports closing that client, recheck the selected ID,
+profile, workspace, ownership and activity. Resolve which work to send
+before opening the native history.
+
+- A new project question or instruction in the same message takes
+  precedence. Validate a unique literal excerpt, excluding the closure
+  report. If the excerpt is missing, rewritten or ambiguous, ask for a
+  separate request. Never fall back to older work on a failed extraction.
+- A closure report alone can release the saved request. A single pending
+  project question can supply it when the model links that question to
+  the selection. Claim both notices together only when using that question.
+- An availability question or a reply with no work leaves the selection
+  available for review.
+
+If the client is still open, keep the request pending. Store an excerpt
+as a half-open range of UTF-16 code units in its original exchange.
+Previews, retries and dispatch use that same range. An absent range
+denotes the whole request, including on older records. A competing
+reply, decline or invalidation prevents delivery.
+
+A client may append records on exit. A fresh report of closure can
+accept growth of the same file. A replacement, truncation or revision
+change without growth requires review. Older previews lack a file
+fingerprint and depend on the verified native identity and update time.
+A revision change on the original manual confirmation still requires
+fresh review. Local metadata cannot prove the absence of an external
+writer on another host.
+
+Create one subject bound to the original native ID. With a request,
+enqueue the original user text in the same transaction. Never send the
+closure report as the task. Show a short preview of the sent request
+separately from the subject title. Manual confirmation without a saved request
+only adopts the session. Retain only bounded visible conversation evidence,
 excluding private reasoning, tool data and internal prompts. Keep it out of
 the global routing history. Resume that identity on the first request.
 Surface a failed first resume without silently substituting a fresh

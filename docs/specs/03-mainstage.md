@@ -51,6 +51,7 @@ of routing.
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
 | `manage_subject` | Resolve a label change against visible subjects. Require a literal new title or an explicit regeneration request. Bind detach, restore and delete to an addressed user confirmation. Require a second confirmation for the current native session. |
 | `find_sessions` | Validate the explicitly named project and optional adapter. Offer eligible sessions for confirmation without starting a run. |
+| `continue_adoption` | Report client closure and choose no work, saved work or current work independently for one [pending selection](12-session-management.md#discover-and-adopt). The daemon owns the recipient and validates the source text. |
 | `ask_user` | Ask a question with optional single or multiple selections and a custom answer. |
 | `answer_question` | Propose the original message as an answer to a visible question. Without a target show the explicit reply command. |
 | `cancel_run` | Show the cancellation command for each eligible run of the proposed subject. |
@@ -74,7 +75,10 @@ The daemon uses its bound directory even if the conversation spans several
 projects. Ask for clarification when the reference is ambiguous.
 
 To resolve conversational references, offer the most recent distinct
-subjects in user message order.
+subjects in user message order. An external session selection suspends
+the older implicit focus. It remains possible to address other projects
+explicitly while that decision is pending. A short reply cannot silently
+resume the older project.
 
 A reply to a project or subject clarification carries its exchange ID in
 `replyTo`. To supply a missing directory for earlier work, the reply must
@@ -92,9 +96,17 @@ available. The [inbox](12-session-management.md) also accepts addressed
 answers. A natural language proposal previews the original reply and its
 recipient for confirmation. The user can decline without closing the
 original question. The daemon checks
-the live question or run before committing. Natural language and tool
-arguments alone cannot approve work or cancel a run. Direct terminal
-actions and CLI commands use their existing control endpoints.
+the live question or run before committing. Other confirmations and
+cancellation still require their addressed controls.
+
+For a selected external session, the model reports whether the user says
+the other client has closed (`clientClosed`) separately from the request
+to send (`work`). An availability question stays in the console (`none`).
+A closure report alone can release earlier work (`saved`). A new project
+question or instruction takes precedence (`current`). When it accompanies
+closure, `taskText` must identify the complete request and its constraints
+as one unique excerpt of this turn. The daemon reads that span from the
+original message. It never uses a model paraphrase as input to the client.
 
 ## History
 
@@ -102,6 +114,8 @@ The console transcript retains full replies. Inference and compaction use
 the same smaller view of that transcript.
 
 - Keep console requests, direct Pi replies, exchange state and routing IDs.
+  When a later reply releases earlier work, link the dispatch to the
+  original request by turn number without repeating its contents.
   Leave local menus, status tables and dispatch receipts in the UI.
 - For a project result, keep the subject ID, run ID, state and an optional
   conclusion of at most 320 Unicode code points. A short reply can serve as
@@ -111,7 +125,10 @@ the same smaller view of that transcript.
   native session histories. Routing hints carry the focused ID,
   a pending clarification reference, up to eight matching candidate IDs
   and titles or eight recent subject IDs, and up to four relevant questions
-  clipped to 240 UTF-16 code units each.
+  clipped to 240 UTF-16 code units each. A pending adoption adds the
+  selection and lookup turn numbers, observed activity and at most 480
+  UTF-16 code units of saved or unresolved work.
+  Native IDs, client labels, terminals and private action payloads stay local.
 
 The context compiler can summarize a settled prefix of the conversation.
 It keeps recent exchanges and stops before unfinished work. Summary progress

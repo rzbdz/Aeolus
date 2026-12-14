@@ -93,6 +93,7 @@ export async function loadSelected(
   catalog: Architects,
   signal: AbortSignal,
   candidate: Candidate,
+  afterClose = false,
 ): Promise<Attachment | { review: Candidate }> {
   available(db, candidate);
   const { adapter, id, cwd, profile, revision } = candidate;
@@ -112,23 +113,32 @@ export async function loadSelected(
   )
     throw Error("Session changed or unavailable. Search again to review it.");
   if (selected.revision !== revision) {
-    // Closing an interactive client can append records. Never transfer the
-    // old approval or the newly loaded messages to the updated preview.
     if (!candidate.activity) throw Error("Session changed. Search again.");
     available(db, candidate);
-    const { title, updatedAt, revision: current } = selected;
-    return {
-      review: {
-        adapter,
-        id,
-        cwd,
-        key: candidate.key,
-        profile,
-        title,
-        updatedAt,
-        revision: current,
-      },
+    const { title, updatedAt, revision: current, backing } = selected;
+    const review: Candidate = {
+      adapter,
+      id,
+      cwd,
+      key: candidate.key,
+      profile,
+      title,
+      updatedAt,
+      revision: current,
+      backing,
     };
+    // Reporting closure explicitly selects the current state of this ID.
+    // Older previews only have the client identity and an update time.
+    // Only growth of the same file can skip an additional review.
+    if (
+      afterClose &&
+      updatedAt >= candidate.updatedAt &&
+      (!candidate.backing ||
+        (candidate.backing.id === backing?.id &&
+          backing.size > candidate.backing.size))
+    )
+      return { candidate: review, messages: selected.messages };
+    return { review };
   }
   return { candidate, messages: selected.messages };
 }

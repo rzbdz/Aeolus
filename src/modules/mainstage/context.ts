@@ -39,23 +39,32 @@ export class History {
       .get() as Summary;
   }
   snapshot(x: Exchange, previous: Exchange[], start: Summary) {
+    const turns = new Map(previous.map((p) => [p.id, p.seq]));
     const rows: Row[] = previous
       .filter((p) => p.seq > start.through && p.seq < x.seq)
-      .map(({ seq, text, answer, status, kind, subject, run }) => ({
-        seq,
-        event: false,
-        done: status === "done",
-        // Local status tables, dispatch receipts and clarification menus stay in the UI.
-        line: JSON.stringify({
+      .map(
+        ({ id, seq, text, answer, status, kind, subject, run, sources }) => ({
           seq,
-          text,
-          answer: kind === "direct" ? answer : undefined,
-          status,
-          kind,
-          subject,
-          run,
+          event: false,
+          done: status === "done",
+          // Local status tables, dispatch receipts and clarification menus stay in the UI.
+          line: JSON.stringify({
+            seq,
+            text,
+            answer: kind === "direct" ? answer : undefined,
+            status,
+            kind,
+            subject,
+            run,
+            // A later reply can release earlier work. Link to the user's
+            // original turn without copying its text or the decision payload.
+            requestTurn:
+              kind === "dispatch" && sources?.length && sources[0] !== id
+                ? turns.get(sources[0])
+                : undefined,
+          }),
         }),
-      }));
+      );
     // Events have an independent high-water mark: a late result can belong to
     // a run whose dispatch was already included in an older summary.
     // SQLite length() stops at an embedded NUL, so exclude such text explicitly.
@@ -91,8 +100,10 @@ export class History {
     x: Exchange,
     previous: Exchange[],
     hints: string,
+    adoption = false,
   ) {
-    const fixed = overhead(model) + estimate(x.text) + estimate(hints);
+    const frame = overhead(model, adoption);
+    const fixed = frame + estimate(x.text) + estimate(hints);
     const budget = model.contextWindow - model.maxTokens;
     if (fixed > budget)
       throw Error("Input exceeds the fast model context. Split the message.");
@@ -108,7 +119,7 @@ export class History {
       const history = [summary, ...rows.map((r) => r.line), hints]
         .filter(Boolean)
         .join("\n");
-      const used = overhead(model) + estimate(x.text) + estimate(history);
+      const used = frame + estimate(x.text) + estimate(history);
       if (used < model.threshold || !rows.length) {
         if (used > budget)
           throw Error("Insufficient context. Split the message.");
