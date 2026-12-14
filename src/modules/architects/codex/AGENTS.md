@@ -8,11 +8,12 @@ and approval policy never visible in the public trust documentation.
 - Use native steering for live follow-ups. Preserve uncertainty when the response is lost.
 - Invalidate obsolete delegation evidence when a later input is consumed.
 - Bind final text, failure and token observations to the correct turn.
+- Filter indexed thread queries by exact directory. Limit local writer checks to verified rollout paths. List active threads with their status. Hydrate only a selected thread after checking for activity.
 - Check instruction fingerprints on resume when delegation settings change.
 
 ## Verification
 
-Run `node --test tests/native.test.ts tests/daemon.test.ts tests/modules.test.ts`.
+Run `node --test tests/native.test.ts tests/daemon.test.ts tests/modules.test.ts tests/session-clients.test.ts`.
 Cover interleaved events, startup errors, late steering replies and daemon
 restart with an active turn. Verify only one writer starts.
 

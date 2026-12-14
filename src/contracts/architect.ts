@@ -1,3 +1,4 @@
+import type { SessionAccess } from "./session.ts";
 import type { Form } from "./question.ts";
 import type { Observation } from "./work.ts";
 import type { Quota } from "./quota.ts";
@@ -80,5 +81,6 @@ export interface ArchitectAdapter {
 }
 
 export interface ArchitectModule extends ArchitectAdapter {
+  sessions?: SessionAccess;
   readQuota(cfg: Config, signal: AbortSignal): Promise<Quota>;
 }

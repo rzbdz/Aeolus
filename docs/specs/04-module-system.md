@@ -102,6 +102,30 @@ Changed delegation rules rotate the thread at the next run boundary.
 Usage is the change in cumulative thread counters. Context occupancy uses
 the last model request. Rotation clears the baseline.
 
+## Local session discovery
+
+An architect can expose `sessions` with a profile fingerprint and scoped
+lookup. Omit the capability to decline discovery. The adapter receives
+one canonical project, an abort signal and optionally the selected native
+ID. Return stable IDs, display labels, update times and opaque revisions.
+Reject foreign projects, linked files and child sessions. Include observed
+client activity in listings. A missing activity field carries no guarantee
+of exclusive access. For a selected ID, recheck activity and refuse known
+writers before returning bounded visible messages.
+
+Claude Code matches project JSONL files with `claude agents --json --cwd`.
+Every listed client holds its session open, including idle clients. A
+matching local process can supply a terminal hint. An optional, filtered
+tmux query resolves unambiguous pane locations. Codex uses the App Server
+index with exact project and current-account filters. It marks reported
+active threads busy. Another App Server can report a running thread as
+`notLoaded`. When `lsof` is installed, one bounded lookup checks only the
+verified rollout paths for open writers. A writer marks a session open.
+With no known activity, the adapter also checks the selected thread with
+`thread/turns/list`. Each adapter considers up to 32 recent candidates.
+Lookup starts no model turns. See [local observations](../PROBES.md#local-session-capabilities)
+and [confirmation requirements](12-session-management.md#discover-and-adopt).
+
 ## Shared response protocol
 
 Ordinary result text ends a turn. For a long answer the architect can

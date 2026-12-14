@@ -1,0 +1,20 @@
+import type { Config } from "../core/config.ts";
+
+export type VisibleMessage = { role: "user" | "assistant"; text: string };
+export type NativeSession = {
+  id: string;
+  title: string;
+  updatedAt: number; // Unix milliseconds
+  revision: string;
+  // A local observation, never permission to resume or remove a session.
+  activity?: { status: "open" | "busy"; terminal?: string };
+  // Hydrate only the selected conversation, after consent.
+  messages?: VisibleMessage[];
+};
+export type SessionScope = { cfg: Config; cwd: string; signal: AbortSignal };
+export interface SessionAccess {
+  profile(): string;
+  // List occupied sessions too. For an explicit ID recheck activity
+  // and refuse an open client before loading any conversation evidence.
+  find(scope: SessionScope, session?: string): Promise<NativeSession[]>;
+}

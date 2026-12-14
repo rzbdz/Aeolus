@@ -7,6 +7,7 @@ This adapter runs project work with bypassPermissions.
 - Inject current policy once and preserve native tools.
 - Correlate follow-up receipts with the submitted command. A final reply alone cannot acknowledge an input.
 - Deduplicate usage and preserve the meaning of partial rate-limit events.
+- Check both directory and session IDs in local history. Treat project slugs as non-unique. List open clients and refuse a selected session while another client holds it. Terminal hints never authorize a resume.
 - Keep quota reads independent of starting a project turn.
 
 ## Verification

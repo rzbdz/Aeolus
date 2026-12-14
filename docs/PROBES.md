@@ -204,12 +204,17 @@ profile. Inspect the installed clients before changing session support.
   transcript carried the session ID and working directory on user and
   assistant records. A second print-mode request with `--resume` sent the
   original prompt and response to loopback. `claude agents --json --cwd`
-  omitted the finished print-mode session. `claude rm` can remove a
+  omitted the finished print-mode session. It listed an interactive
+  session both while idle and during a turn. Exiting that client appended
+  records and changed the transcript revision. `claude rm` can remove a
   worktree and `claude purge` targets project state. Neither command is a
   general single-transcript delete operation.
 - Codex CLI 0.177.3 accepted App Server `thread/list` with an exact
   `cwd`, `useStateDbOnly` and `includedThreadIds`. `thread/turns/list`
-  returned the synthetic user and assistant messages. `thread/delete`
+  returned the synthetic user and assistant messages. During a separate
+  `codex exec resume` request held open at loopback, a fresh App Server
+  reported `notLoaded` and an `interrupted` turn. The active process held
+  the rollout file open for writing until it exited. `thread/delete`
   accepted a single disposable thread ID. Generate the installed schema
   with `codex app-server generate-json-schema --out DIR` to check filters
   and request shapes.
