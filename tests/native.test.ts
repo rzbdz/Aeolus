@@ -482,6 +482,31 @@ test("an uncooperative foreground command is killed after the grace period", asy
   assert.equal(read(base + ".done").error, "cancelled");
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
+test("native helpers can drain after normal client exit without delegation", async (t) => {
+  const base = temp(t);
+  const kill = process.kill.bind(process);
+  let probes = 0;
+  t.mock.method(
+    process,
+    "kill",
+    (pid: number, signal: number | NodeJS.Signals) => {
+      if (pid === -read(base + ".pid").pid && signal === 0 && ++probes === 1)
+        return true;
+      return kill(pid, signal);
+    },
+  );
+  await runWorker(base, spec(), () => ({
+    live: false,
+    bin: process.execPath,
+    args: ["-e", 'console.log("report")'],
+    cancel: "SIGTERM",
+    input: () => "",
+    read: (line) => ({ type: "reply", outcome: { result: line } }),
+  }));
+  assert(probes >= 2);
+  assert.deepEqual(read(base + ".done"), { result: "report" });
+});
+
 test("a process group still visible at cancellation remains unconfirmed", async (t) => {
   const base = temp(t),
     worker = start(base, spec("block"));

@@ -269,9 +269,9 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   }
   if (timer && groupAlive()) signal("SIGKILL");
   clearTimeout(timer);
-  // A native MCP client can exit before its stdio server observes EOF.
-  // Retain the workspace until the entire process group has drained.
-  if (spec.tool && !stopped) {
+  // A client may exit just before its native helpers or MCP servers.
+  // Keep the workspace until they drain, even without a delegation tool.
+  if (!stopped) {
     for (let n = 0; n < 40 && groupAlive(); n++) await delay(50);
   }
   const alive = groupAlive();
