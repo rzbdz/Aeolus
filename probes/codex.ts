@@ -98,6 +98,7 @@ supports_websockets=false
     });
     let err = "";
     const receipts = new Map();
+    const consumed = new Set<string>();
     const follow = crypto.randomUUID();
     let result: Outcome | undefined;
     let reported = false;
@@ -108,6 +109,9 @@ supports_websockets=false
     steer = () => send(invocation.input(follow, "additional instruction"));
     child.stderr.on("data", (b) => (err += b));
     createInterface({ input: child.stdout }).on("line", (line) => {
+      const { method, params } = JSON.parse(line);
+      if (method === "item/completed" && params.item.type === "userMessage")
+        consumed.add(params.item.clientId);
       const event = invocation.read(line);
       if (event?.type === "quota")
         reported = event.quota.windows[0]?.usedPercent === 37;
@@ -121,8 +125,11 @@ supports_websockets=false
     assert.equal(code, 0, err);
     assert(result);
     assert(reported);
-    if (prompt === "initial prompt")
+    assert(consumed.has(initial));
+    if (prompt === "initial prompt") {
+      assert(consumed.has(follow));
       assert.equal(receipts.get(follow), "completed");
+    }
     assert.equal(result.result, "local response");
     assert(result.nativeSession);
     if (session) assert.equal(result.nativeSession, session);

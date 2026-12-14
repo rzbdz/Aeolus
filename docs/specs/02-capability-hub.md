@@ -23,7 +23,8 @@ projects. Clients and the daemon must agree on the state directory.
 | --- | --- | --- |
 | `architect.adapter` | `claude` | Registered adapter for a new subject |
 | `architect.enabled` | All registered adapters | Ordered IDs for usage checks and eligible architects, including the default |
-| `architect.autoHandoff` | `false` | Allow one [quota handoff](06-execution-policy.md#quota-handoff) per run |
+| `architect.autoHandoff` | `false` | Allow [quota and priority transfers](06-execution-policy.md#quota-handoff) |
+| `architect.priorities` | `medium` | Map enabled IDs to `high`, `medium` or `low` |
 | `architect.model` | Omitted | Optional model argument passed to the native CLI |
 | `modules.mainstage.enabled` | `true` | Start the console and model service |
 | `modules.quota.enabled` | `true` | Collect usage and permit quota checks |
@@ -31,8 +32,8 @@ projects. Clients and the daemon must agree on the state directory.
 | `models` | Omitted | Main console model settings |
 | `executors` | `{}` | Map of aliases to [executor settings](../guide/delegation.md) |
 | `timeoutMs` | 900000 | Worker attempt timeout in milliseconds |
-| `rotateAfterTurns` | 10 | Architect turn threshold for rotation |
-| `contextWindow` | 64000 | Estimated architect context capacity in tokens |
+| `rotateAfterTurns` | Ignored | Legacy positive integer accepted for compatibility |
+| `contextWindow` | 64000 | Window for outgoing architect input checks in tokens |
 
 Use positive integers for the three lifecycle settings. Unknown top-level
 fields are rejected. The architect context window and the console model

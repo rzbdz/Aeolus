@@ -3,7 +3,14 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { createServer } from "node:net";
-import { writeFileSync, renameSync, existsSync, chmodSync } from "node:fs";
+import { excerpt } from "../contracts/work.ts";
+import {
+  appendFileSync,
+  writeFileSync,
+  renameSync,
+  existsSync,
+  chmodSync,
+} from "node:fs";
 import {
   architect,
   type Spec,
@@ -54,9 +61,11 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     err = "",
     output = "";
   let lastOutput = 0;
+  let evidenceBytes = 0;
   let outcome: Outcome | undefined;
   let conflict = false;
   let limitRejected = false;
+  let windows: import("../contracts/quota.ts").Quota["windows"] = [];
   const replies: NonNullable<Outcome["replies"]> = [];
   let last: string[] = [];
   // These sets contain identifiers only. Input bytes go directly to the CLI.
@@ -163,8 +172,21 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     });
   }
   function handle(event: Update) {
+    if (event.type === "observation") {
+      const frame = { ...event.event, text: excerpt(event.event.text) };
+      const line = JSON.stringify(frame) + "\n";
+      evidenceBytes += Buffer.byteLength(line);
+      try {
+        appendFileSync(base + ".work", line, { mode: 0o600, flush: true });
+      } catch {
+        // Preserve the child and its receipts. The length in the final
+        // outcome makes a failed append visible during reconciliation.
+      }
+      return;
+    }
     if (event.type === "quota") {
       limitRejected = event.rejected === true;
+      if (event.quota.windows.length) windows = event.quota.windows;
       if (spec.trackQuota !== false) publish(".quota", event.quota);
       return;
     }
@@ -190,6 +212,15 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       // A refused follow-up must not terminate the active command.
       if (receipts[spec.commandId] === "rejected" && !pending()) closeInput();
     } else {
+      if (
+        event.outcome.resumeFailure &&
+        !receipts[spec.commandId] &&
+        !outcome &&
+        sent.size === 1
+      ) {
+        receipts[spec.commandId] = "rejected";
+        publish(".inputs", receipts);
+      }
       const ids =
         event.commandIds ??
         [...sent].filter(
@@ -255,7 +286,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
     publish(".inputs", receipts);
   }
   if (
-    spec.tool &&
+    spec.tool?.categories.length &&
     existsSync(spec.tool.file) &&
     outcome &&
     !outcome.error &&
@@ -313,10 +344,22 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
       publish(".quota", {
         state: "exhausted",
         checkedAt: Date.now(),
-        windows: [],
+        windows,
       });
     done.exhausted = true;
   }
+  if (
+    outcome?.resumeFailure &&
+    !unconfirmed &&
+    !stopped &&
+    spec.resume &&
+    receipts[spec.commandId] === "rejected" &&
+    sent.size === 1 &&
+    !evidenceBytes &&
+    !existsSync(base + ".work") &&
+    !existsSync(base + ".delegate")
+  )
+    done.resumeFailure = outcome.resumeFailure;
   if (last.length) done.commandIds = last;
   if (unconfirmed) done.unconfirmed = true;
   if (alive) done.issue = "process_alive";
@@ -326,6 +369,7 @@ export async function runWorker(base: string, spec: Spec, open = architect) {
   if (error && outcome?.result && outcome.result !== error && !spec.executor)
     replies.push({ commandIds: last, text: outcome.result });
   if (replies.length) done.replies = replies;
+  if (evidenceBytes) done.evidenceBytes = evidenceBytes;
   publish(".done", done);
 }
 

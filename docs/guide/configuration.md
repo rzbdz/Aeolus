@@ -37,10 +37,11 @@ in the configuration file and restart the daemon.
 
 The optional `enabled` list accepts registered adapter IDs in display order.
 Include the default adapter exactly once. Omitting the list enables all
-registered adapters. Changing the list leaves existing subjects attached
-to their original adapters.
+registered adapters. Disabling an adapter keeps its stored sessions but
+prevents new launches and quota checks for it.
 
-The console uses the configured default architect for new subjects. Each
+The console uses the configured default architect for new subjects unless
+automatic handoff selects a higher priority architect. Each
 subject records its architect and model. Changing the default or rotating
 a native session preserves that choice. Older subjects without a recorded
 model use the override only when their adapter matches the default.
@@ -166,9 +167,9 @@ The console uses `fast` exclusively. The `reasoning` role is reserved for
 future modules. [Pi executors](delegation.md#use-pi-coding-agent) have
 independent model settings and credentials in their own agent directories.
 
-The nested `contextWindow` controls the console model. Set the top-level
-`contextWindow` and `rotateAfterTurns` separately to adjust when the
-architect starts a new native session. See the [field reference](../specs/02-capability-hub.md)
+The nested `contextWindow` controls the console model. The top-level
+`contextWindow` limits outgoing architect input. Native clients manage their
+own conversation length. You can remove the legacy `rotateAfterTurns` setting. See the [field reference](../specs/02-capability-hub.md)
 for defaults and [session rotation](../specs/06-execution-policy.md#session-rotation)
 for the handoff rules.
 
@@ -219,28 +220,51 @@ before working with sensitive projects.
 
 ## Automatic quota handoff
 
-The default is off. To let a second architect continue a task when the
-first runs out of quota, sign in to both CLIs and merge this setting into
-`~/.config/aeolus/config.json`. Restart the daemon.
+Automatic transfer is off by default. Enable it only for providers that
+may access your projects and task history. Sign in to the selected CLIs,
+merge these settings into `~/.config/aeolus/config.json` and restart the
+daemon.
 
 ```json
 {
-  "architect": { "adapter": "claude", "autoHandoff": true }
+  "architect": {
+    "adapter": "claude",
+    "enabled": ["claude", "codex"],
+    "autoHandoff": true,
+    "priorities": { "claude": "high", "codex": "medium" }
+  }
 }
 ```
 
-A replacement must be listed in `architect.enabled` when configured.
-With only one enabled adapter, its tasks cannot transfer to another provider.
-Enable this only if both providers may access your projects. The receiving
-CLI runs with the [same account permissions](../ARCHITECTURE.md#trust-boundary)
-and receives the task, confirmed corrections,
-recent results and relevant prior context. It starts a new native session.
-Aeolus records the change in the same subject and keeps the replacement for
-follow-ups. Turning the option off stops future transfers.
+Use `high`, `medium` or `low`. Omitted priorities are `medium`. Equal
+priorities favor the current architect, then the order in `enabled`.
+Only enabled architects qualify. With the example above, confirmed Claude
+exhaustion can move active work to Codex. When Claude has quota again,
+Aeolus waits for the next request, answer or executor review. It resumes
+Claude with the changes since its own last confirmed input. Recovery
+does not interrupt an active worker, repeat an executor job or start
+inference on an idle subject.
+
+A receiver gets task context and the [same account permissions](../ARCHITECTURE.md#trust-boundary).
+Every transfer can incur input and inference costs. Turning the option off
+prevents new transfers. Stored bindings survive configuration changes.
 
 Check [quota availability](cli.md#inspect-architect-quota) with `Space u`.
-Aeolus requires a confirmed limit and an available replacement. It uses
-fresh native observations and checks only the idle replacement when its
-availability is unknown. Active architects supply their own events. If the
-replacement still has no confirmed availability, the transfer stops.
-Inspect the subject and workspace before retrying.
+Aeolus uses fresh evidence from active clients and checks idle candidates
+as needed. Unknown availability does not authorize a switch. A reset time
+schedules a check. Only a newer positive observation clears exhaustion,
+including after daemon restart.
+
+### When all architects are exhausted
+
+With automatic handoff enabled, a run waits for quota even if there is only
+one enabled architect. Aeolus checks again at a reported reset or after a
+minute when none was reported. An inconclusive check backs off to at most
+15 minutes. Waiting survives daemon restarts. No model turn starts just to
+check quota. Disabling automatic handoff or the quota module leaves existing
+waits paused until you enable them again or cancel the run.
+
+The status is `waiting_quota`. You can use `./bin/aeolus quota` to refresh
+idle clients or `./bin/aeolus cancel "$RUN_ID"` to stop waiting. If the
+[workspace check](../specs/09-workspaces.md#resuming-after-a-quota-wait)
+fails, review the project and answer the new question before work continues.

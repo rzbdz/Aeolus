@@ -581,7 +581,7 @@ function rpc(resume = true) {
     (e) => events.push(e),
   );
   const feed = (event: unknown) => cli.read(JSON.stringify(event));
-  const start = () => {
+  const start = (consumed = true) => {
     assert.equal(
       JSON.parse(cli.input(s.commandId, s.prompt)).method,
       "initialize",
@@ -591,6 +591,10 @@ function rpc(resume = true) {
     feed({ id: "thread", result: { thread: { id: s.session } } });
     assert.equal(sent.at(-1).params.input[0].text, s.prompt);
     feed({ id: "turn", result: { turn: { id: "active" } } });
+    if (consumed)
+      notify("item/completed", {
+        item: { type: "userMessage", clientId: s.commandId },
+      });
   };
   const notify = (method: string, values: any) =>
     feed({
@@ -704,6 +708,20 @@ test("Codex rejects startup errors and marks ambiguous steering for review", () 
     assert(reply?.type === "reply" && reply.outcome.unconfirmed);
     assert(!reply.commandIds?.includes("b"));
   }
+});
+test("Codex cannot confirm a handoff from a turn ID or an unrelated user item", () => {
+  const { start, notify, complete, events } = rpc();
+  start(false);
+  notify("item/completed", {
+    item: { type: "userMessage", clientId: "someone-else" },
+  });
+  notify("item/completed", {
+    item: { type: "agentMessage", text: "Finished" },
+  });
+  const result = complete();
+  assert(result?.type === "reply" && result.outcome.unconfirmed);
+  assert.deepEqual(result.commandIds, []);
+  assert.equal(events.at(-1).state, "unknown");
 });
 test("Codex reports the native failure after a partial usage update", () => {
   const { start, notify } = rpc();

@@ -1,3 +1,4 @@
+import { correction } from "../modules/sessions/work.ts";
 import { Architects } from "../modules/architects/index.ts";
 import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -26,6 +27,7 @@ function change(
 ) {
   if (status === input.status) return;
   db.put("inputs", { ...input, status, reason });
+  correction(db, { ...input, status });
   db.event("input." + status, input.id);
   if (status === "unknown" || status === "rejected") {
     db.entry(
@@ -106,6 +108,7 @@ export function append(
     db.put("runs", r);
   }
   db.put("inputs", input);
+  correction(db, input);
   db.entry(r.subject, "You", text, r.id, input.id);
   const live =
     r.status === "running" &&

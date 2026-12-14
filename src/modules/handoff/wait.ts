@@ -1,0 +1,79 @@
+import { id } from "../../core/config.ts";
+import type { Store, Subject, Run } from "../../core/db.ts";
+import { fingerprint } from "../recovery/workspace.ts";
+import { record } from "../sessions/work.ts";
+import type { Quotas } from "../quota/index.ts";
+
+export function pause(
+  db: Store,
+  s: Subject,
+  r: Run,
+  quotas: Quotas,
+  enabled: string[],
+) {
+  const due = Math.min(
+    ...enabled.map((name) => quotas.retryAt(name) ?? Infinity),
+  );
+  const checkAt = Number.isFinite(due) && due > Date.now() ? due : undefined;
+  if (r.quotaWait) {
+    if (r.quotaWait.checkAt !== checkAt) {
+      r.quotaWait.checkAt = checkAt;
+      db.put("runs", r);
+      db.event("run.quota_check_scheduled", r.id);
+    }
+    return;
+  }
+  const since = Date.now();
+  r.status = "waiting_quota";
+  r.quotaWait = { since, checkAt, workspace: fingerprint(s) };
+  r.progress = undefined;
+  db.put("runs", r);
+  const message =
+    "Waiting for architect quota. Work has stopped. You can cancel this run.";
+  db.entry(s.id, "Quota", message, r.id);
+  if (r.notify)
+    db.entry("main", s.title, message, r.id, undefined, undefined, {
+      status: r.status,
+    });
+  db.event("run.waiting_quota", r.id);
+}
+
+// A missing baseline cannot establish that an idle workspace is unchanged.
+// Ask through the ordinary question flow, preserving pending user wording.
+export function verify(db: Store, s: Subject, r: Run) {
+  if (!r.quotaWait) return true;
+  const wait = r.quotaWait;
+  r.quotaWait = undefined;
+  if (wait.workspace && fingerprint(s) === wait.workspace) {
+    db.event("run.quota_recovered", r.id);
+    return true;
+  }
+  if (r.answer || (!r.review && !r.continuation))
+    record(db, r, {
+      kind: r.answer ? "answer" : "request",
+      source: r.answer ? "answer:" + (r.answerId ??= id()) : "request:" + r.id,
+      origin: "user",
+      text: r.answer ?? r.text,
+      outcome: "pending",
+    });
+  r.status = "waiting";
+  r.handoffPending = undefined;
+  r.answer = r.answerId = undefined;
+  r.questionId = id();
+  r.question =
+    "The workspace changed or could not be verified during the quota wait. Check current changes and tell me how to continue, or cancel the run.";
+  record(db, r, {
+    origin: "daemon",
+    kind: "question",
+    source: "verify:" + r.questionId,
+    text: r.question,
+  });
+  db.put("runs", r);
+  db.entry(s.id, "Quota", r.question, r.id);
+  if (r.notify)
+    db.entry("main", s.title, r.question, r.id, undefined, undefined, {
+      status: r.status,
+    });
+  db.event("run.waiting", r.id);
+  return false;
+}

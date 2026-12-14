@@ -10,7 +10,7 @@ project work. Keep the directory and socket private.
 | GET path | Response |
 | --- | --- |
 | `/v1/health` | Daemon availability and startup version |
-| `/v1/quota?poll=1` | Shared automatic usage snapshot with a 60-second refresh interval per idle adapter |
+| `/v1/quota?poll=1` | Shared automatic usage snapshot with per-adapter reset and retry times |
 | `/v1/quota` | Architect availability and usage windows, without account identifiers |
 | `/v1/snapshot` | Current state and its event cursor |
 | `/v1/runs/:id` | A single run |
@@ -24,6 +24,11 @@ A snapshot includes `throughSeq`, exchanges, subjects, inputs, runs,
 transcript entries, the latest 30 events, and the `mainstage` availability
 flag. The `architects` array lists enabled adapter IDs. Snapshot runs omit the assignment policy. Treat all responses as
 private because they can include project text.
+
+A `waiting_quota` run includes `quotaWait.since` and an optional
+`quotaWait.checkAt` in Unix milliseconds. A scheduled check cannot establish
+availability. The UI event cursor is independent of subject work positions
+and native delivery receipts.
 
 ## Follow changes
 

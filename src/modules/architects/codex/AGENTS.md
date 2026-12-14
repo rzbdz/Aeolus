@@ -4,6 +4,7 @@ Own the App Server protocol for project work. Keep danger-full-access
 and approval policy never visible in the public trust documentation.
 
 - Scope events to the active thread and turn. Match replies to request IDs.
+- Require a matching completed user item for initial input and every accepted steer before confirming delivery.
 - Use native steering for live follow-ups. Preserve uncertainty when the response is lost.
 - Invalidate obsolete delegation evidence when a later input is consumed.
 - Bind final text, failure and token observations to the correct turn.

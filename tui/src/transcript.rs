@@ -151,6 +151,7 @@ pub fn stage(app: &App, width: usize) -> (Lines, Starts) {
             Some("interrupted") => Some("Interrupted"),
             Some("unknown" | "uncertain") => Some("Needs review"),
             Some("waiting") => Some("Waiting for reply"),
+            Some("waiting_quota") => Some("Waiting for quota"),
             _ => Some("◐ Running"),
         };
         if let Some(label) = state {
@@ -208,6 +209,7 @@ pub fn state(r: &Value) -> &str {
         Some("running") => "Running",
         Some("delegated") => "Delegating",
         Some("waiting") => "Waiting",
+        Some("waiting_quota") => "Waiting for quota",
         Some("completed") => "Completed",
         Some("failed") => "Failed",
         Some("cancelled") => "Cancelled",
@@ -228,7 +230,7 @@ pub fn elapsed(r: &Value) -> String {
         }
         matches!(
             r["status"].as_str(),
-            Some("running" | "waiting" | "delegated" | "queued")
+            Some("running" | "waiting" | "waiting_quota" | "delegated" | "queued")
         )
         .then_some(now)
     });
@@ -314,6 +316,16 @@ pub fn transcript(app: &App, id: &str, details: bool, width: usize) -> (Lines, S
                 )
                 .fg(MUTED),
             ));
+            if r["status"] == "waiting_quota" {
+                let check = r["quotaWait"]["checkAt"]
+                    .as_u64()
+                    .map(|at| {
+                        let seconds = at.saturating_sub(now_ms()).div_ceil(1000);
+                        format!("Next quota check in {seconds}s")
+                    })
+                    .unwrap_or_else(|| "Waiting for fresh quota evidence".into());
+                lines.push(Line::from(format!("   {check} · X to cancel").fg(WARN)));
+            }
             if r["reviewStartedAt"].is_number() {
                 lines.push(Line::from("   Architect review started".fg(MUTED)));
             }

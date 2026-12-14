@@ -27,6 +27,7 @@ and its inputs for execution and delivery outcomes. See the
 | --- | --- | --- |
 | `queued` | The dispatcher has work to start. | Wait for an available workspace. |
 | `running` | A worker attempt has been recorded. | Observe receipts, progress, and the final outcome. |
+| `waiting_quota` | All eligible architects exhausted their quota. The workspace is free. | Wait for fresh availability, refresh idle clients, or cancel. |
 | `waiting` | A question blocks further work. | Answer the current question or cancel. |
 | `delegated` | A child owns the next step. | Wait for the child report or cancel the parent. |
 | `uncertain` | The daemon cannot establish the outcome safely. | Check the process and workspace before resolving. |
@@ -45,7 +46,10 @@ It starts a detached worker in the subject directory and sends the invocation
 specification through stdin. The worker owns the child process lifecycle.
 It publishes process identities, progress, input states, and a final outcome
 under `workers/` in the state directory. It uses temporary files and rename
-so readers see complete records. Only the daemon updates the database.
+for atomic receipts and appends complete observation frames separately.
+The worker includes the expected byte count in its terminal result when
+it observed native evidence. Missing frames, a short file or an unreadable
+record leave a gap in the subject history. Only the daemon updates the database.
 
 Cancellation asks the worker to stop the process group. A result already
 published can win a race with cancellation. Cancellation prevents subsequent
@@ -82,3 +86,18 @@ because detached descendants may outlive either process.
 Run records can include an `issue` such as `worker_lost`, `launch_failed`,
 `process_alive`, `timeout`, `conflicting_reply`, or `delivery_unknown`.
 Use the run status to decide whether intervention is required.
+
+### Subject work records
+
+Schema 3 adds a private sequence of work records per subject. The daemon
+assigns positions in observation order, independently of UI event numbers.
+It stores input delivery state, attributed statements, tool identifiers,
+outcomes, job IDs and interruptions. Statements are claims. A tool start
+without its result leaves an open question about effects.
+
+The worker appends filtered observations to a private attempt file. The
+daemon commits complete frames and their byte offset together. Replay of
+a source ID cannot duplicate a record. A broken frame at termination leaves
+a gap. This path adds no inference and does not publish project evidence to
+the console. Treat the entire state directory as sensitive. Filtering
+common credentials cannot detect every secret in user or assistant prose.

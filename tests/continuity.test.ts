@@ -1,0 +1,580 @@
+import assert from "node:assert/strict";
+import { test, after, type TestContext } from "node:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Subject, Run } from "../src/core/db.ts";
+import { history, record } from "../src/modules/sessions/work.ts";
+import { delegationServer } from "../src/modules/delegation/mcp.ts";
+
+const root = mkdtempSync("/tmp/ae-packet-");
+process.env.AEOLUS_HOME = root;
+mkdirSync(root + "/workers");
+after(() => rmSync(root, { recursive: true, force: true }));
+const { Store } = await import("../src/core/db.ts");
+const { prepare, projected, select, advance, adopt } =
+  await import("../src/modules/sessions/index.ts");
+const { testDispatcher } = await import("./runtime.ts");
+const { config, id } = await import("../src/core/config.ts");
+
+function fixture(t: TestContext) {
+  const db = new Store();
+  t.after(() => {
+    db.db.exec("DELETE FROM owner");
+    db.db.close();
+  });
+  const s: Subject = {
+    id: id(),
+    cwd: root,
+    key: root,
+    title: "project",
+    adapter: "claude",
+    session: "C1",
+    resume: true,
+    turns: 1,
+    generation: "first",
+    through: 0,
+  };
+  db.create(s);
+  const r: Run = {
+    id: id(),
+    subject: s.id,
+    text: "Keep the public API unchanged",
+    attempt: id(),
+    status: "running",
+    session: s.session,
+  };
+  db.put("runs", r);
+  return { db, r, s };
+}
+test("each returning architect receives its own exact range including an unseen executor report", (t) => {
+  const { db, r, s } = fixture(t);
+  function work(n: number, owner = s.generation) {
+    record(db, r, {
+      kind: "finding",
+      origin: s.adapter,
+      source: "line" + n,
+      text: "finding #" + n,
+      owner,
+    });
+  }
+  function interrupted(n: number) {
+    record(db, r, {
+      kind: "interruption",
+      origin: s.adapter,
+      source: "q" + n,
+      outcome: "exhausted",
+      text: "Quota exhausted",
+    });
+    r.continuation = true;
+  }
+  record(db, r, {
+    kind: "request",
+    origin: "user",
+    source: "request:" + r.id,
+    text: r.text,
+    owner: s.generation,
+    outcome: "completed",
+  });
+  for (let n = 2; n <= 8; n++) work(n);
+  interrupted(9);
+  advance(db, s);
+  assert.equal(s.through, 8);
+  select(db, s, "codex", null);
+  const first = prepare(db, s, r, id(), 8000);
+  assert.equal(first.packet.mode, "checkpoint");
+  assert.deepEqual([first.packet.from, first.packet.through], [1, 9]);
+  assert.equal(first.prompt.split(r.text).length, 2);
+  assert.equal(s.through, 0);
+  s.session = "X1";
+  s.resume = true;
+  for (let n = 10; n <= 14; n++) work(n);
+  const report = "J7 verification exit 1";
+  record(
+    db,
+    { ...r, id: "J7", parent: r.id },
+    {
+      kind: "job",
+      origin: "executor",
+      source: "job-report",
+      operation: "J7",
+      outcome: "completed",
+      text: report,
+    },
+  );
+  advance(db, s, first.packet.through);
+  assert.equal(s.through, 14);
+  select(db, s, "claude", null);
+  assert.equal(s.session, "C1");
+  const review = prepare(
+    db,
+    s,
+    { ...r, review: report, child: "J7" },
+    id(),
+    8000,
+  );
+  assert.equal(review.packet.mode, "delta");
+  assert.deepEqual([review.packet.from, review.packet.through], [9, 15]);
+  assert.equal(review.prompt.split(report).length, 2);
+  assert.doesNotMatch(review.prompt, /finding #8/);
+  assert.match(review.prompt, /finding #14/);
+  for (let n = 16; n <= 20; n++) work(n);
+  interrupted(21);
+  advance(db, s, review.packet.through);
+  assert.equal(s.through, 20);
+  select(db, s, "codex", null);
+  assert.equal(s.session, "X1");
+  assert.equal(s.through, 14);
+  const back = prepare(db, s, r, id(), 8000);
+  assert.equal(back.packet.mode, "delta");
+  assert.deepEqual([back.packet.from, back.packet.through], [15, 21]);
+  assert.match(back.prompt, /J7 verification exit 1/);
+  assert.match(back.prompt, /finding #20/);
+  assert.doesNotMatch(back.prompt, /finding #14/);
+  assert.equal(history(db, s.id).length, 21);
+  advance(db, s, 15);
+  assert.equal(prepare(db, s, r, id(), 8000).packet.from, 16);
+  advance(db, s, back.packet.through);
+  assert.equal(s.through, 21);
+});
+
+test("bounded handoff pairs operations, labels omissions and keeps corrections in order", (t) => {
+  const { db, r, s } = fixture(t);
+  r.continuation = true;
+  const tool = (operation: string, outcome: string, text: string) =>
+    record(db, r, {
+      source: operation + outcome,
+      operation,
+      kind: "tool",
+      origin: "author",
+      outcome,
+      text,
+    });
+  for (let i = 0; i < 80; i++) {
+    tool("read" + i, "started", "Read src/a");
+    tool("read" + i, "succeeded", "Tool result");
+  }
+  tool("bad", "started", "Edit src/b");
+  tool("bad", "failed", "Tool result");
+  tool("open", "started", "Write src/c");
+  tool("unpaired", "succeeded", "commandExecution exit 0");
+  record(db, r, {
+    kind: "finding",
+    source: "huge",
+    origin: "author",
+    text: "A".repeat(8100),
+  });
+  for (const [text, outcome] of [
+    ["do it", "completed"],
+    ["stop now", "completed"],
+    ["do not copy", "rejected"],
+  ])
+    record(db, r, {
+      kind: "correction",
+      source: text,
+      origin: "user",
+      outcome,
+      text,
+    });
+  const { prompt, packet } = prepare(db, s, r, id(), 800);
+  assert(projected(prompt) < 800);
+  assert.match(prompt, /Edit src\/b → Tool result/);
+  assert.match(prompt, /unverified/);
+  assert.match(prompt, /Write src\/c/);
+  assert.match(prompt, /do it.*stop now/);
+  assert.equal(prompt.split("Read src/a").length, 2);
+  assert.doesNotMatch(prompt, /do not copy|AAAA/);
+  assert.match(prompt, /omitted, use read_work/);
+  assert(packet.references.length < packet.through);
+  assert.throws(() => prepare(db, s, r, id(), 20), /Split/);
+  assert.throws(() => prepare(db, s, r, id(), 130), /Split/);
+  assert.throws(
+    () => prepare(db, s, { ...r, answer: "z".repeat(900) }, id(), 200),
+    /Split/,
+  );
+});
+
+test("read_work is paginated and authorized by active attempt, subject and frozen range", async (t) => {
+  const { db, r, s } = fixture(t);
+  const attempt = r.attempt!;
+  record(db, r, {
+    kind: "finding",
+    origin: "author",
+    source: "e1",
+    text: "x".repeat(2048) + "tail",
+  });
+  record(
+    db,
+    { ...r, subject: "other" },
+    { kind: "finding", origin: "author", source: "e1", text: "private" },
+  );
+  const { packet } = prepare(
+    db,
+    s,
+    { ...r, continuation: true },
+    attempt,
+    5000,
+  );
+  db.put("attempts", { id: attempt, run: r.id, packet });
+  record(db, r, {
+    kind: "finding",
+    origin: "author",
+    source: "e2",
+    text: "late",
+  });
+  const tool = {
+    categories: [],
+    file: root + "/workers/" + attempt + ".delegate",
+    jobId: "none",
+    evidence: { subject: s.id, attempt },
+  };
+  const server = delegationServer(tool);
+  const client = new Client({ name: "test", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  await client.connect(b);
+  try {
+    assert.deepEqual(
+      (await client.listTools()).tools.map((v) => v.name),
+      ["read_work"],
+    );
+    const read = (details: Record<string, unknown> = {}) =>
+      client.callTool({
+        name: "read_work",
+        arguments: { position: 1, ...details },
+      });
+    const readPage = async (offset = 0) => {
+      const result = await read({ offset });
+      assert(Array.isArray(result.content));
+      return JSON.parse(result.content[0].text);
+    };
+    const page = await readPage();
+    assert.equal(page.text, "x".repeat(2048));
+    assert.equal(page.next, 2048);
+    assert.equal((await readPage(page.next)).text, "tail");
+    for (const bad of [
+      { subject: "other" },
+      { attempt: "other" },
+      { position: 2 },
+      { offset: -1 },
+      { position: 0 },
+    ])
+      assert((await read(bad)).isError);
+    db.put("runs", { ...r, cancel: true });
+    assert((await read()).isError);
+    db.put("runs", { ...r, attempt: "other" });
+    assert((await read()).isError);
+    db.put("runs", r);
+    db.put("subjects", { ...s, generation: "other" });
+    assert((await read()).isError);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("an interrupted packet cannot advance a generation or silently start a replacement", (t) => {
+  const { db, r, s } = fixture(t);
+  const dispatcher = testDispatcher(db, config());
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    started: 0,
+    generation: s.generation,
+    request: source,
+    packet,
+  });
+  const path = root + "/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "queued" }));
+  dispatcher.observe(r);
+  const lost = db.run(r.id);
+  assert.equal(lost.status, "uncertain");
+  assert.equal(db.subject(s.id).through, 0);
+  assert.equal(db.get<any>("attempts", attempt).packet.status, "unknown");
+  writeFileSync(path + ".done", JSON.stringify({ result: "no receipt" }));
+  dispatcher.observe(lost);
+  assert.equal(db.run(r.id).status, "uncertain");
+  assert.equal(db.run(r.id).issue, "delivery_unknown");
+  assert.equal(db.subject(s.id).through, 0);
+  assert.equal(db.subject(s.id).session, "C1");
+});
+
+test("legacy native history resumes with an explicit gap and excludes future input", (t) => {
+  const { db, r, s } = fixture(t);
+  delete s.generation;
+  s.seed = "obsolete checkpoint";
+  db.entry(s.id, "You", r.text, r.id);
+  db.entry(s.id, "Architect", "look at source", r.id);
+  db.entry("main", "You", "another project", r.id);
+  db.entry(s.id, "You", "missing", "no-such-run");
+  const next = db.run(db.enqueue(s, "next").runId);
+  db.enqueue(s, "future");
+  adopt(db, s);
+  assert.equal(s.session, "C1");
+  assert.equal(s.seed, undefined);
+  const { prompt, packet } = prepare(db, s, next, id(), 64000);
+  assert.equal(packet.mode, "checkpoint");
+  assert.match(prompt, /unverified/);
+  assert.match(prompt, /look at source/);
+  assert.equal(prompt.split("next").length, 2);
+  assert.doesNotMatch(prompt, /future|obsolete|missing|another project/);
+});
+
+test("an empty legacy review does not fabricate a work position or an extra packet", (t) => {
+  const { db, r, s } = fixture(t);
+  delete s.through;
+  const result = prepare(db, s, { ...r, review: "review only" }, id(), 800);
+  assert.equal(result.packet.through, 0);
+  assert.equal(result.packet.mode, "direct");
+  assert.match(result.prompt, /review only/);
+});
+
+test("an adapter without custom formatting still checks bare prompts and injected instructions", async (t) => {
+  const { db, r, s } = fixture(t);
+  s.key = s.cwd = mkdtempSync("/tmp/ae-work-");
+  t.after(() => rmSync(s.cwd, { recursive: true, force: true }));
+  db.put("subjects", s);
+  const { Architects } = await import("../src/modules/architects/index.ts");
+  const catalog = new Architects();
+  const original = catalog.get(s.adapter);
+  const d = testDispatcher(db, { ...config(), contextWindow: 100 });
+  t.mock.method(Architects.prototype, "get", () => ({
+    ...original,
+    instructions: undefined,
+  }));
+  assert.throws(
+    () => d.start({ ...r, text: "x".repeat(400) }, s),
+    /Input exceeds/,
+  );
+  d.collaboration = { prepare: () => "z".repeat(500), delegate() {} };
+  assert.throws(() => d.start(r, s), /Input exceeds/);
+});
+
+test("a launch interruption marks the persisted packet and its request unknown together", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  });
+  db.put("runs", { ...r, status: "queued", attempt: undefined });
+  t.mock.method(db, "active", () => [db.run(r.id)]);
+  t.mock.method(d, "start", () => {
+    db.put("runs", r);
+    throw Error("interrupted after persistence");
+  });
+  d.tick();
+  assert.equal(db.run(r.id).issue, "launch_failed");
+  assert.equal(db.get<any>("attempts", attempt).packet.status, "unknown");
+  assert.equal(history(db, s.id)[0].outcome, "unknown");
+  assert.equal(db.subject(s.id).through, 0);
+});
+
+test("a stale packet cannot credit another generation even if its command completed", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  const row = {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  };
+  db.put("attempts", { ...row, packet: { ...packet, generation: "old" } });
+  const path = root + "/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "completed" }));
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ result: "", unconfirmed: true }),
+  );
+  d.observe(r);
+  assert.equal(db.run(r.id).status, "running");
+  assert.equal(history(db, s.id)[0].outcome, "pending");
+  db.put("attempts", row);
+  d.observe(r);
+  assert.equal(db.run(r.id).status, "uncertain");
+  const [request] = history(db, s.id);
+  assert.equal(request.outcome, "unknown");
+  assert(!request.owner);
+  assert.equal(db.subject(s.id).through, 0);
+});
+
+test("a rejected answer keeps its identity and wording for an eligible replacement", (t) => {
+  const { db, r, s } = fixture(t);
+  const d = testDispatcher(db, config());
+  d.cfg.architect.autoHandoff = true;
+  r.question = "Which scope?";
+  r.answer = "Only the parser";
+  r.answerId = id();
+  db.put("runs", r);
+  const attempt = r.attempt!;
+  const { packet, source } = prepare(db, s, r, attempt, 5000);
+  db.put("attempts", {
+    id: attempt,
+    run: r.id,
+    generation: s.generation,
+    packet,
+    request: source,
+  });
+  const path = root + "/workers/" + attempt;
+  writeFileSync(path + ".inputs", JSON.stringify({ [attempt]: "rejected" }));
+  writeFileSync(
+    path + ".quota",
+    JSON.stringify({ state: "exhausted", checkedAt: Date.now(), windows: [] }),
+  );
+  writeFileSync(
+    path + ".done",
+    JSON.stringify({ error: "limit", result: "", exhausted: true }),
+  );
+  d.observe(r);
+  const queued = db.run(r.id);
+  assert(queued.handoffPending);
+  assert.equal(queued.answer, "Only the parser");
+  assert.equal(queued.answerId, r.answerId);
+  assert.equal(history(db, s.id)[0].outcome, "rejected");
+  select(db, s, "codex", null);
+  const next = prepare(db, s, queued, id(), 5000);
+  assert.equal(next.source, source);
+  assert.equal(history(db, s.id)[0].outcome, "pending");
+  assert.equal(next.prompt.split("Only the parser").length, 2);
+  assert.equal(history(db, s.id).filter((e) => e.kind === "answer").length, 1);
+});
+
+test("a large review uses the job records and leaves room for the current answer", async (t) => {
+  const { db, s, r } = fixture(t);
+  const { finish } = await import("../src/modules/sessions/index.ts");
+  const { collect } = await import("../src/modules/recovery/index.ts");
+  const child: Run = {
+    id: id(),
+    parent: r.id,
+    subject: r.subject,
+    text: "Test changes " + "x".repeat(12000),
+    category: "tests",
+    status: "running",
+  };
+  r.status = "delegated";
+  r.child = child.id;
+  db.put("runs", r);
+  record(db, child, {
+    kind: "job",
+    operation: child.id,
+    origin: "daemon",
+    source: "sent",
+    outcome: "queued",
+    text: child.text,
+  });
+  finish(
+    db,
+    child,
+    "completed",
+    "z".repeat(8500) + " token=fixture-pass final outcome",
+  );
+  collect(db, child);
+  const ready = db.run(r.id);
+  assert(!ready.review?.includes("fixture-pass"));
+  const { packet, prompt } = prepare(
+    db,
+    s,
+    { ...ready, answer: "Keep the public API intact" },
+    id(),
+    480,
+  );
+  assert.equal(packet.mode, "delta");
+  assert.deepEqual(packet.references, [1, 2]);
+  assert.match(prompt, /read_work for job .* at positions 1, 2/);
+  assert.match(prompt, /Keep the public API intact/);
+  assert.doesNotMatch(prompt, /xxx|zzz|fixture-pass/);
+  assert(projected(prompt) < 480);
+  const [task, result] = history(db, s.id);
+  assert.equal(task.text, child.text);
+  assert.match(result.text, /final outcome$/);
+  assert(!result.text.includes("fixture-pass"));
+  const short = prepare(
+    db,
+    s,
+    { ...ready, review: "report " + "x".repeat(1100) },
+    id(),
+    390,
+  );
+  assert.match(short.prompt, /read_work for job/);
+});
+
+test("an inline review preserves an answer and collapses duplicated assistant text", (t) => {
+  const { db, s, r } = fixture(t);
+  const review = { ...r, review: "check this", answer: "Use the latest tree" };
+  const direct = prepare(db, s, review, id(), 5000);
+  assert.equal(direct.packet.mode, "direct");
+  assert.match(direct.prompt, /check this/);
+  assert.match(direct.prompt, /Use the latest tree/);
+  for (const kind of ["report", "finding"] as const)
+    record(db, r, {
+      kind,
+      origin: "architect",
+      text: "Only one visible copy",
+      source: kind,
+    });
+  const delta = prepare(db, s, review, id(), 5000);
+  assert.equal(delta.packet.mode, "delta");
+  assert.match(delta.prompt, /check this/);
+  assert.match(delta.prompt, /Use the latest tree/);
+  assert.equal(delta.prompt.split("Only one visible copy").length, 2);
+});
+
+test("current user corrections outrank optional evidence even when the packet barely fits", (t) => {
+  const { db, s, r } = fixture(t);
+  record(db, r, {
+    kind: "correction",
+    origin: "user",
+    outcome: "completed",
+    source: "correction",
+    text: "Keep parser behavior",
+  });
+  const task = { ...r, continuation: true };
+  const room = projected(prepare(db, s, task, id(), 5000).prompt) + 5;
+  record(
+    db,
+    { ...r, id: id() },
+    {
+      kind: "request",
+      origin: "user",
+      outcome: "completed",
+      source: "old",
+      text: "Historical details",
+    },
+  );
+  const tight = prepare(db, s, task, id(), room);
+  assert.match(tight.prompt, /Keep parser behavior/);
+  assert.doesNotMatch(tight.prompt, /Historical details/);
+  assert.throws(() => prepare(db, s, task, id(), room - 5), /Split/);
+});
+
+test("upgrade scopes historical answers and preserves missing input as unknown", async (t) => {
+  const { db, r, s } = fixture(t);
+  delete s.generation;
+  const { earlierRoles } = await import("../src/core/db.ts");
+  const earlier = [...earlierRoles].find(([, label]) => label === "You")![0];
+  db.entry(s.id, earlier, r.text, r.id);
+  db.entry(s.id, "You", "Lost correction", r.id, "lost-input");
+  db.entry(s.id, "You", "Unverified answer", r.id, undefined, ["a"]);
+  db.entry(s.id, "Architect", "finished", r.id);
+  db.put("runs", { ...r, result: "finished" });
+  db.entry("unrelated", "You", "Private", r.id);
+  adopt(db, s);
+  const items = history(db, s.id);
+  assert.equal(items[0].source, "request:" + r.id);
+  assert.equal(items[1].outcome, "unknown");
+  assert.equal(items[2].kind, "answer");
+  assert.equal(items.filter((e) => e.text === "finished").length, 1);
+  assert(!items.some((e) => e.text === "Private"));
+  const { prompt } = prepare(db, s, r, id(), 5000);
+  assert.equal(prompt.split(r.text).length, 2);
+});

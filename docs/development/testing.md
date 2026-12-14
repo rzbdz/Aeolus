@@ -28,6 +28,15 @@ and behavior check, not a subscription call.
 4. Recheck after fixes. Compare failures with a clean baseline if the cause
    is uncertain. Do not silently exclude unstable tests or weaken assertions.
 
+## Continuity checks
+
+Run `node --test tests/work.test.ts tests/bindings.test.ts tests/continuity.test.ts tests/priority.test.ts tests/quota-wait.test.ts`
+for native evidence, restart, cursor gaps, repeated transfers and quota recovery.
+The local fixtures exercise both architects and a real stdio MCP process.
+Run the [native probes](../PROBES.md#continuity-observations) separately
+when client versions change. The PTY script also exercises a wait,
+a retained draft and cancellation.
+
 ## Continuous integration
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, pushes to main

@@ -68,9 +68,13 @@ line, `read(line)` returns an update or ignores an unrelated record.
 | `receipt` | A command ID and its queued, started, completed, rejected, or unknown state |
 | `session` | Native session identifier for recovery |
 | `quota` | Normalized observation and an optional explicit rejection flag |
+| `observation` | A filtered public statement, plan, operation or gap with a stable source ID |
 | `progress` | Informational text for the activity view |
 | `reply` | An outcome and any command IDs that can be attributed to it |
 
+Use `bind` to publish multiple observations for one native frame. Keep
+raw tool payloads and reasoning out of observations. Report a resume
+failure only for an explicit pre-turn refusal of the selected native ID.
 Keep ambiguous delivery explicit. A process exit alone cannot identify which
 of several outstanding commands it completed. Check [recovery](01-runtime-and-control.md#recovery)
 and [protocol tests](../PROBES.md) before enabling live input.

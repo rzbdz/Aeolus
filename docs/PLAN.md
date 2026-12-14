@@ -12,9 +12,9 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 - A local daemon, durable history, detached workers, and a terminal client
   that can disconnect while work continues.
 - Native Claude Code and Codex adapters with session resume and
-  manual or automatic rotation at a safe boundary.
+  manual rotation or replacement of incompatible and missing sessions.
 - Built-in modules for the console, quota tracking and delegation, with
-  opt-in handoff after verified exhaustion.
+  opt-in priority scheduling, handoff and quota waits.
 - Serial MCP delegation to Pi Coding Agent or a foreground command. The
   architect can review a result and request another handoff.
 - Independent project work where workspace keys do not conflict.
@@ -23,7 +23,7 @@ The [architecture](ARCHITECTURE.md) describes the implementation. The
 
 | Need | Current behavior |
 | --- | --- |
-| Change the architect during a task | The subject retains its adapter. Only [opt-in quota handoff](guide/configuration.md#automatic-quota-handoff) can change it after a confirmed limit. |
+| Change the architect during a task | [Opt-in transfers](guide/configuration.md#automatic-quota-handoff) require fresh evidence and a safe boundary. |
 | Edit the same checkout in parallel | Aeolus serializes writers with overlapping workspace keys. |
 | Run several delegated tasks for one parent | The parent hands off one task at a time. |
 | Add a new architect | Implement and register an adapter in the source tree. |
@@ -45,13 +45,12 @@ inference from project work. The following tracks have different outcomes.
 
 A broader live comparison still requires [explicit approval](PROBES.md#console-provider-evaluation).
 
-## Task continuity proposal
+## Task continuity
 
-These phases describe the [proposed design](specs/11-task-continuity.md).
-Each phase has an observable exit condition. The current release limits
-above still apply.
+These phases implement [subject continuity](specs/11-task-continuity.md).
+Use the listed checks when changing each part of the protocol.
 
-| Phase | Scope | Evidence required before proceeding |
+| Phase | Scope | Regression checks |
 | --- | --- | --- |
 | 0 | Probe Claude Code and Codex CLI with disposable sessions | Identify observable events, input acknowledgement, resume errors, compaction signals and available usage counters for each client. Record gaps. |
 | 1 | Record subject work passively | Recover a partial turn after process loss. Distinguish reported conclusions, verified outcomes and unresolved operations without an extra model call. |

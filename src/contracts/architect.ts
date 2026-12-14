@@ -1,9 +1,11 @@
+import type { Observation } from "./work.ts";
 import type { Quota } from "./quota.ts";
 import type { Config } from "../core/config.ts";
 import type { Run } from "../core/db.ts";
 
 export const summaryLimit = 320;
 export type DelegationTool = {
+  evidence?: { subject: string; attempt: string };
   file: string;
   categories: string[];
   jobId: string;
@@ -24,6 +26,9 @@ export type Spec = {
   previousUsage?: Record<string, number>;
 };
 export type Outcome = {
+  // UTF-8 byte length of native observation frames expected at worker exit.
+  evidenceBytes?: number;
+  resumeFailure?: "missing" | "incompatible";
   exhausted?: boolean;
   nativeSession?: string;
   totals?: Record<string, number>;
@@ -48,6 +53,7 @@ export type Outcome = {
 export type Receipt =
   "queued" | "started" | "completed" | "unknown" | "rejected";
 export type Update =
+  | { type: "observation"; event: Observation }
   | { type: "quota"; quota: Quota; rejected?: boolean }
   | { type: "receipt"; id: string; state: Receipt }
   | { type: "session"; id: string }
@@ -67,6 +73,7 @@ export interface ArchitectAdapter {
   id: string;
   capabilities: { liveAppend: boolean; resume: boolean };
   sessionKey?(instructions?: string, delegation?: boolean): string;
+  instructions?(instructions?: string, delegation?: boolean): string;
   open(spec: Spec): Invocation;
 }
 

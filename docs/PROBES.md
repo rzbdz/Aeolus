@@ -110,6 +110,36 @@ with live steering and resume against a local Responses API fixture. The
 probe uses an isolated home and checks instruction injection and incremental
 usage.
 
+### Continuity observations
+
+Run `node probes/continuity.ts` after both native probes. It starts each
+client in an empty home and tries to resume a random ID. The loopback
+server must receive zero requests. Recheck these signals on client upgrades.
+
+| Observation | Claude Code 2.1.310 | Codex CLI 0.177.3 |
+| --- | --- | --- |
+| Accepted input | Matching command UUID reaches started, then completed. A result can cover several UUIDs. | A turn ID acknowledges start. Completed userMessage items carry the initial and steered client IDs. A steer response alone cannot establish consumption. |
+| Visible work | Top-level assistant text and tool use, followed by a user tool result with the same operation ID. | Thread and turn scoped completed items with item IDs. |
+| Missing session | Zero-turn error result naming the missing session ID, exit 1. | Resume request error -32600 naming the missing rollout, exit 0. |
+| Usage | Per-result input and output, cache read and creation fields when supplied. | Thread totals and last turn counters. Calculate deltas from the same thread only. |
+
+The short fixtures did not establish a compaction signal. Neither client
+proves that earlier instructions survive compression or that a tool left
+the workspace unchanged. Synthetic usage cannot measure billing. Use
+the existing attempt-local stdio MCP transport for bounded evidence reads.
+Both clients already support it in the [delegation probes](#native-mcp-delegation).
+Keep evidence access independent of permission to delegate.
+
+Run `node probes/handoff.ts` with both CLIs installed. This offline check
+uses temporary homes, local model responses and scripted quota samples.
+It restarts the daemon between requests, compares a direct follow-up with
+a first transfer and two returns, and checks both native IDs. Each client
+reads the original wording once through `read_work` with delegation disabled.
+Five requests and two explicit tool follow-ups must produce seven model
+calls. The probe reports time to the first loopback request, the last user
+frame size and synthetic usage. These measurements cover client startup
+and transport. They cannot predict provider latency or token charges.
+
 ## Regression scenarios
 
 | Scenario | Expected behavior |

@@ -22,13 +22,18 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
   return log({type:"control_response",response:{request_id,subtype:"success",response}});
  }
  const input=message.content;
+ if(process.argv.includes("--resume") && fs.existsSync("missing-session")){
+  fs.writeFileSync("missing-session",session_id)
+  return log({type:"result",session_id,subtype:"error_during_execution",is_error:true,num_turns:0,errors:["No conversation found with session ID: "+session_id]})
+ }
  if(input==="quota-report")log({type:"rate_limit_event",rate_limit_info:{status:"allowed",utilization:0.12}})
  const state=state=>log({type:"command_lifecycle",state,command_uuid:uuid})
  if (input==="reject-answer") return state("rejected")
  state("queued")
  fs.appendFileSync("calls",JSON.stringify({input,session_id,secret:!!process.env.AEOLUS_TEST_SECRET,args:process.argv.slice(2)})+"\n")
  state("started")
- log({type:"assistant",message:{content:[{type:"tool_use",name:"read"}],usage:{input_tokens:20}}})
+ log({type:"assistant",message:{content:[{type:"tool_use",name:"read",id:"read-"+uuid}],usage:{input_tokens:20}}})
+ log({type:"user",message:{content:[{type:"tool_result",tool_use_id:"read-"+uuid}]}})
  if(input==="limited"||input==="network"||input.includes("double-limit")||input==="denied"){
  if(input!=="network")log({type:"rate_limit_event",rate_limit_info:{status:"rejected",errorCode:"credits_required"}})
  log({type:"result",is_error:true,uuid,result:"usage limit reached",user_message_uuids:[uuid]})

@@ -6,10 +6,15 @@ export type Subject = {
   title: string;
   cwd: string;
   key: string;
+  rotatePending?: boolean;
+  rotateTarget?: string;
+} & Binding;
+export type Binding = {
   adapter: string;
+  generation?: string;
+  through?: number;
   // Null records the native default. Older subjects lack this field.
   model?: string | null;
-  rotatePending?: boolean;
   session: string;
   resume: boolean;
   turns: number;
@@ -53,10 +58,16 @@ export type NativeInput = {
   reason?: string;
 };
 export type Run = {
+  generation?: string;
   handoffPending?: boolean;
+  exhaustedAt?: number;
+  quotaWait?: { since: number; checkAt?: number; workspace?: string };
+  continuation?: boolean;
+  answerId?: string;
   handoff?: {
     from: string;
     to: string;
+    reason?: "quota" | "priority";
     session: string;
     attempt?: string;
     at: number;
@@ -93,6 +104,7 @@ export type Run = {
   status:
     | "queued"
     | "running"
+    | "waiting_quota"
     | "delegated"
     | "completed"
     | "cancelled"
@@ -162,7 +174,7 @@ export class Store {
       const version = Number(
         this.db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 2) throw Error("Database created by a newer version");
+      if (version > 4) throw Error("Database created by a newer version");
       if (version < 2) {
         // The first schema used local profile names for a single native adapter.
         this.db.exec(`
@@ -172,6 +184,16 @@ export class Store {
        UPDATE runs SET body=json_set(body,'$.status','uncertain') WHERE json_extract(body,'$.status') IN ('queued','running','delegated');
        PRAGMA user_version=2;`);
       }
+      if (version < 3)
+        this.db.exec(`
+          CREATE TABLE work(subject TEXT NOT NULL, position INTEGER NOT NULL,
+            source TEXT NOT NULL, body TEXT NOT NULL,
+            PRIMARY KEY(subject,position), UNIQUE(subject,source));
+          PRAGMA user_version=3;`);
+      if (version < 4)
+        this.db.exec(`
+        CREATE TABLE quota_state(adapter TEXT PRIMARY KEY, body TEXT NOT NULL);
+        PRAGMA user_version=4;`);
     });
   }
   tx<T>(f: () => T): T {
@@ -256,7 +278,7 @@ export class Store {
     active = false,
   ): T[] {
     const where = active
-      ? " WHERE json_extract(body,'$.status') IN ('running','waiting','queued','uncertain','delegated')"
+      ? " WHERE json_extract(body,'$.status') IN ('running','waiting','waiting_quota','queued','uncertain','delegated')"
       : "";
     return this.db
       .prepare("SELECT body FROM " + table + where + " ORDER BY rowid")

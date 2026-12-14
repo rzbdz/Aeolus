@@ -1,3 +1,4 @@
+import { observations } from "../observations.ts";
 import { stdio } from "../../delegation/bridge.ts";
 import { codexQuota } from "./quota.ts";
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ const text = (value: string) => [{ type: "text", text: value }];
 
 export const codex: ArchitectAdapter = {
   id: "codex",
+  instructions: rules,
   capabilities: { liveAppend: true, resume: true },
   sessionKey(instructions, delegation) {
     return createHash("sha256")
@@ -28,6 +30,7 @@ export const codex: ArchitectAdapter = {
       turn = "",
       message = "";
     let usage: Outcome["usage"], context: number | undefined;
+    const work = observations();
     const totals = { ...spec.previousUsage };
     const consumed = new Set<string>(),
       awaiting = new Set<string>(),
@@ -37,7 +40,7 @@ export const codex: ArchitectAdapter = {
     function finish(outcome: Outcome, rejected = false): Update {
       phase = "done";
       for (const id of accepted) {
-        if (id !== spec.commandId && !consumed.has(id)) {
+        if (!rejected && !consumed.has(id)) {
           outcome.unconfirmed = true;
           emit({ type: "receipt", id, state: "unknown" });
         } else receipt(id, rejected ? "rejected" : "completed");
@@ -50,9 +53,7 @@ export const codex: ArchitectAdapter = {
       }
       return {
         type: "reply",
-        commandIds: rejected
-          ? []
-          : accepted.filter((id) => id === spec.commandId || consumed.has(id)),
+        commandIds: rejected ? [] : accepted.filter((id) => consumed.has(id)),
         outcome,
       };
     }
@@ -75,6 +76,7 @@ export const codex: ArchitectAdapter = {
       bind(send, notify) {
         write = send;
         emit = notify;
+        work.bind(notify);
       },
       input(id, prompt) {
         if (id === spec.commandId) return initialize();
@@ -116,7 +118,17 @@ export const codex: ArchitectAdapter = {
         if (e.id === phase && phase !== "active") {
           if (e.error)
             return finish(
-              { result: "", error: e.error.message || "Codex request failed" },
+              {
+                result: "",
+                error: e.error.message || "Codex request failed",
+                ...(phase === "thread" &&
+                spec.resume &&
+                e.error.code === -32600 &&
+                e.error.message ===
+                  "no rollout found for thread id " + spec.session
+                  ? { resumeFailure: "missing" as const }
+                  : {}),
+              },
               true,
             );
           if (phase === "init") {
@@ -205,6 +217,62 @@ export const codex: ArchitectAdapter = {
           });
         }
         if (p.turnId !== turn) return;
+        const item = p.item;
+        if (e.method === "turn/plan/updated" && Array.isArray(p.plan))
+          work.statement(
+            "plan",
+            turn,
+            p.plan
+              .map((step: any) => step?.step)
+              .filter((step: unknown) => typeof step === "string")
+              .join("\n"),
+          );
+        if (
+          e.method === "item/completed" &&
+          ["agentMessage", "plan"].includes(item?.type)
+        )
+          work.statement(
+            item.type === "plan" ? "plan" : "finding",
+            item.id,
+            item.text,
+          );
+        if (
+          ["item/started", "item/completed"].includes(e.method) &&
+          [
+            "commandExecution",
+            "fileChange",
+            "mcpToolCall",
+            "webSearch",
+            "dynamicToolCall",
+            "collabAgentToolCall",
+          ].includes(item?.type)
+        ) {
+          const code = Number.isSafeInteger(item.exitCode)
+            ? item.exitCode
+            : undefined;
+          const state =
+            e.method === "item/started"
+              ? "started"
+              : ["failed", "declined", "cancelled"].includes(item.status) ||
+                  (code !== undefined && code !== 0)
+                ? "failed"
+                : item.status === "completed" || code === 0
+                  ? "succeeded"
+                  : "unknown";
+          const paths = Array.isArray(item.changes)
+            ? item.changes
+                .map((c: any) => c?.path)
+                .filter((path: unknown) => typeof path === "string")
+                .join(", ")
+            : undefined;
+          work.tool(
+            item.id,
+            state,
+            item.type + (code === undefined ? "" : " exit " + code),
+            paths,
+            item.type !== "webSearch",
+          );
+        }
         if (e.method === "item/completed" && p.item?.type === "userMessage") {
           consumed.add(p.item.clientId);
           // Earlier instructions cannot authorize work after the user steers.

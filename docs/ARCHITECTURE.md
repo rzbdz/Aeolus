@@ -79,8 +79,10 @@ describes how the daemon keeps those steps separate.
 | Record | What it identifies | Lifetime |
 | --- | --- | --- |
 | Exchange | One message in the global console | Survives context compression |
-| Subject | A project conversation with a directory and adapter | Survives native session rotation |
-| Session | A native architect conversation | Changes on rotation |
+| Subject | A project conversation with a directory and architect bindings | Survives native session rotation |
+| Session | One architect’s native conversation in a subject | Preserved across transfers until that generation is replaced |
+| Work record | An observation, request, receipt or job result | Ordered within its subject |
+| Delivery | A frozen range for an attempt and native generation | Confirmed by native evidence |
 | Run | A request for project work, including a delegated child | Can span questions and review |
 | Attempt | One worker invocation | Ends with that invocation |
 | Input | One follow-up offered to a busy native process | Has its own delivery receipt |
@@ -89,21 +91,21 @@ describes how the daemon keeps those steps separate.
 A tab is a client view. Closing it releases no workspace and cancels no run.
 A directory alone cannot distinguish two subjects in the same checkout.
 
-### Proposed task continuity
+### Task continuity
 
-The [continuity proposal](specs/11-task-continuity.md) keeps work history
-on the subject and a separate native session and delivery cursor for each
-architect. The daemon records observable work. The receiving architect
-interprets that evidence and continues the task. This leaves console
-history and executor sessions independent. See the [current execution
-policy](specs/06-execution-policy.md#session-rotation) for shipped behavior.
+The [subject work history](specs/11-task-continuity.md) is independent
+of console history and executor sessions. A receiving architect resumes
+its own native conversation with the evidence it missed. The daemon
+builds this context locally and preserves gaps. The [execution policy](specs/06-execution-policy.md)
+selects a receiver at safe boundaries. With automatic handoff enabled,
+a run can wait for quota without holding a workspace.
 
 ## Source map
 
 | Area | Responsibility | Reference |
 | --- | --- | --- |
 | `src/bootstrap` | Dependency checks, service startup, and cleanup | [Module system](specs/04-module-system.md) |
-| `src/modules/sessions`, `src/modules/recovery` | Rotation, completion, and recovery | [Runtime and control](specs/01-runtime-and-control.md) |
+| `src/modules/sessions`, `src/modules/recovery` | Native bindings, work records, delivery cursors and recovery | [Task continuity](specs/11-task-continuity.md) |
 | `src/modules/quota`, `src/modules/handoff` | Usage observations and verified transfers | [Quota handoff](specs/06-execution-policy.md#quota-handoff) |
 | `src/core`, `src/control` | Storage, ownership, and scheduling | [Runtime and control](specs/01-runtime-and-control.md) |
 | `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |

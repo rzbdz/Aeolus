@@ -1,3 +1,4 @@
+import { observations } from "../observations.ts";
 import { stdio } from "../../delegation/bridge.ts";
 import { claudeQuota } from "./quota.ts";
 import type { ArchitectAdapter } from "../../../contracts/architect.ts";
@@ -11,6 +12,7 @@ const tokens = [
 ] as const;
 export const claude: ArchitectAdapter = {
   id: "claude",
+  instructions: rules,
   capabilities: { liveAppend: true, resume: true },
   open(spec) {
     const args = [
@@ -34,6 +36,8 @@ export const claude: ArchitectAdapter = {
         JSON.stringify({ mcpServers: { aeolus: stdio(spec.tool) } }),
       );
     if (spec.model) args.push("--model", spec.model);
+    const work = observations();
+    let active = false;
     const seen = new Set<string>();
     const totals: Record<string, number> = {};
     let context: number | undefined;
@@ -41,6 +45,9 @@ export const claude: ArchitectAdapter = {
       bin: "claude",
       args,
       cancel: "SIGTERM",
+      bind(_, notify) {
+        work.bind(notify);
+      },
       input(uuid, content) {
         return (
           JSON.stringify({
@@ -70,8 +77,37 @@ export const claude: ArchitectAdapter = {
         if (
           e.type === "command_lifecycle" &&
           ["queued", "started", "completed", "rejected"].includes(e.state)
-        )
+        ) {
+          active = true;
           return { type: "receipt", id: e.command_uuid, state: e.state };
+        }
+        if (e.type === "assistant" || e.type === "user") active = true;
+        if (!e.parent_tool_use_id && Array.isArray(e.message?.content)) {
+          for (const part of e.message.content) {
+            if (e.type === "assistant" && part?.type === "text")
+              work.statement("finding", e.uuid ?? e.message.id, part.text);
+            if (
+              e.type === "assistant" &&
+              part?.type === "tool_use" &&
+              typeof part.name === "string"
+            )
+              work.tool(
+                part.id,
+                "started",
+                part.name,
+                part.input?.file_path,
+                !["Read", "Grep", "Glob", "WebFetch", "WebSearch"].includes(
+                  part.name,
+                ),
+              );
+            if (e.type === "user" && part?.type === "tool_result")
+              work.tool(
+                part.tool_use_id,
+                part.is_error ? "failed" : "succeeded",
+                "Tool result",
+              );
+          }
+        }
         if (e.type === "assistant" && !e.parent_tool_use_id) {
           const u = e.message?.usage;
           if (Number.isFinite(u?.input_tokens))
@@ -97,6 +133,17 @@ export const claude: ArchitectAdapter = {
         for (const k of tokens)
           if (Number.isFinite(e.usage?.[k]))
             totals[k] = (totals[k] ?? 0) + e.usage[k];
+        const missing =
+          spec.resume &&
+          !active &&
+          e.session_id === spec.session &&
+          e.is_error === true &&
+          e.subtype === "error_during_execution" &&
+          e.num_turns === 0 &&
+          Array.isArray(e.errors) &&
+          e.errors.length === 1 &&
+          e.errors[0] ===
+            "No conversation found with session ID: " + spec.session;
         const text = typeof e.result === "string" ? e.result : "";
         const outcome = e.is_error
           ? {
@@ -117,6 +164,7 @@ export const claude: ArchitectAdapter = {
           commandIds,
           outcome: {
             ...outcome,
+            ...(missing ? { resumeFailure: "missing" as const } : {}),
             context,
             usage: Object.keys(totals).length ? { ...totals } : undefined,
           },
