@@ -13,7 +13,7 @@ For a request to use a separate native conversation, use
 A directory narrows a search. Only a confirmed native ID can identify
 the session to resume.
 
-The console sends both turns and summaries through the
+The console sends turns, summaries and titles through the
 [model service](10-model-providers.md). A shared set of strict schemas
 defines proposal tools and validates their returned arguments. The
 router still checks the current exchange and workspace before dispatch.
@@ -49,6 +49,7 @@ of routing.
 | --- | --- |
 | `dispatch_to_subject` | Validate the exchange ID and exactly one of `subjectId` or `newTopic`. Forward the original text. |
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
+| `manage_subject` | Resolve a label change against visible subjects. Require a literal new title or an explicit regeneration request. |
 | `find_sessions` | Validate the explicitly named project and optional adapter. Offer eligible sessions for confirmation without starting a run. |
 | `ask_user` | Ask a question with optional single or multiple selections and a custom answer. |
 | `answer_question` | Propose the original message as an answer to a visible question. Without a target show the explicit reply command. |

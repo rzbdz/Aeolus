@@ -25,6 +25,12 @@ export type Candidate = Omit<NativeSession, "messages"> & {
   cwd: string;
   key: string;
 };
-export type SessionJob = { type: "adopt"; candidate: Candidate };
+export type Change =
+  { operation: "rename"; title: string } | { operation: "regenerate" };
+export type Target = { id: string; revision: string };
+export type Management = { type: "manage"; target: Target; change: Change };
+export type SessionJob = { type: "adopt"; candidate: Candidate } | Management;
 export type SessionDecision =
-  SessionJob | { type: "selectSession"; options: Candidate[] };
+  | Extract<SessionJob, { type: "adopt" }>
+  | { type: "selectSession"; options: Candidate[] }
+  | { type: "selectSubject"; options: Target[]; change: Change };

@@ -1,6 +1,13 @@
 import type { Question } from "../../contracts/question.ts";
 export type { Exchange } from "../../core/db.ts";
 export type Proposal =
+  | {
+      name: "manage_subject";
+      operation: "rename" | "regenerate";
+      exchangeId: string;
+      subjectId?: string;
+      title?: string;
+    }
   | { name: "find_sessions"; exchangeId: string; cwd: string; adapter?: string }
   | { name: "direct"; text: string }
   | {

@@ -76,6 +76,26 @@ The original client retains its own history. Other native sessions stay
 outside `Space e`. Avoid using the same session from another client
 while it is managed. See [client requirements](../specs/04-module-system.md#local-session-discovery).
 
+## Name a conversation
+
+A new subject has a provisional label. After its first useful report
+Aeolus asks the fast model once for a short title. An adopted session
+with a visible answer is eligible as soon as you confirm adoption.
+The request uses a short sample of the goal and result. It has no tools
+or console history. If it fails, the existing label stays in place.
+
+Ask in the console to set a name or request another suggestion.
+
+```text
+Rename the current conversation to Parser investigation.
+Generate a better title for Parser investigation from its contents.
+```
+
+When several subjects match, select one in `Space n`. A manual title
+takes precedence over an earlier suggestion. Labels change only in
+Aeolus. The project, native session and draft stay associated with the
+same subject ID.
+
 ## Find a conversation
 
 | Keys | Use |

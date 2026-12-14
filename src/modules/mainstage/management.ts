@@ -1,4 +1,11 @@
-import type { Candidate } from "../../contracts/session.ts";
+import type { Subject, Store } from "../../core/db.ts";
+import { id } from "../../core/config.ts";
+import type {
+  Candidate,
+  Target,
+  Change,
+  Management,
+} from "../../contracts/session.ts";
 import type { Notice } from "../../core/inbox.ts";
 import type { Plan } from "./router.ts";
 import { answerText } from "../../contracts/question.ts";
@@ -80,4 +87,64 @@ export function selectSession(
   return confirmSession(
     item.action.options[item.form!.choices.indexOf(selection)],
   );
+}
+
+function target(s: Subject): Target {
+  return { id: s.id, revision: s.titleRevision ?? "" };
+}
+export function chooseSubject(options: Subject[], change: Change): Plan {
+  if (!options.length)
+    return { kind: "status", answer: "No matching subjects" };
+  if (options.length > 12)
+    throw Error("Narrow the selection with a title, directory or subject ID.");
+  if (options.length === 1)
+    return {
+      management: { type: "manage", target: target(options[0]), change },
+    };
+  return {
+    kind: "choose",
+    answer:
+      "Select a conversation to " +
+      change.operation +
+      (change.operation === "rename" ? " to " + change.title : "") +
+      ".",
+    form: {
+      choices: options.map((s) =>
+        [s.title, s.adapter, s.cwd, s.id].join(" · "),
+      ),
+    },
+    action: { type: "selectSubject", options: options.map(target), change },
+  };
+}
+
+export function selectSubject(
+  item: Notice,
+  body: Record<string, unknown>,
+): Management {
+  if (item.action?.type !== "selectSubject" || body.decision !== undefined)
+    throw Error("Select a subject first");
+  const index = item.form!.choices.indexOf(answerText(item.form, body));
+  return {
+    type: "manage",
+    target: item.action.options[index],
+    change: item.action.change,
+  };
+}
+
+export function currentTarget(db: Store, t: Target) {
+  const s = db.subject(t.id);
+  if (target(s).revision !== t.revision)
+    throw Error("Conversation changed. Request the change again.");
+  return s;
+}
+
+export function rename(db: Store, job: Management, suggestion?: string) {
+  const s = currentTarget(db, job.target);
+  const change = job.change;
+  s.title = change.operation === "rename" ? change.title : suggestion!;
+  s.naming = change.operation === "rename" ? "manual" : "generated";
+  s.titleRevision = id();
+  db.put("subjects", s);
+  db.event("subject.renamed", s.id);
+  return s;
 }

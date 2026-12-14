@@ -144,6 +144,7 @@ test("every transport must satisfy the same console and summary schemas", async 
     "dispatch_to_subject",
     "find_sessions",
     "inbox_list",
+    "manage_subject",
     "subject_list",
     "subject_status",
   ]);

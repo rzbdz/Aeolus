@@ -103,6 +103,87 @@ test("automatic naming samples one goal and result without blocking dispatch or 
   assert.equal(f.requests.filter((r) => r.kind === "title").length, 1);
 });
 
+test("explicit title changes win over late automatic and requested suggestions", async (t) => {
+  const gates = [
+    Promise.withResolvers<Inference>(),
+    Promise.withResolvers<Inference>(),
+  ];
+  const s = subject();
+  s.naming = "ready";
+  let n = 0;
+  const f = consoleFixture(t, (request, exchangeId) => {
+    if (request.kind === "title")
+      return gates[n++]?.promise ?? { text: "New label" };
+    const title = request.text.split(" to ")[1];
+    return call("manage_subject", {
+      exchangeId,
+      subjectId: s.id,
+      operation: title ? "rename" : "regenerate",
+      title,
+    });
+  });
+  f.db.create(s);
+  f.db.entry(s.id, "You", "Title sample");
+  f.stage.tick();
+  await settle();
+  assert.equal(n, 1);
+  const regeneration = f.stage.accept("Regenerate the title for " + s.title);
+  f.stage.tick();
+  await settle();
+  assert.equal(n, 2);
+  const manual = await f.ask("Rename " + s.title + " to My work");
+  assert.equal(manual.kind, "managed", manual.answer);
+  assert.equal(manual.subject, s.id);
+  gates[0].resolve({ text: "Automatic" });
+  gates[1].resolve({ text: "Requested" });
+  assert.equal((await f.done(regeneration.exchangeId)).kind, "failed");
+  await settle();
+  assert.equal(f.db.subject(s.id).title, "My work");
+  assert.equal(f.db.subject(s.id).naming, "manual");
+  f.restart();
+  const accepted = await f.ask("Regenerate this title");
+  assert.equal(accepted.kind, "managed", accepted.answer);
+  assert.equal(f.db.subject(s.id).title, "New label");
+  assert.equal(f.db.subject(s.id).session, s.session);
+  assert.equal(
+    f.db.snapshot().entries.filter((e) => e.subject === s.id).length,
+    1,
+  );
+  assert.deepEqual(f.db.snapshot().runs, []);
+});
+
+test("ambiguous titles require the selected identity even if the model offers one", async (t) => {
+  const a = subject("Shared"),
+    b = subject("Shared");
+  const f = consoleFixture(t, (req, exchangeId) =>
+    call("manage_subject", {
+      exchangeId,
+      subjectId: req.text.includes("unknown") ? "unknown" : a.id,
+      operation: "rename",
+      title: "Notes",
+    }),
+  );
+  f.db.create(a);
+  f.db.create(b);
+  const q = await f.ask("Rename Shared to Notes");
+  assert.equal(q.kind, "choose", q.answer);
+  const item = f.db.snapshot().inbox[0];
+  assert.equal(item.form?.choices.length, 2);
+  assert.throws(() => f.answer(item, { decision: "approve" }), /Select/);
+  const receipt = f.answer(item, { choices: [1] });
+  const selected = await f.done(receipt.exchangeId!);
+  assert.equal(selected.subject, b.id);
+  assert.equal(f.db.subject(a.id).title, "Shared");
+  assert.equal(f.db.subject(b.id).title, "Notes");
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.ask("Rename " + a.id + " to Notes")).subject, a.id);
+  assert.equal(
+    (await f.ask("Rename an unknown subject to Notes")).kind,
+    "failed",
+  );
+  assert.equal((await f.ask("Rename this to a different name")).kind, "failed");
+});
+
 test("a failed or interrupted automatic title never starts a retry or a historical backfill", async (t) => {
   const f = consoleFixture(t, async (r) => {
     if (r.text.includes("Busy")) return new Promise<never>(() => {});
@@ -152,4 +233,52 @@ test("a failed or interrupted automatic title never starts a retry or a historic
     "a\u202Eb",
   ])
     assert(!validTitle(bad));
+});
+
+test("rename and regenerate require an eligible target, a bounded choice list and valid fields", async (t) => {
+  const f = consoleFixture(t, (req, exchangeId) =>
+    call("manage_subject", {
+      exchangeId,
+      operation: req.text.includes("extra") ? "regenerate" : "rename",
+      title: "Label",
+    }),
+  );
+  assert.equal((await f.ask("Rename to Label")).kind, "status");
+  for (let i = 0; i < 13; i++) f.db.create(subject());
+  assert.match((await f.ask("Rename to Label")).answer!, /Narrow/);
+  assert.match((await f.ask("Regenerate extra Label")).answer!, /exact/);
+  const other = subject("Release");
+  other.cwd = project + "/other";
+  f.db.create(other);
+  assert.equal(
+    (await f.ask("Rename /unknown/project to Label")).kind,
+    "failed",
+  );
+  assert.equal(
+    (await f.ask("Rename Release in " + project + " to Label")).kind,
+    "failed",
+  );
+  assert.equal(
+    (await f.ask("Rename " + other.cwd + " to Label")).subject,
+    other.id,
+  );
+});
+
+test("an explicit home-relative directory scopes a title change without touching the checkout", async (t) => {
+  const { homedir } = await import("node:os");
+  const f = consoleFixture(t, (_, exchangeId) =>
+    call("manage_subject", {
+      exchangeId,
+      operation: "rename",
+      title: "Client",
+    }),
+  );
+  const s = { ...subject(), cwd: homedir() + "/project" };
+  f.db.create(s);
+  f.db.create(subject());
+  assert.equal(
+    (await f.ask("Rename the subject in ~/project to Client")).subject,
+    s.id,
+  );
+  assert.equal(f.db.subject(s.id).title, "Client");
 });

@@ -2,7 +2,14 @@ import type { SessionJob } from "../../contracts/session.ts";
 import { Architects } from "../architects/index.ts";
 import { attach, loadSelected, discover } from "../sessions/external.ts";
 import { Titles } from "./titles.ts";
-import { confirmSession, discovered, selectSession } from "./management.ts";
+import {
+  confirmSession,
+  discovered,
+  selectSession,
+  selectSubject,
+  rename,
+  currentTarget,
+} from "./management.ts";
 import { answerText } from "../../contracts/question.ts";
 import { publish, withdraw, type Notice } from "../../core/inbox.ts";
 import { estimate, History } from "./context.ts";
@@ -97,6 +104,11 @@ export class MainStage {
       this.db.entry("main", "Console", "Declined.", item.source);
       return { exchangeId: item.source };
     }
+    if (item.action?.type === "selectSubject") {
+      const job = selectSubject(item, body);
+      withdraw(this.db, item.source);
+      return this.accept("Select a subject", undefined, job);
+    }
     if (item.action?.type === "selectSession") {
       const plan = selectSession(item, body);
       withdraw(this.db, item.source);
@@ -170,7 +182,7 @@ export class MainStage {
   }
   private async prepare(x: Exchange): Promise<Plan> {
     const signal = this.lifetime.signal;
-    if (x.job) {
+    if (x.job?.type === "adopt") {
       const attachment = await loadSelected(
         this.db,
         this.cfg,
@@ -182,7 +194,14 @@ export class MainStage {
         return confirmSession(attachment.review, true);
       return { kind: "managed", attachment };
     }
-    const plan = await this.branch(x);
+    const plan: Plan = x.job ? { management: x.job } : await this.branch(x);
+    if (plan.management) {
+      const { target, change } = plan.management;
+      const s = currentTarget(this.db, target);
+      if (change.operation === "regenerate")
+        plan.title = await this.titles.suggest(this.cfg.models!.fast!, s.id);
+      return plan;
+    }
     if (!plan.lookup) return plan;
     signal.throwIfAborted();
     const { options, unavailable } = await discover(
@@ -217,6 +236,12 @@ export class MainStage {
     db.tx(() => {
       const x = db.get<Exchange>("exchanges", exchangeId);
       if (x.status !== "running") return;
+      if (plan.management) {
+        const subject = rename(db, plan.management, plan.title);
+        plan.kind = "managed";
+        plan.subject = subject.id;
+        plan.answer = "Renamed · " + subject.title;
+      }
       if (plan.attachment) {
         const subject = attach(db, this.cfg, plan.attachment);
         plan.subject = subject.id;

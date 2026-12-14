@@ -1,3 +1,6 @@
+import type { Management } from "../../contracts/session.ts";
+import { chooseSubject } from "./management.ts";
+import { validTitle } from "./titles.ts";
 import type { Lookup, Attachment } from "../sessions/external.ts";
 import { parseQuestion, type Form } from "../../contracts/question.ts";
 import type { Notice, Decision } from "../../core/inbox.ts";
@@ -19,6 +22,7 @@ export type Plan = Pick<
   | "clarify"
   | "candidates"
 > & {
+  management?: Management;
   lookup?: Lookup;
   attachment?: Attachment;
   consumes?: string;
@@ -317,6 +321,50 @@ export class Router {
         return this.inspect(proposal.subjectId);
       case "inbox_list":
         return this.inspect(undefined, true);
+      case "manage_subject": {
+        const { operation, title, subjectId } = proposal;
+        if (
+          operation === "rename"
+            ? !title || !validTitle(title) || !this.text.includes(title)
+            : title !== undefined
+        )
+          throw Error("Specify the exact new title in your message.");
+        // The proposed new name is not evidence of the current target.
+        const at = title ? this.text.lastIndexOf(title) : -1;
+        const text = title
+          ? this.text.slice(0, at) + this.text.slice(at + title.length)
+          : this.text;
+        const labels = this.topics.filter((t) => word(text, t.title));
+        const paths = this.topics.filter(
+          (t) =>
+            pathEvidence(text, t.cwd) ||
+            (t.cwd.startsWith(homedir() + "/") &&
+              pathEvidence(text, "~" + t.cwd.slice(homedir().length))),
+        );
+        const ids = this.topics.filter((t) => word(text, t.id));
+        const identified = ids.length ? ids : labels;
+        const hasPath = !pathEvidence(text);
+        const matches = !hasPath
+          ? identified
+          : identified.length
+            ? identified.filter((t) => paths.includes(t))
+            : paths;
+        if (hasPath && !matches.length)
+          throw Error("No matching conversation in that project.");
+        const options = matches.length
+          ? matches
+          : subjectId && subjectId === this.focus?.id
+            ? [this.focus]
+            : this.topics;
+        if (subjectId && !options.some((t) => t.id === subjectId))
+          throw Error(
+            "Unknown or conflicting subject. Specify its title or ID.",
+          );
+        return chooseSubject(
+          options,
+          operation === "rename" ? { operation, title: title! } : { operation },
+        );
+      }
       case "find_sessions": {
         const { cwd, adapter } = proposal;
         const request = x.text.replace(cwd, " ");
