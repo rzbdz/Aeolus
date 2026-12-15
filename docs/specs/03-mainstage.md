@@ -76,15 +76,20 @@ projects. Ask for clarification when the reference is ambiguous.
 
 [Local retrieval](13-subject-retrieval.md) ranks topics from all visible
 subjects before limiting suggestions. A named directory narrows the search
-to that workspace. An explicit subject ID takes precedence. A literal title
+to that workspace. Remove only its verified span from the local query so
+adjacent topic words survive even without whitespace. Preserve the original
+request for delivery. An explicit subject ID takes precedence. A literal title
 is a hint. Keep recent subject IDs in user message order for references such
 as "the previous one". The model can return to older work by selecting a
-retrieved subject outside this recent set. Do not give it access to extra
-pending questions merely because a subject was retrieved.
+retrieved subject outside this recent set. A topic match or shared
+directory alone does not expose another subject's pending questions.
 
-Offer a choice if several conversations fit. An addressed selection sends
-the original request without appending the menu's ID. When there are too
-many possible targets, ask for a more specific topic. A generated reference
+Offer a choice if several conversations fit. If a directory contains more
+subjects than fit in the shortlist, require a distinguishing clue before
+suggesting a recipient. Creation order carries no evidence of intent.
+An addressed selection sends the original request without appending the
+menu's ID. When there are too many possible targets, ask for a more
+specific topic. A generated reference
 must occur in the user's own request. Recheck visibility and manual title
 revisions before sending a search hint, publishing choices or dispatching
 the request.

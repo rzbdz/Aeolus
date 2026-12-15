@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { call, consoleFixture, project } from "./console-fixture.ts";
 import type { Subject, Exchange, Store } from "../src/core/db.ts";
@@ -41,6 +42,7 @@ const hints = (input: ModelRequest) =>
   JSON.parse(input.history.split("\n").at(-1)!) as {
     candidates: Candidate[];
     recentSubjectIds?: string[];
+    questions?: { questionId: string }[];
     focus?: string;
   };
 const resume = (exchangeId: string, subjectId: string) =>
@@ -135,6 +137,33 @@ test("search ranks within the named directory before truncating a long same-proj
   assert(!f.requests[0].history.includes("/elsewhere"));
   assert.equal(f.db.run(x.run!).text, x.text);
 });
+
+for (const location of [project, "~/project"]) {
+  test(
+    "a shared directory keeps adjacent topic text for " + location,
+    async (t) => {
+      const home = process.env.HOME;
+      process.env.HOME = dirname(project);
+      t.after(() => {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
+      });
+      const f = consoleFixture(t, (req, id) => {
+        const target = hints(req).candidates[0];
+        return target
+          ? resume(id, target.subjectId)
+          : call("clarify_target", { exchangeId: id, field: "subject" });
+      });
+      for (let i = 0; i < 16; i++)
+        create(f.db, "Plan " + i, "Compare bicycle frames");
+      const target = create(f.db, "Calibration", "Check the QXR-793 actuator");
+      const query = location + ":QXR-793";
+      const x = await f.ask(query);
+      assert.equal(x.subject, target.id, x.answer);
+      assert.equal(f.db.run(x.run!).text, query);
+    },
+  );
+}
 
 test("matching topics offer an addressed choice, sending the request only to the selected subject", async (t) => {
   const f = consoleFixture(t, (_req, id) =>
@@ -363,4 +392,100 @@ test("a named project and a relevant subject within it survive older, unrelated 
   const view = hints(f.requests[0]);
   assert.equal(view.candidates[0].project, "project");
   assert(!view.candidates.find((c) => c.subjectId === other.id)?.project);
+});
+
+test("a bare directory with many conversations asks for a topic without choosing by insertion order", async (t) => {
+  const f = consoleFixture(t, (req, id) => {
+    const view = hints(req);
+    return req.text === project
+      ? call("clarify_target", { exchangeId: id, field: "subject" })
+      : resume(id, view.candidates[0].subjectId);
+  });
+  for (let n = 0; n < 22; n++)
+    create(f.db, "Detour " + n, "Check the monthly report");
+  const target = create(f.db, "Trial", "Measure the QXR-793 actuator");
+  const initial = await f.ask(project);
+  assert.deepEqual(hints(f.requests[0]).candidates, []);
+  assert.equal(initial.kind, "ask", initial.answer);
+  const notice = f.db.pendingNotices().find((i) => i.source === initial.id)!;
+  const reply = "Check the QXR-793 actuator again";
+  const x = await f.done(f.answer(notice, { text: reply }).exchangeId!);
+  assert.equal(x.subject, target.id, x.answer);
+  assert.equal(f.db.active().length, 1);
+  assert.equal(f.db.run(x.run!).text, project + "\n" + reply);
+});
+
+test("a topic or shared directory does not expose another subject's pending question", async (t) => {
+  const f = consoleFixture(t, () => ({ text: "ok" }));
+  const wanted = create(f.db, "Measurements", "Calibrate the anemometer");
+  create(f.db, "Observations", "Check the ventilation");
+  const { runId } = f.db.enqueue(wanted, "Inspect the wind readings");
+  const r = f.db.run(runId);
+  f.db.put("runs", {
+    ...r,
+    status: "waiting",
+    question: "Which calibration file?",
+    questionId: randomUUID(),
+  });
+  for (const query of [
+    "Calibrate the anemometer again",
+    "Recheck the anemometer in " + project,
+    "Revisit Measurements",
+  ]) {
+    await f.ask(query);
+    const view = hints(f.requests.at(-1)!);
+    assert(view.candidates.some((c) => c.subjectId === wanted.id));
+    assert.equal(view.questions?.length, query.includes(wanted.title) ? 1 : 0);
+  }
+  assert.equal(f.db.run(runId).status, "waiting");
+});
+
+test("recent IDs yield to the prompt limit and hidden IDs cannot fill an empty slot", async (t) => {
+  const f = consoleFixture(t, () => ({ text: "ok" }));
+  const { Router } = await import("../src/modules/mainstage/router.ts");
+  const first = create(f.db, "One", "An earlier topic");
+  const second = create(f.db, "Two", "Other work");
+  routed(f, first, "Work on the first");
+  routed(f, second, "Work on the second");
+  const x = f.db.get<Exchange>(
+    "exchanges",
+    f.stage.accept("Proceed").exchangeId,
+  );
+  const router = new Router(f.db, x);
+  const unknown = randomUUID();
+  const room = JSON.parse(
+    router.hints([{ subjectId: unknown, terms: ["hidden"] }], 0),
+  );
+  assert.deepEqual(room.candidates, []);
+  assert.equal(room.focus, second.id);
+  assert.equal(room.recentSubjectIds, undefined);
+  assert.equal(
+    router.resolve({
+      name: "dispatch_to_subject",
+      subjectId: first.id,
+      exchangeId: x.id,
+    }).kind,
+    "clarify",
+  );
+});
+
+test("a missing menu entry keeps its position without disclosing the hidden identifier", async (t) => {
+  const f = consoleFixture(t, () => ({ text: "ok" }));
+  const hidden = create(f.db, "Service", "Inspect the indoor unit");
+  const other = create(f.db, "Reserve", "Inspect the backup unit");
+  const key = f.stage.accept("Which unit needs a repair?").exchangeId;
+  f.stage.save(f.db.get<Exchange>("exchanges", key), {
+    kind: "clarify",
+    clarify: "subject",
+    answer: "Which unit?",
+    candidates: [hidden.id, other.id],
+    sources: [key],
+  });
+  // Simulate a restored ledger with an older menu and a hidden subject.
+  f.db.put("subjects", { ...hidden, detached: true });
+  await f.ask("Explain the second choice");
+  const view = JSON.parse(f.requests.at(-1)!.history.split("\n").at(-1)!);
+  assert.deepEqual(view.clarification.choices, [null, other.id]);
+  assert(!JSON.stringify(view).includes(hidden.id));
+  assert.equal(f.db.active().length, 0);
 });

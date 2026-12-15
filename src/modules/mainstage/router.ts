@@ -88,13 +88,13 @@ function pathEvidence(text: string, cwd?: string) {
   return !marker.test(before) && !marker.test(after);
 }
 
-function namesWorkspace(text: string, cwd: string) {
+function workspaceMention(text: string, cwd: string) {
+  if (pathEvidence(text, cwd)) return cwd;
   const home = homedir();
-  return (
-    pathEvidence(text, cwd) ||
-    (cwd.startsWith(home + "/") &&
-      pathEvidence(text, "~" + cwd.slice(home.length)))
-  );
+  if (cwd.startsWith(home + "/")) {
+    const alias = "~" + cwd.slice(home.length);
+    if (pathEvidence(text, alias)) return alias;
+  }
 }
 
 // A path somewhere in a new question is not permission to run an old task.
@@ -204,7 +204,7 @@ export class Router {
         );
     this.scoped = this.named.length
       ? this.named
-      : this.topics.filter((t) => namesWorkspace(this.evidence, t.cwd));
+      : this.topics.filter((t) => workspaceMention(this.evidence, t.cwd));
   }
   async suggest(
     ledger: TopicLedger,
@@ -228,7 +228,15 @@ export class Router {
     const all = ledger.snapshot(this.topics);
     const scope = new Set(this.scoped.map((s) => s.id));
     const eligible = scope.size ? all.filter((m) => scope.has(m.id)) : all;
-    const hits = await search.find(this.evidence, eligible, signal);
+    // Generic path redaction consumes text up to the next space. A known
+    // workspace gives us an exact boundary even in unspaced requests.
+    const location = scope.size
+      ? workspaceMention(this.evidence, this.scoped[0].cwd)
+      : undefined;
+    const query = location
+      ? this.evidence.replace(location, " ")
+      : this.evidence;
+    const hits = await search.find(query, eligible, signal);
     signal.throwIfAborted();
     return this.hints(hits, room);
   }
@@ -238,11 +246,12 @@ export class Router {
     const ranked = hits.flatMap((h) => byId.get(h.subjectId) ?? []);
     // Keep titles and term hints within the available window. Removing a
     // candidate from the prompt also removes it as a proposed recipient.
-    const pool = this.scoped.length
-      ? [...ranked, ...this.scoped]
-      : this.matches.length === 1
-        ? [...this.matches, ...ranked]
-        : [...ranked, ...this.matches];
+    const literal = this.matches.filter((t) => byId.has(t.id));
+    const pool =
+      literal.length === 1 ? [...literal, ...ranked] : [...ranked, ...literal];
+    // Only show an unranked directory listing when the whole set fits.
+    // Otherwise the first subjects created would look like topic matches.
+    if (this.scoped.length <= shortlist) pool.push(...this.scoped);
     const candidates = [...new Set(pool)].slice(0, shortlist);
     const details = new Map(hits.map((h) => [h.subjectId, h]));
     const recent = this.scoped.length ? [] : [...this.recent];
@@ -278,7 +287,8 @@ export class Router {
           candidates.some(
             (t) =>
               t.id === r.subject &&
-              (this.scoped.includes(t) || this.matches.includes(t)),
+              ((this.scoped.length === 1 && this.scoped[0] === t) ||
+                this.matches.includes(t)),
           ) ||
           word(this.text, questionKey(r)),
       )
@@ -500,7 +510,7 @@ export class Router {
           (t) => !!t.detached === (operation === "restore"),
         );
         const labels = topics.filter((t) => word(text, t.title));
-        const paths = topics.filter((t) => namesWorkspace(text, t.cwd));
+        const paths = topics.filter((t) => workspaceMention(text, t.cwd));
         const ids = topics.filter((t) => word(text, t.id));
         const identified = ids.length ? ids : labels;
         const hasPath = !pathEvidence(text);
@@ -544,7 +554,7 @@ export class Router {
         if (!pending) throw Error("No unique pending session.");
         const cwd = pending.action.candidate.cwd;
         const fits = (text: string) =>
-          pathEvidence(text) || namesWorkspace(text, cwd);
+          pathEvidence(text) || workspaceMention(text, cwd);
         if (
           this.named.length ||
           !fits(x.text) ||
@@ -667,7 +677,7 @@ export class Router {
           prior && !resolvingProject
             ? prior.text + "\n" + x.text
             : this.evidence;
-        const explicit = target && namesWorkspace(evidence, target.cwd);
+        const explicit = target && workspaceMention(evidence, target.cwd);
         if (
           subjectId &&
           (!target ||
