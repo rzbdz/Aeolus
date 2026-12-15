@@ -64,7 +64,7 @@ An explicit status query leaves the current subject in focus and never
 replays its report. The full report remains available in the transcript.
 
 Pi copies the workspace from the user's words into `newTopic.cwd` for a
-new task or `cwd` for a follow-up that names a directory. It can separate
+new task or `cwd` for a follow-up that explicitly names a workspace. It can separate
 a path from adjacent prose without requiring spaces. The daemon checks
 literal evidence, conflicting paths, [workspace eligibility](09-workspaces.md)
 and the existing subject's bound directory. A missing directory for new
@@ -73,6 +73,17 @@ cannot select a project. For an explicit request to start another task in
 the same project, `newTopic.sameProjectAs` references an offered subject.
 The daemon uses its bound directory even if the conversation spans several
 projects. Ask for clarification when the reference is ambiguous.
+
+Files, diagnostic output and quoted reports may mention paths outside
+the project. For an ordinary dispatch Pi can list up to 32 literal paths
+in `pathReferences`, each up to 1,024 UTF-16 code units. The daemon checks
+complete spans of the current message, including quotes around paths
+with spaces. It treats repeated references as one and excludes verified
+spans only when checking the workspace. It never opens referenced files
+during routing. A reference cannot cover a known project directory, supply
+a missing workspace or release a pending directory clarification. An
+unresolved conflict requires clarification. The architect receives the
+original text once, including paths and line numbers.
 
 [Local retrieval](13-subject-retrieval.md) ranks topics from all visible
 subjects before limiting suggestions. A named directory narrows the search

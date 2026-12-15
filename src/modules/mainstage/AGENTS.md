@@ -8,6 +8,7 @@ the project's final result.
 - Build history from preceding exchanges. Never invent a pending result or silently duplicate dependent work.
 - Use the fast role. Keep the console independent of its launch directory.
 - Let the model identify paths and intent. Validate proposed paths against user text and the filesystem. Avoid language-specific suffix lists.
+- Validate reference paths against current user text. Apply them only to the dispatch workspace check. Preserve complete messages and never treat a reference as a project or permission.
 - Require a standalone directory to release a pending project clarification. Exclude rejected replies from the instructions sent to an architect.
 - Use [local topic retrieval](../topics/AGENTS.md) for earlier work. Let the fast model choose among the offered subjects. Keep search hints out of compaction, worker input and management authorization.
 - Check visibility and explicit scope against the snapshot and current state. A semantic match must never offer an unrelated question, release a saved request or override a pending adoption.
@@ -23,7 +24,7 @@ the project's final result.
 
 ## Verification
 
-Run `node --test tests/stage-daemon.test.ts tests/fork.test.ts tests/daemon.test.ts tests/adoption.test.ts tests/semantic-routing.test.ts`.
+Run `node --test tests/path-references.test.ts tests/stage-daemon.test.ts tests/fork.test.ts tests/daemon.test.ts tests/adoption.test.ts tests/semantic-routing.test.ts`.
 Exercise reversed completion, a gap during compaction, a late report,
 ambiguous follow-ups, repeated lookups, work in the same turn as a closure
 report, adjacent path text and a restart. Inspect the next model input and

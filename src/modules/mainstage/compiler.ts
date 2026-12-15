@@ -55,7 +55,11 @@ export function compile(
       refs.some((r) => typeof r !== "string" || r.length > 200)
     )
       throw Error("Reference too long");
-    texts.push(data("refs", refs.join("\n")));
+    // A quoted path or link already travels with the untouched user input.
+    const extra = refs.filter(
+      (ref) => !texts.some((text) => text.includes(ref)),
+    );
+    if (extra.length) texts.push(data("refs", extra.join("\n")));
   }
   return texts.join("\n");
 }

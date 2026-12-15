@@ -27,6 +27,7 @@ export type Proposal =
       newTopic?: { title: string; cwd?: string; sameProjectAs?: string };
       includePriorAnswer?: boolean;
       refs?: string[];
+      pathReferences?: string[];
     }
   | {
       name: "answer_question";

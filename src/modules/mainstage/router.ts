@@ -19,7 +19,12 @@ import { validTitle } from "./titles.ts";
 import type { Lookup, Attachment } from "../sessions/external.ts";
 import { parseQuestion, type Form } from "../../contracts/question.ts";
 import type { Notice, Decision } from "../../core/inbox.ts";
-import { homedir } from "node:os";
+import {
+  directoryReply,
+  pathEvidence,
+  workspaceMention,
+  withoutReferences,
+} from "./paths.ts";
 import type { Store, Run, Subject } from "../../core/db.ts";
 import type { Exchange, Proposal } from "./types.ts";
 import { workspace } from "../../core/config.ts";
@@ -68,48 +73,6 @@ export type Plan = Pick<
   bindings?: Binding[];
   questionId?: string;
 };
-
-// Verify a proposed span without deriving a project name from prose.
-// A model may omit adjacent prose, but cannot substitute a parent, a
-// sibling, a URL fragment or one of several conflicting workspaces.
-function pathEvidence(text: string, cwd?: string) {
-  const marker = /(?:^|[^\w.:/~])(?:~|\.{1,2})?\//u;
-  if (!cwd) return !marker.test(text);
-  if (!(cwd.startsWith("/") || cwd.startsWith("~/"))) return false;
-  const offset = text.indexOf(cwd);
-  if (offset < 0) return false;
-  const before = text.slice(0, offset),
-    after = text.slice(offset + cwd.length);
-  const quote = before.at(-1);
-  if (quote && ['"', "'", "`", "“"].includes(quote)) {
-    if (after[0] !== (quote === "“" ? "”" : quote)) return false;
-  } else if (/[\w.:/~+-]$/.test(before) || /^[\w/~+-]|^\.[\w.]/.test(after))
-    return false;
-  return !marker.test(before) && !marker.test(after);
-}
-
-function workspaceMention(text: string, cwd: string) {
-  if (pathEvidence(text, cwd)) return cwd;
-  const home = homedir();
-  if (cwd.startsWith(home + "/")) {
-    const alias = "~" + cwd.slice(home.length);
-    if (pathEvidence(text, alias)) return alias;
-  }
-}
-
-// A path somewhere in a new question is not permission to run an old task.
-function directoryReply(text: string, cwd?: string) {
-  return (
-    !!cwd &&
-    [
-      cwd,
-      '"' + cwd + '"',
-      "'" + cwd + "'",
-      "`" + cwd + "`",
-      "“" + cwd + "”",
-    ].includes(text)
-  );
-}
 
 function questionKey(r: Run) {
   return r.questionId ?? r.id;
@@ -673,11 +636,6 @@ export class Router {
         if (this.named.some((t) => t.id !== selectedId))
           return this.ask("subject");
         const offered = this.recipients;
-        const evidence =
-          prior && !resolvingProject
-            ? prior.text + "\n" + x.text
-            : this.evidence;
-        const explicit = target && workspaceMention(evidence, target.cwd);
         if (
           subjectId &&
           (!target ||
@@ -687,6 +645,24 @@ export class Router {
             ))
         )
           return this.ask("subject");
+        // Only this turn can supply references. Never mask a path in an
+        // earlier request, or use references to authorize a saved task.
+        if (
+          proposal.pathReferences?.length &&
+          (resolvingProject || newTopic?.sameProjectAs)
+        )
+          return ask();
+        const current = withoutReferences(
+          x.text,
+          proposal.pathReferences,
+          this.topics,
+        );
+        if (current === undefined) return ask();
+        const evidence =
+          prior && !resolvingProject
+            ? prior.text + "\n" + current
+            : [...this.linked.map((p) => p.text), current].join("\n");
+        const explicit = target && workspaceMention(evidence, target.cwd);
         if (newTopic?.cwd && proposal.cwd && proposal.cwd !== newTopic.cwd)
           return ask();
         const cwd = newTopic?.cwd ?? proposal.cwd;
