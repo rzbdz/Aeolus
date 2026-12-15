@@ -91,6 +91,8 @@ supports_websockets=false
     for (const adapter of ["claude", "codex"]) {
       const before = requests.length;
       const original = "Test the " + adapter + " parser";
+      const direct = "Continue the investigation of the QVZ519 counter";
+      const followUp = "Check the QVZ519 counter again";
       if (adapter === "claude") await run("claude", "-p", original);
       else await run("codex", "exec", "--skip-git-repo-check", original);
       assert.equal(requests.length, before + 1);
@@ -114,6 +116,26 @@ supports_websockets=false
                 const exchangeId = /exchangeId=([\w-]+)/.exec(
                   request.system,
                 )![1];
+                if (request.text === followUp) {
+                  assert(!request.history.includes(direct));
+                  const hints = JSON.parse(request.history.split("\n").at(-1)!);
+                  const matches = hints.candidates.filter(
+                    (c: { terms?: string[] }) => c.terms?.includes("qvz519"),
+                  );
+                  assert.equal(matches.length, 1);
+                  return {
+                    model,
+                    output: {
+                      call: {
+                        name: "dispatch_to_subject",
+                        arguments: {
+                          exchangeId,
+                          subjectId: matches[0].subjectId,
+                        },
+                      },
+                    },
+                  };
+                }
                 if (request.text.startsWith("Delete "))
                   return {
                     model,
@@ -191,7 +213,7 @@ supports_websockets=false
         assert.equal(requests.length, before + 1);
         const { runId } = db.tx(() =>
           dispatcher.action("/v1/subjects/" + subject!.id + "/send", {
-            text: "Continue the investigation",
+            text: direct,
           }),
         );
         await until(
@@ -205,10 +227,32 @@ supports_websockets=false
         assert.equal(requests.length, before + 2);
         assert(requests.at(-1)!.includes(original));
         assert(requests.at(-1)!.includes("Synthetic finding " + (before + 1)));
-        assert(requests.at(-1)!.includes("Continue the investigation"));
+        assert(requests.at(-1)!.includes(direct));
         console.log(
           adapter,
           "resumed original ID with both previous messages and one follow-up",
+        );
+        const routed = stage.accept(followUp);
+        await until(() => !db.pendingExchanges().length);
+        const exchange = db
+          .snapshot()
+          .exchanges.find((x) => x.id === routed.exchangeId)!;
+        assert.equal(exchange.subject, subject!.id, exchange.answer);
+        const next = exchange.run!;
+        await until(
+          () =>
+            db.run(next).ended !== undefined ||
+            db.run(next).status === "uncertain",
+        );
+        assert.equal(db.run(next).status, "completed", db.run(next).result);
+        assert.equal(db.run(next).text, followUp);
+        assert.equal(db.subject(subject!.id).session, originalId);
+        assert.equal(requests.length, before + 3);
+        assert(requests.at(-1)!.includes(direct));
+        assert(requests.at(-1)!.includes(followUp));
+        console.log(
+          adapter,
+          "routed from a direct topic to the same native conversation",
         );
         // The disposable profile is the only possible deletion target.
         assert.equal(process.env.HOME, root);
@@ -249,7 +293,7 @@ supports_websockets=false
             originalId,
           );
         assert.deepEqual(check, []);
-        assert.equal(requests.length, before + 2);
+        assert.equal(requests.length, before + 3);
         console.log(
           adapter,
           "removed only the approved disposable session without another model call",

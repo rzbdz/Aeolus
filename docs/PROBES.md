@@ -28,6 +28,16 @@ reports. It inspects the next model request for bounded conclusions and
 checks that the original reports survive in the transcript. Separate tests
 exercise the same boundary after a daemon restart and during compaction.
 
+### Subject retrieval
+
+Run `node probes/topics.ts` for an offline scale check. The probe builds
+300 synthetic subjects and 12,000 messages in a temporary SQLite database.
+It measures the first local lookup and the median of eleven warm lookups,
+then adds a new subject reply and checks that the next request finds it.
+Inspect the rank, candidate count and serialized size of the search hints.
+Timing depends on the host. The probe opens no model service or native
+client. It measures retrieval separately from the final routing decision.
+
 ## Live fast-model routing
 
 This optional suite sends synthetic prompts to the configured
@@ -230,9 +240,11 @@ billing path blocks release regardless of aggregate accuracy.
 Run `node probes/sessions.ts` with both clients installed. It creates an
 external session in each disposable profile, confirms adoption, sends a
 follow-up through a detached worker and checks the actual request for
-the original visible exchange. It then confirms native deletion separately
-and checks that the selected ID no longer appears. Responses come from
-loopback. The fast provider returns a scripted proposal. The probe
+the original visible exchange. It asks the console about a term first
+used in that direct follow-up and verifies delivery to the same native
+session. It then confirms native deletion separately and checks that the
+selected ID no longer appears. Responses come from loopback. The fast
+provider returns a scripted proposal. The probe
 restricts Git to local file transport so a fresh profile cannot keep
 the worker alive with a background fetch.
 
