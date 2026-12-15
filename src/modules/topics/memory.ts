@@ -69,3 +69,13 @@ export function append(memory: Memory, messages: Iterable<Message>): Memory {
     history: [...memory.history, ...added],
   };
 }
+
+// Match whole labels without requiring whitespace in unspaced scripts.
+export function word(text: string, name: string) {
+  if (!name || !text.toLowerCase().includes(name.toLowerCase())) return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    "(?<![a-zA-Z0-9_-])" + escaped + "(?![a-zA-Z0-9_-])",
+    "i",
+  ).test(text);
+}

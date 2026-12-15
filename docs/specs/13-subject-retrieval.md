@@ -97,6 +97,30 @@ Retrieval grants no authority to adopt, rename, detach, restore, cancel,
 answer a question or delete. Those actions retain their own
 [confirmation rules](12-session-management.md).
 
+## Local ranking
+
+Segment Unicode words and join adjacent single characters in unspaced
+text. Compare exact terms using their frequency across distinct subjects.
+An uncommon identifier carries more weight than a common fragment. Compare
+unit vectors with a dot product, require stronger similarity for short
+queries, and combine this evidence with lexical overlap. A project basename
+can help rank a subject when it occurs literally in the request. Keep the
+label distinct from the topic terms. It cannot authorize a new directory.
+
+Keep the best matching passage per subject, with a small preference for
+its latest request and reply. A repeated passage gets no additional votes.
+Keep at most six distinct search matches. Preserve the strongest two for
+disambiguation. For later slots, reduce the rank of passages very similar
+to one already selected so repeated reports leave room for other plausible
+topics. Return at most five sorted terms
+from each matching passage and no text for non-matches. These limits bound
+what the console can add to a request. The search still visits older
+subjects, including those absent from the console transcript.
+
+Cache features by immutable passage identity. Index construction yields to
+the event loop while filling cold vectors. Shutdown cancels pending work.
+A new subject message adds only its own passages to the cache.
+
 ## Evaluation
 
 Test retrieval independently of final routing. Include old conversations,

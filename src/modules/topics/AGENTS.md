@@ -12,7 +12,7 @@ The console owns intent, authorization, clarification and delivery.
 - Keep scoring local and independent of the fast model. Avoid per-turn
   network requests, model downloads and language-specific intent rules.
 
-Run `node --test tests/topics.test.ts tests/topic-encoder.test.ts` and the
+Run `node --test tests/topics.test.ts tests/topic-encoder.test.ts tests/topic-search.test.ts` and the
 [console checks](../mainstage/AGENTS.md). Verify the
 [retrieval contract](../../../docs/specs/13-subject-retrieval.md) after
 changing inputs, candidate selection or visibility.
