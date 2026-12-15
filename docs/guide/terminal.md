@@ -22,6 +22,13 @@ words, even after discussing another project. For example, ask "Why does
 that parser still reject empty files?" You can omit the path. Open the
 subject to choose the recipient yourself when several tasks sound alike.
 
+You can paste a table, log or stack trace into a follow-up. For example,
+ask "Why does the preview still fail? Compare /tmp/preview.log with
+../logs/server.log." The console can keep working in the same project.
+If a path might refer to a different project, open the question with
+`Space n` and Enter. Review the suggested directory. Press Enter to send
+the original request there, or `N` to decline and start a separate request.
+
 When asked for a missing project, reply with just the directory to continue
 the original request. Quote a path containing spaces. A separate question
 about a directory does not confirm the earlier request.

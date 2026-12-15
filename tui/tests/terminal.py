@@ -337,18 +337,39 @@ dest.write_bytes(sys.stdin.buffer.read())
                               and s["exchanges"][-1]["text"] == text
                               and s["exchanges"][-1]["status"] == "done")
 
-            def decision(text, key):
+            def decision(text, key, workspace=False):
                 pending = ask(text)
-                assert pending["inbox"][-1]["kind"] == "confirmation"
+                notice = pending["inbox"][-1]
+                if workspace:
+                    assert notice["kind"] == "question"
+                    assert notice["form"]["choices"] == [str(project)]
+                    assert pending["exchanges"][-1]["clarify"] == "project"
+                else:
+                    assert notice["kind"] == "confirmation"
                 # Allow the pending event to reach the terminal before
                 # selecting the newest item, including after an unread reply.
                 time.sleep(0.4)
                 send(" n")
                 expect("Inbox")
                 send("j" * len(pending["inbox"]) + "\r")
-                expect("Y approve")
+                expect("N decline" if workspace else "Y approve")
                 send(key)
                 expect("Response accepted")
+
+            # A path the router did not classify must offer the existing
+            # workspace, including when its name contains a space.
+            message = "Inspect /tmp/trace.log"
+            count = len(status(lambda _: True)["runs"])
+            decision(message, "N", workspace=True)
+            declined = status(lambda s: not any(n["kind"] == "question" for n in s["inbox"]))
+            assert len(declined["runs"]) == count
+            decision(message, "\r", workspace=True)
+            completed = status(lambda s: len(s["runs"]) > count
+                               and s["runs"][-1]["status"] == "completed")
+            assert len(completed["runs"]) == count + 1
+            assert completed["runs"][-1]["subject"] == subject
+            assert completed["runs"][-1]["text"] == message
+            assert completed["exchanges"][-1]["kind"] == "dispatch"
 
             renamed = ask("Rename Inspect project to Compiler review")
             assert renamed["subjects"][0]["title"] == "Compiler review"

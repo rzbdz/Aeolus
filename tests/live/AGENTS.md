@@ -43,6 +43,11 @@ then inspect both the raw proposal and the validated plan. Do not count
 a rejected recipient as a successful clarification. Stop at the first
 unexpected result and never merge the plan.
 
+The independent `--paths MODEL_ID` mode checks at most six fast turns.
+Seed a completed synthetic report locally. Verify the proposed target,
+the validated workspace and the exact compiled user request. Stop on the
+first mismatch. Never read referenced files or execute the proposal.
+
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.
 

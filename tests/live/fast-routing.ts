@@ -15,6 +15,7 @@ if (import.meta.main) {
     "--conversation",
     "--adoption",
     "--topics",
+    "--paths",
   ].includes(mode);
   if (
     process.argv.length !== (scoped ? 5 : followUps ? 4 : 3) ||
@@ -127,18 +128,29 @@ async function register(
       expectedModel,
       "Configured fast model differs from the approved one",
     );
-    const topics = mode === "--topics";
-    if (mode === "--conversation" || mode === "--adoption" || topics) {
+    const suite =
+      mode === "--paths"
+        ? {
+            name: "distinguish quoted paths from requested workspaces",
+            check: (await import("./paths.ts")).checkPaths,
+          }
+        : mode === "--topics"
+          ? {
+              name: "resolve earlier topics and ask when subjects are indistinguishable",
+              check: (await import("./topics.ts")).checkTopics,
+            }
+          : undefined;
+    if (mode === "--conversation" || mode === "--adoption" || suite) {
       const adoption = mode === "--adoption";
-      const limit = adoption || topics ? 6 : 8;
+      const limit = adoption || suite ? 6 : 8;
       const { confirmSession } =
         await import("../../src/modules/mainstage/management.ts");
       const { withdraw } = await import("../../src/core/inbox.ts");
-      const name = topics
-        ? "resolve earlier topics and ask when subjects are indistinguishable"
-        : adoption
+      const name =
+        suite?.name ??
+        (adoption
           ? "distinguish console questions from work when the user reports closure"
-          : "keep conversational references across selections, interruptions and unrelated projects";
+          : "keep conversational references across selections, interruptions and unrelated projects");
       test(name, async () => {
         let calls = 0;
         const start = Date.now();
@@ -169,7 +181,7 @@ async function register(
             return result;
           };
           try {
-            if (!topics) s.seed();
+            if (!suite) s.seed();
             await inspect(s);
             assert.equal(s.db.active().length, 0);
           } finally {
@@ -183,9 +195,8 @@ async function register(
             s.close();
           }
         }
-        if (topics) {
-          const { checkTopics } = await import("./topics.ts");
-          await checkTopics(run);
+        if (suite) {
+          await suite.check(run);
           assert.equal(calls, limit);
           return;
         }

@@ -6,7 +6,7 @@ import type { MainStage } from "../../src/modules/mainstage/queue.ts";
 import type { Plan } from "../../src/modules/mainstage/router.ts";
 import type { ModelService } from "../../src/modules/models/index.ts";
 
-type Scenario = {
+export type Scenario = {
   db: Store;
   stage: MainStage;
   subject: Subject;
@@ -14,9 +14,12 @@ type Scenario = {
   ask(text: string): Promise<{ plan: Plan; x: Exchange }>;
 };
 
-export async function checkTopics(
-  run: (name: string, check: (s: Scenario) => Promise<void>) => Promise<void>,
-) {
+export type RunScenario = (
+  name: string,
+  check: (s: Scenario) => Promise<void>,
+) => Promise<void>;
+
+export async function checkTopics(run: RunScenario) {
   function add(s: Scenario, title: string, message: string) {
     const subject = {
       ...s.subject,

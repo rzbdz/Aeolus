@@ -66,7 +66,7 @@ export async function router() {
       ],
       ["Core\nTerminal", ["subject_list", {}]],
     ]);
-    if (text === "Continue") {
+    if (text === "Continue" || text === "Inspect /tmp/trace.log") {
       const history = data.messages[1].content;
       const last = (Array.isArray(history) ? history[0].text : history)
         .split("\n")

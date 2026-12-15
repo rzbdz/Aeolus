@@ -39,15 +39,18 @@ a retained draft and cancellation.
 
 ## Subject retrieval
 
-Run `node --test tests/topics.test.ts tests/topic-encoder.test.ts tests/topic-search.test.ts tests/semantic-routing.test.ts`.
+Run `node --test tests/topics.test.ts tests/topic-encoder.test.ts tests/topic-search.test.ts tests/semantic-routing.test.ts tests/path-references.test.ts`.
 These checks use the installed local table, synthetic transcripts and
 scripted routing proposals. Verify old and recent subjects, repeated terms,
 direct messages, adoption, explicit scope, stale results and cleanup.
+Include paths from a pasted report, a stack trace and an explicit project
+change. Check the input sent to the worker after an inbox selection.
 A passing retrieval test measures shortlist membership. A scripted proposal
 can verify delivery but cannot measure a provider's interpretation.
 Use the [offline scale probe](../PROBES.md#subject-retrieval) to measure
 cold and warm lookups. Follow the [approval rules](../../tests/live/AGENTS.md)
-for the separate `--topics` check with a live provider.
+for separate [topic and path checks](../PROBES.md#live-fast-model-routing)
+with a live provider.
 
 ## Managed conversations
 

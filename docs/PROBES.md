@@ -94,6 +94,14 @@ a paraphrase after a rename and two equally plausible recipients.
 The runner checks local eligibility before sending a prompt, rejects
 unexpected actions and stops at the first mismatch. It never starts work.
 
+For a separately approved path check, run
+`pnpm test:fast --allow-live --paths MODEL_ID` with the exact approved
+endpoint model ID. Up to six sequential calls cover a pasted table,
+repeated stack frames, relative logs, a quoted filename with spaces,
+a named workspace and a different project alongside a log. The runner
+checks the proposed recipient, the validated directory and the exact
+request text. It stops before dispatch and ends on the first mismatch.
+
 ## Terminal
 
 ```sh
@@ -111,7 +119,9 @@ requires tmux. Rebuild the debug binary before running them.
 - Rust tests inspect rendered cells, selection boundaries, task ordering,
   inactive controls, timeouts, and transport errors.
 - The terminal test drives the binary through a pseudoterminal. It checks
-  native input, reconnects, draft restoration, and clipboard output. A
+  native input, reconnects, draft restoration and clipboard output.
+  It declines a suggested workspace, then accepts a fresh suggestion
+  and verifies a single delivery to the existing subject. A
   substitute command checks tmux clipboard handling without writing to a
   user's clipboard.
 - The pane test starts a separate tmux server on a temporary socket. It

@@ -20,6 +20,10 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
     ["--conversation", "fixture"],
     ["--adoption", "fixture"],
     ["--topics", "fixture"],
+    ["--paths", "fixture"],
+    ["--allow-live", "--paths"],
+    ["--allow-live", "--paths", "--other"],
+    ["--allow-live", "--paths", "fixture", "extra"],
     ["--allow-live", "--topics"],
     ["--allow-live", "--topics", "--other"],
     ["--allow-live", "--topics", "fixture", "extra"],
@@ -51,7 +55,7 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
   }
 });
 
-test("a mismatched topic model refuses inference and removes its disposable home", (t) => {
+test("a mismatched topic or path model refuses inference and removes its disposable home", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "aeolus-mismatch-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "config.json");
@@ -61,16 +65,18 @@ test("a mismatched topic model refuses inference and removes its disposable home
       models: { fast: { model: "fixture", baseUrl: "http://127.0.0.1:1/v1" } },
     }),
   );
-  const result = spawnSync(
-    process.execPath,
-    ["tests/live/fast-routing.ts", "--allow-live", "--topics", "different"],
-    {
-      encoding: "utf8",
-      env: { HOME: dir, TMPDIR: dir, AEOLUS_CONFIG: file },
-      timeout: 15000,
-    },
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /differs from the approved one/);
-  assert.deepEqual(readdirSync(dir), ["config.json"]);
+  for (const mode of ["--topics", "--paths"]) {
+    const result = spawnSync(
+      process.execPath,
+      ["tests/live/fast-routing.ts", "--allow-live", mode, "different"],
+      {
+        encoding: "utf8",
+        env: { HOME: dir, TMPDIR: dir, AEOLUS_CONFIG: file },
+        timeout: 15000,
+      },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /differs from the approved one/);
+    assert.deepEqual(readdirSync(dir), ["config.json"]);
+  }
 });
