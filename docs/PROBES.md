@@ -86,6 +86,14 @@ The runner checks the exact text selected for delivery and stops on the
 first mismatch. All selections are synthetic. It runs no discovery,
 adoption or project work.
 
+For a separately approved topic check, run
+`pnpm test:fast --allow-live --topics MODEL_ID` with the exact approved
+endpoint model ID. Up to six sequential calls check an older subject,
+similar work in one project, a direct message, a cleared console,
+a paraphrase after a rename and two equally plausible recipients.
+The runner checks local eligibility before sending a prompt, rejects
+unexpected actions and stops at the first mismatch. It never starts work.
+
 ## Terminal
 
 ```sh

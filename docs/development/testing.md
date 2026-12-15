@@ -45,6 +45,9 @@ scripted routing proposals. Verify old and recent subjects, repeated terms,
 direct messages, adoption, explicit scope, stale results and cleanup.
 A passing retrieval test measures shortlist membership. A scripted proposal
 can verify delivery but cannot measure a provider's interpretation.
+Use the [offline scale probe](../PROBES.md#subject-retrieval) to measure
+cold and warm lookups. Follow the [approval rules](../../tests/live/AGENTS.md)
+for the separate `--topics` check with a live provider.
 
 ## Managed conversations
 

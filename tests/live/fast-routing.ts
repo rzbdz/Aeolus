@@ -3,16 +3,19 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import type { Exchange, Subject } from "../../src/core/db.ts";
 import type { Notice } from "../../src/core/inbox.ts";
 
 if (import.meta.main) {
   const followUps = process.argv[3] === "--follow-ups";
   const mode = process.argv[3];
-  const scoped = ["--management", "--conversation", "--adoption"].includes(
-    mode,
-  );
+  const scoped = [
+    "--management",
+    "--conversation",
+    "--adoption",
+    "--topics",
+  ].includes(mode);
   if (
     process.argv.length !== (scoped ? 5 : followUps ? 4 : 3) ||
     (scoped && !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(process.argv[4])) ||
@@ -34,7 +37,8 @@ async function register(
     process.env.AEOLUS_CONFIG || join(homedir(), ".config/aeolus/config.json"),
   );
   const root = mkdtempSync(join(tmpdir(), "aeolus-fast-"));
-  after(() => rmSync(root, { recursive: true, force: true }));
+  // Configuration and approval checks can fail before any test is registered.
+  process.once("exit", () => rmSync(root, { recursive: true, force: true }));
   process.env.HOME = root;
   process.env.AEOLUS_HOME = join(root, "state");
   process.env.AEOLUS_CONFIG = file;
@@ -123,15 +127,18 @@ async function register(
       expectedModel,
       "Configured fast model differs from the approved one",
     );
-    if (mode === "--conversation" || mode === "--adoption") {
+    const topics = mode === "--topics";
+    if (mode === "--conversation" || mode === "--adoption" || topics) {
       const adoption = mode === "--adoption";
-      const limit = adoption ? 6 : 8;
+      const limit = adoption || topics ? 6 : 8;
       const { confirmSession } =
         await import("../../src/modules/mainstage/management.ts");
       const { withdraw } = await import("../../src/core/inbox.ts");
-      const name = adoption
-        ? "distinguish console questions from work when the user reports closure"
-        : "keep conversational references across selections, interruptions and unrelated projects";
+      const name = topics
+        ? "resolve earlier topics and ask when subjects are indistinguishable"
+        : adoption
+          ? "distinguish console questions from work when the user reports closure"
+          : "keep conversational references across selections, interruptions and unrelated projects";
       test(name, async () => {
         let calls = 0;
         const start = Date.now();
@@ -162,7 +169,7 @@ async function register(
             return result;
           };
           try {
-            s.seed();
+            if (!topics) s.seed();
             await inspect(s);
             assert.equal(s.db.active().length, 0);
           } finally {
@@ -175,6 +182,12 @@ async function register(
             );
             s.close();
           }
+        }
+        if (topics) {
+          const { checkTopics } = await import("./topics.ts");
+          await checkTopics(run);
+          assert.equal(calls, limit);
+          return;
         }
         function selection({ stage, db }: Scenario) {
           const x = db.get<Exchange>(

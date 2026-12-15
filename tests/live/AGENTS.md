@@ -37,6 +37,12 @@ closure with new work. Check the original text selected by the proposal,
 including constraints. Use a synthetic pending selection, stop on the first
 mismatch and never load native history or dispatch work.
 
+The independent `--topics MODEL_ID` mode checks at most six fast turns.
+Keep subject messages synthetic. Check the shortlist before each call,
+then inspect both the raw proposal and the validated plan. Do not count
+a rejected recipient as a successful clarification. Stop at the first
+unexpected result and never merge the plan.
+
 The runner replaces HOME with a disposable directory. It cannot assume
 access to an existing native CLI login. Never copy credentials into fixtures.
 

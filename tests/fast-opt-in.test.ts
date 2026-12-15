@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -19,6 +19,10 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
     ["--management", "fixture"],
     ["--conversation", "fixture"],
     ["--adoption", "fixture"],
+    ["--topics", "fixture"],
+    ["--allow-live", "--topics"],
+    ["--allow-live", "--topics", "--other"],
+    ["--allow-live", "--topics", "fixture", "extra"],
     ["--allow-live", "--adoption"],
     ["--allow-live", "--adoption", "--other"],
     ["--allow-live", "--adoption", "fixture", "extra"],
@@ -45,4 +49,28 @@ test("live routing refuses implicit opt-in before reading model settings", (t) =
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /require explicit permission/);
   }
+});
+
+test("a mismatched topic model refuses inference and removes its disposable home", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aeolus-mismatch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "config.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      models: { fast: { model: "fixture", baseUrl: "http://127.0.0.1:1/v1" } },
+    }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    ["tests/live/fast-routing.ts", "--allow-live", "--topics", "different"],
+    {
+      encoding: "utf8",
+      env: { HOME: dir, TMPDIR: dir, AEOLUS_CONFIG: file },
+      timeout: 15000,
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /differs from the approved one/);
+  assert.deepEqual(readdirSync(dir), ["config.json"]);
 });
