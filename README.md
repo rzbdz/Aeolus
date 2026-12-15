@@ -79,7 +79,7 @@ the system and links to the component specifications. See the
 
 ### Conversations
 
-- [ ] Find earlier [subject topics](docs/specs/13-subject-retrieval.md) across projects, including conversations held directly with an architect.
+- [x] Find earlier [subject topics](docs/specs/13-subject-retrieval.md) across projects, including conversations held directly with an architect.
 - [x] Track individual replies and pending decisions in the [inbox](docs/guide/terminal.md#work-through-the-inbox).
 - [x] [Answer questions](docs/guide/terminal.md#answer-a-question) from the console or a project architect.
 - [x] [Name conversations](docs/guide/terminal.md#name-a-conversation) from their contents or a manual label.

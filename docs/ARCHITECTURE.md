@@ -60,6 +60,12 @@ reports. Pi receives [bounded conclusions](specs/03-mainstage.md#history)
 alongside the console conversation. Each architect retains its own native
 session history.
 
+[Subject retrieval](specs/13-subject-retrieval.md) compares a follow-up
+with visible conversations in the local ledger. It gives Pi a shortlist of
+labels and topic terms. No additional inference provider or native session
+lookup is involved. The console can find work discussed inside a subject
+even if no reference survives in the global transcript.
+
 Pi interprets intent and identifies path boundaries. The router checks
 the structured proposal against the user's message and the candidates
 available to that turn. New project work enters through the console or
@@ -111,6 +117,7 @@ a run can wait for quota without holding a workspace.
 | `src/core`, `src/control` | Storage, ownership, and scheduling | [Runtime and control](specs/01-runtime-and-control.md) |
 | `src/core/config.ts`, `src/core/models.ts` | Settings and credential lookup | [Configuration](specs/02-capability-hub.md) |
 | `src/modules/models` | Inference lifecycle, endpoint and sandboxed clients | [Model service](specs/10-model-providers.md) |
+| `src/modules/topics` | Subject memory, local vectors and term ranking | [Retrieval](specs/13-subject-retrieval.md) |
 | `src/modules/mainstage` | Console context, routing, validation, and history | [Main console](specs/03-mainstage.md) |
 | `src/contracts`, `src/modules/architects` | Native architect protocol | [Adapter contract](specs/04-module-system.md) |
 | `tui/src`, `src/cli` | Interactive and command-line clients | [Terminal](specs/05-tui.md) |

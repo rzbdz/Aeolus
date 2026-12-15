@@ -31,7 +31,19 @@ requests Pi keeps the task reference, status and a short conclusion when
 available. You can question a result from the console after the task
 finishes. A status check shows the current state without repeating the
 report. Open the subject to choose the recipient explicitly. Replies
-sent there stay in that subject.
+sent there stay in that subject. The console can later find their topics
+using [local retrieval](../specs/13-subject-retrieval.md).
+
+For example, suppose two conversations in one checkout cover a drawing
+editor and a report generator. After discussing the editor directly, ask
+the console "Why does clicking a shape still select the wrong layer?"
+You can refer back to the report later without repeating the directory.
+When the console asks which conversation you meant, open `Space n` and
+choose the recipient. Aeolus sends the original request once.
+
+A topic match can be wrong. Check the dispatch label and open the subject
+directly when a specific recipient matters. A new task still needs a
+project or an explicit reference to a known project.
 
 Ask for a separate task to start an independent subject in the same
 directory. If either a new or existing subject would work, say so.

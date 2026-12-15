@@ -129,7 +129,10 @@ closure report as the task. Show a short preview of the sent request
 separately from the subject title. Manual confirmation without a saved request
 only adopts the session. Retain only bounded visible conversation evidence,
 excluding private reasoning, tool data and internal prompts. Keep it out of
-the global routing history. Resume that identity on the first request.
+the global routing history. After confirmation, those visible messages
+participate in [local topic search](13-subject-retrieval.md). Later routing
+can expose bounded subject labels and terms to the fast provider.
+Resume that identity on the first request.
 Surface a failed first resume without silently substituting a fresh
 conversation. Subsequent work follows [task continuity](11-task-continuity.md).
 

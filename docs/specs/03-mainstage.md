@@ -74,11 +74,24 @@ the same project, `newTopic.sameProjectAs` references an offered subject.
 The daemon uses its bound directory even if the conversation spans several
 projects. Ask for clarification when the reference is ambiguous.
 
-To resolve conversational references, offer the most recent distinct
-subjects in user message order. An external session selection suspends
-the older implicit focus. It remains possible to address other projects
-explicitly while that decision is pending. A short reply cannot silently
-resume the older project.
+[Local retrieval](13-subject-retrieval.md) ranks topics from all visible
+subjects before limiting suggestions. A named directory narrows the search
+to that workspace. An explicit subject ID takes precedence. A literal title
+is a hint. Keep recent subject IDs in user message order for references such
+as "the previous one". The model can return to older work by selecting a
+retrieved subject outside this recent set. Do not give it access to extra
+pending questions merely because a subject was retrieved.
+
+Offer a choice if several conversations fit. An addressed selection sends
+the original request without appending the menu's ID. When there are too
+many possible targets, ask for a more specific topic. A generated reference
+must occur in the user's own request. Recheck visibility and manual title
+revisions before sending a search hint, publishing choices or dispatching
+the request.
+
+An external session selection suspends the older implicit focus. It
+remains possible to address other projects explicitly while that decision
+is pending. A short reply cannot silently resume the older project.
 
 A reply to a project or subject clarification carries its exchange ID in
 `replyTo`. To supply a missing directory for earlier work, the reply must
@@ -122,9 +135,11 @@ the same smaller view of that transcript.
   its own conclusion. A long reply without a usable conclusion contributes
   only metadata. No extra model call is needed to process a result.
 - Exclude intermediate replies, direct conversations inside a subject and
-  native session histories. Routing hints carry the focused ID,
-  a pending clarification reference, up to eight matching candidate IDs
-  and titles or eight recent subject IDs, and up to four relevant questions
+  native session histories from the global history and summaries. Per-turn
+  routing hints can include up to six matching subject IDs with titles,
+  project names mentioned in the request and short topic terms. Other hints
+  include up to six recent IDs, the focused ID, a pending
+  clarification with its ordered choices, and up to four relevant questions
   clipped to 240 UTF-16 code units each. A pending adoption adds the
   selection and lookup turn numbers, observed activity and at most 480
   UTF-16 code units of saved or unresolved work.

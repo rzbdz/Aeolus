@@ -83,7 +83,7 @@ export function confirmSession(
               : "Close any other client using this session first.",
             "Aeolus will resume this session on your next message. No work starts now.",
           ]),
-      "The fast model will receive a short excerpt to suggest a title.",
+      "The fast model will receive a short excerpt to suggest a title. Future routing may include the title and matching topic terms.",
     ].join("\n"),
   };
 }

@@ -148,6 +148,7 @@ async function fixture(
   t.after(() => {
     http.closeAllConnections();
     http.close();
+    stage.stop();
     db.db.close();
     rmSync(process.env.AEOLUS_HOME!, { recursive: true, force: true });
   });
@@ -185,6 +186,7 @@ async function fixture(
     });
   let stage = make();
   function restart() {
+    stage.stop();
     db.db.exec("DELETE FROM owner");
     db.db.close();
     db = new Store();

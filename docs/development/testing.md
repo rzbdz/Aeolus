@@ -37,6 +37,15 @@ Run the [native probes](../PROBES.md#continuity-observations) separately
 when client versions change. The PTY script also exercises a wait,
 a retained draft and cancellation.
 
+## Subject retrieval
+
+Run `node --test tests/topics.test.ts tests/topic-encoder.test.ts tests/topic-search.test.ts tests/semantic-routing.test.ts`.
+These checks use the installed local table, synthetic transcripts and
+scripted routing proposals. Verify old and recent subjects, repeated terms,
+direct messages, adoption, explicit scope, stale results and cleanup.
+A passing retrieval test measures shortlist membership. A scripted proposal
+can verify delivery but cannot measure a provider's interpretation.
+
 ## Managed conversations
 
 Run `node --test tests/{inbox,console-questions,interaction,session-clients,adoption,titles,visibility,removal}.test.ts`

@@ -99,16 +99,30 @@ export class History {
     model: ModelSettings,
     x: Exchange,
     previous: Exchange[],
-    hints: string,
+    hints: string | ((room: number) => Promise<string>),
     adoption = false,
   ) {
-    const frame = overhead(model, adoption);
-    const fixed = frame + estimate(x.text) + estimate(hints);
-    const budget = model.contextWindow - model.maxTokens;
-    if (fixed > budget)
-      throw Error("Input exceeds the fast model context. Split the message.");
+    // Snapshot events before a cold local lookup yields to another exchange.
     let state = this.current();
     const snapshot = this.snapshot(x, previous, state);
+    const frame = overhead(model, adoption) + estimate(x.text);
+    const budget = model.contextWindow - model.maxTokens;
+    if (typeof hints === "function") {
+      const pending = snapshot.findIndex((row) => !row.done);
+      const tail =
+        pending === -1
+          ? 0
+          : snapshot
+              .slice(pending)
+              .reduce((n, r) => n + estimate(r.line) + 1, 0);
+      const summary = state.summary
+        ? estimate(JSON.stringify({ summary: state.summary })) + 1
+        : 0;
+      hints = await hints(budget - frame - summary - tail);
+    }
+    const fixed = frame + estimate(hints);
+    if (fixed > budget)
+      throw Error("Input exceeds the fast model context. Split the message.");
     for (;;) {
       const rows = snapshot.filter(
         (r) => r.seq > (r.event ? state.eventThrough : state.through),
@@ -119,7 +133,7 @@ export class History {
       const history = [summary, ...rows.map((r) => r.line), hints]
         .filter(Boolean)
         .join("\n");
-      const used = frame + estimate(x.text) + estimate(history);
+      const used = frame + estimate(history);
       if (used < model.threshold || !rows.length) {
         if (used > budget)
           throw Error("Insufficient context. Split the message.");

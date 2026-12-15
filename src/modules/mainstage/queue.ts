@@ -1,3 +1,5 @@
+import { TopicLedger } from "../topics/ledger.ts";
+import { TopicSearch } from "../topics/search.ts";
 import { cleanFiles } from "../../core/cleanup.ts";
 import { claim, completeRemoval, prepareRemoval, release } from "./removal.ts";
 import {
@@ -33,7 +35,7 @@ import { id, type Config } from "../../core/config.ts";
 import { infer, overhead } from "./inference.ts";
 import { createModelService } from "../models/index.ts";
 import { compile } from "./compiler.ts";
-import { Router, type Plan } from "./router.ts";
+import { checkBinding, Router, type Plan } from "./router.ts";
 import type { Exchange } from "./types.ts";
 
 type Result = {
@@ -51,6 +53,8 @@ export class MainStage {
   history: History;
   private readonly lifetime = new AbortController();
   private readonly titles: Titles;
+  private readonly ledger: TopicLedger;
+  private readonly search = new TopicSearch();
   private readonly architects: Architects;
   private readonly models: ReturnType<typeof createModelService>;
   constructor(
@@ -66,6 +70,7 @@ export class MainStage {
     this.models = models;
     this.architects = architects;
     this.history = new History(db, models);
+    this.ledger = new TopicLedger(db);
     this.titles = new Titles(db, models, this.lifetime.signal);
     db.tx(() => {
       // Original per-directory summaries overlap; rebuild from the raw ledger.
@@ -105,6 +110,7 @@ export class MainStage {
   }
   stop() {
     this.lifetime.abort();
+    this.search.close();
   }
   interrupt(x: Exchange) {
     if (x.job?.type === "remove") {
@@ -167,6 +173,7 @@ export class MainStage {
           return result;
         }
         const plan = changeVisibility(this.db, item.action);
+        this.ledger.forget(item.action.target.id);
         const result = this.accept("Confirm " + item.action.operation);
         this.save(this.db.get<Exchange>("exchanges", result.exchangeId), plan);
         return result;
@@ -328,9 +335,12 @@ export class MainStage {
       fast,
       x,
       router.previous,
-      router.hints(),
+      (room) =>
+        router.suggest(this.ledger, this.search, this.lifetime.signal, room),
       !!router.adoption,
     );
+    this.lifetime.signal.throwIfAborted();
+    router.checkCandidates();
     const result = await infer(
       this.models,
       fast,
@@ -351,6 +361,7 @@ export class MainStage {
       if (x.job?.type === "remove") {
         if (plan.kind === "managed") {
           completeRemoval(db, x.job, x.id);
+          this.ledger.forget(x.job.request.target.id);
           cleanup = true;
         } else {
           release(db, x.job, x.id);
@@ -362,6 +373,7 @@ export class MainStage {
               : "");
         }
       }
+      for (const target of plan.bindings ?? []) checkBinding(db, target);
       if (plan.management) {
         const subject = rename(db, plan.management, plan.title);
         plan.kind = "managed";
