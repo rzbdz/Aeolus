@@ -49,6 +49,12 @@ interprets the request and can ask for clarification.
   Limit disclosure to useful labels and bounded topic terms. Keep full
   messages, raw paths, native identifiers and vectors local.
 
+The local summary references the first request, latest request and latest
+architect reply separately. Redact sensitive patterns and omit fenced code,
+links and forwarded context before splitting longer messages into passages
+of up to 192 Unicode code points. This preserves short topics in the middle
+of a discussion without generating a new summary on every turn.
+
 ## Selection
 
 1. Freeze the caller's eligible subjects and history. Explicit identifiers,
