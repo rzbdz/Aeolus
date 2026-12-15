@@ -55,6 +55,14 @@ links and forwarded context before splitting longer messages into passages
 of up to 192 Unicode code points. This preserves short topics in the middle
 of a discussion without generating a new summary on every turn.
 
+Each cache tracks the last committed entry it has seen for one subject.
+The ledger is append-only for a live subject. Its SQLite lookup index can
+be added to an existing installation without a schema version change. A
+cold reader replays visible subject entries, while a warm reader visits
+only the new suffix. Hiding a subject evicts the cached view. Restoring it
+rebuilds that view from the retained entries. No duplicate transcript or
+embedding file needs a separate deletion policy.
+
 ## Selection
 
 1. Freeze the caller's eligible subjects and history. Explicit identifiers,
