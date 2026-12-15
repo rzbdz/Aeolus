@@ -39,6 +39,12 @@ export function describe(id: string, title: string, cwd: string): Memory {
   };
 }
 
+export function summary(memory: Memory) {
+  const { title, goal, request, reply } = memory;
+  const parts = [title.text, goal?.text, request?.text, reply?.text];
+  return [...new Set(parts.filter(Boolean))].join(" ");
+}
+
 export type Message = Pick<Passage, "text"> & { role: "request" | "reply" };
 
 // Keep separate passages so a later change of topic cannot dilute earlier

@@ -41,9 +41,9 @@ On a cold rebuild the encoder normalizes words with the dependency's
 tokenizer and searches its unigram vocabulary by prefix. Stop expanding a
 token as soon as no vocabulary entry begins with it. Compile the bundled
 vocabulary once per process. File handles and cached rows belong to each
-encoder. Regression tests compare the pooled vectors with the package implementation. Preserve
-normalization, handling of unknown words and unit length when updating the
-table or its decoder.
+encoder. Regression tests compare the pooled vectors with the package
+implementation. Preserve normalization, handling of unknown words and
+unit length when updating the table or its decoder.
 
 ## Memory and visibility
 
@@ -99,27 +99,36 @@ answer a question or delete. Those actions retain their own
 
 ## Local ranking
 
-Segment Unicode words and join adjacent single characters in unspaced
-text. Compare exact terms using their frequency across distinct subjects.
-An uncommon identifier carries more weight than a common fragment. Compare
+Segment Unicode words, preserve compound identifiers and join adjacent
+single characters in unspaced text. Compare exact terms using their
+frequency across distinct subjects. When word boundaries differ, a shared
+ideograph can reinforce a match. Such fragments cannot establish a match
+on their own and do not appear individually in the hints. Compare
 unit vectors with a dot product, require stronger similarity for short
 queries, and combine this evidence with lexical overlap. A project basename
 can help rank a subject when it occurs literally in the request. Keep the
 label distinct from the topic terms. It cannot authorize a new directory.
 
-Keep the best matching passage per subject, with a small preference for
-its latest request and reply. A repeated passage gets no additional votes.
+Compare each passage separately and give the latest request and reply a
+small preference. In longer discussions also compare a local summary
+formed from the title, goal, latest request and reply. This lets clues
+across messages reinforce each other. Keep the stronger of these two
+signals. A repeated passage gets no additional votes.
+
 Keep at most six distinct search matches. Preserve the strongest two for
-disambiguation. For later slots, reduce the rank of passages very similar
-to one already selected so repeated reports leave room for other plausible
-topics. Return at most five sorted terms
-from each matching passage and no text for non-matches. These limits bound
-what the console can add to a request. The search still visits older
-subjects, including those absent from the console transcript.
+disambiguation. Fill later slots with distinct evidence before reusing
+identical matching text with the same project label. Reduce the rank of
+near-duplicates so repeated reports leave room for other plausible topics.
+Return at most five sorted terms from each matching passage or
+summary. Prefer terms from the request and downweight wording shared by
+many subjects. These limits bound what the console can add to a request.
+The search still visits older subjects, including those absent from the
+console transcript.
 
 Cache features by immutable passage identity. Index construction yields to
 the event loop while filling cold vectors. Shutdown cancels pending work.
-A new subject message adds only its own passages to the cache.
+A new subject message updates the summary and adds its own passages.
+Existing passages keep their cached features.
 
 ## Evaluation
 

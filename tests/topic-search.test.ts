@@ -106,6 +106,10 @@ test("lexical fallback retrieves identifiers, project labels and historical topi
   assert.deepEqual(await hits("Accounting"), ["b"]);
   assert.deepEqual(await hits("Continue"), []);
   assert.equal(encoded.filter((s) => s === "Equipment").length, 1);
+  const mark = String.fromCodePoint(0x3400, 0x3401);
+  const symbol = thread("mark", "Engrave " + mark, "...");
+  assert.deepEqual(await hits(mark, [symbol, second]), ["mark"]);
+  assert(!encoded.includes("..."));
   encoded = [];
   const next = append(first, [{ role: "reply", text: "Calibrated altimeter" }]);
   assert.deepEqual(await hits("Altimeter", [next, second]), ["a"]);
@@ -152,6 +156,33 @@ test("similar reports keep the two strongest choices without crowding out other 
   assert(found.some((m) => m.subjectId === "chart"));
 });
 
+test("identical reports cannot fill every slot while a different topic qualifies", async (t) => {
+  const index = new TopicSearch({
+    embed(text) {
+      if (text === "General") return null;
+      return text.includes("gasket")
+        ? Float32Array.of(0.4, Math.sqrt(0.84))
+        : Float32Array.of(1, 0);
+    },
+    close() {},
+  });
+  t.after(() => index.close());
+  const repeated = Array.from({ length: 24 }, (_, i) =>
+    thread("example" + i, "The indicator light is on"),
+  );
+  const other = thread("other", "Replace the gasket");
+  const matches = await index.find(
+    "Investigate this warning",
+    [...repeated, other],
+    signal,
+  );
+  assert.deepEqual(
+    matches.map((m) => m.subjectId),
+    ["example0", "example1", "other", "example2", "example3", "example4"],
+  );
+  assert(!JSON.stringify(matches).includes("The indicator"));
+});
+
 test("a literal project label helps distinguish the same task without losing its terms", async (t) => {
   const index = new TopicSearch();
   t.after(() => index.close());
@@ -170,4 +201,102 @@ test("a literal project label helps distinguish the same task without losing its
   assert.equal(found[0].project, "west-lab");
   assert(!found.find((m) => m.subjectId === "elsewhere")?.project);
   assert.doesNotMatch(JSON.stringify(found), /private|east-lab/);
+});
+
+test("a topic split between the goal and the latest reply is found as one summary", async (t) => {
+  const inputs: string[] = [];
+  const query = "Revisit the backup schedule";
+  const index = new TopicSearch({
+    embed(text) {
+      inputs.push(text);
+      const related =
+        text === query ||
+        (text.includes("Archive") && text.includes("overnight"));
+      return Float32Array.from(related ? [1, 0] : [0, 1]);
+    },
+    close() {},
+  });
+  t.after(() => index.close());
+  const goal = thread("one", "Archive logs");
+  const other = thread("two", "Inspect the voltage");
+  const target = append(goal, [
+    { role: "request", text: "Change the frequency" },
+    { role: "reply", text: "The process runs overnight" },
+  ]);
+  const find = (m: Memory) => index.find(query, [other, m], signal);
+  const first = await find(target);
+  assert.deepEqual(
+    first.map((m) => m.subjectId),
+    [target.id],
+  );
+  assert(first[0].terms.includes("archive"));
+  assert(first[0].terms.includes("overnight"));
+  assert.deepEqual(await find(target), first);
+  assert.equal(
+    inputs.filter((s) => s.includes("Archive") && s.includes("overnight"))
+      .length,
+    1,
+  );
+  const revised = append(target, [{ role: "reply", text: "Now at noon" }]);
+  assert.deepEqual(await find(revised), []);
+  assert.equal(inputs.filter((s) => s === "Archive logs").length, 1);
+});
+
+test("a shared ideograph can break a tie but cannot establish a topic by itself", async (t) => {
+  // A single Unicode identifier, with no language-specific routing rules.
+  const mark = String.fromCodePoint(0x20000);
+  const index = new TopicSearch({
+    embed(text) {
+      if (text === mark) return null;
+      return Float32Array.of(1);
+    },
+    close() {},
+  });
+  t.after(() => index.close());
+  const docs = [
+    thread("other", "Adjust the rotor"),
+    thread("selected", "Measure the shaft " + mark),
+  ];
+  const matches = await index.find("Verify component " + mark, docs, signal);
+  assert.deepEqual(
+    matches.map((m) => m.subjectId),
+    ["selected", "other"],
+  );
+  assert(!JSON.stringify(matches).includes(mark));
+  assert.deepEqual(await index.find(mark, docs, signal), []);
+});
+
+test("model numbers remain distinct when a shared message would fill the labels", async (t) => {
+  const index = new TopicSearch({
+    embed() {
+      return null;
+    },
+    close() {},
+  });
+  t.after(() => index.close());
+  const candidates = ["QXZ-910", "QXZ-911", "QXZ-912"].map((number, i) =>
+    thread(
+      number,
+      "Maintenance recommendations documentation photographs administration " +
+        [
+          "casing panels clearance hinge",
+          "wiring relay splice cable",
+          "joint bearing shaft seal",
+        ][i] +
+        " " +
+        number,
+    ),
+  );
+  const result = await index.find("QXZ-911", candidates, signal);
+  assert.deepEqual(
+    result.map((m) => m.subjectId),
+    ["QXZ-911"],
+  );
+  assert.deepEqual(result[0].terms, [
+    "cable",
+    "qxz-911",
+    "relay",
+    "splice",
+    "wiring",
+  ]);
 });

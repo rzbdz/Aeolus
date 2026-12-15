@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { LocalEncoder, type Encoder } from "./encoder.ts";
-import { prose, word, type Memory, type Passage } from "./memory.ts";
+import { prose, summary, word, type Memory, type Passage } from "./memory.ts";
 
 // Limit the evidence disclosed per turn, not the population searched.
 export const shortlist = 6;
@@ -8,13 +8,23 @@ export type Match = { subjectId: string; terms: string[]; project?: string };
 type Features = { words: string[]; vector: Float32Array | null };
 type Hit = {
   score: number;
-  match: Match;
+  subjectId: string;
+  project?: string;
+  details?: Features;
+  passage?: string;
   vector: Features["vector"];
 };
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const ideograph = /^\p{Ideographic}$/u;
 
 function terms(text: string) {
-  const out = new Set<string>();
+  // Two compounds may share a distinctive character even when the word
+  // boundaries disagree. Keep it as secondary evidence, never a label.
+  const out = new Set(text.match(/\p{Ideographic}/gu) ?? []);
+  // Word segmentation can separate a part number from its family name.
+  for (const [id] of text.matchAll(/[a-z0-9]+(?:[-._][a-z0-9]+)+/gi))
+    if (id.length <= 32 && /[a-z]/i.test(id) && /\d/.test(id))
+      out.add(id.toLowerCase());
   let single = "";
   for (const { segment, isWordLike } of segmenter.segment(text)) {
     if (!isWordLike || segment.length > 32 || !/\p{L}/u.test(segment)) {
@@ -51,7 +61,7 @@ function* passages(memory: Memory) {
 // them. For the remaining places, penalize near-duplicates of earlier hits.
 function select(hits: Hit[]) {
   hits.sort((a, b) => b.score - a.score);
-  if (hits.length <= shortlist) return hits.map((h) => h.match);
+  if (hits.length <= shortlist) return hits;
   const picked = [hits.shift()!];
   const ranks = hits.map((h) => h.score);
   while (picked.length < shortlist) {
@@ -59,17 +69,27 @@ function select(hits: Hit[]) {
     let best = 0;
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
-      const overlap = similarity(h.vector, chosen.vector);
-      ranks[i] = Math.min(
-        ranks[i],
-        h.score - 0.35 * Math.max(0, overlap - 0.5),
-      );
+      // Defer exact repeats until distinct evidence runs out. The two
+      // strongest hits keep their positions even when the text is identical.
+      if (
+        h.passage &&
+        h.passage === chosen.passage &&
+        h.project === chosen.project
+      )
+        ranks[i] = -Infinity;
+      else {
+        const overlap = similarity(h.vector, chosen.vector);
+        ranks[i] = Math.min(
+          ranks[i],
+          h.score - 0.35 * Math.max(0, overlap - 0.5),
+        );
+      }
       if (picked.length > 1 && ranks[i] > ranks[best]) best = i;
     }
     picked.push(hits.splice(best, 1)[0]);
     ranks.splice(best, 1);
   }
-  return picked.map((h) => h.match);
+  return picked;
 }
 
 // Short common fragments contribute less than distinctive identifiers.
@@ -82,32 +102,53 @@ function evidence(
   features: Features,
   query: Features,
   weights: Map<string, number>,
+  floor: number,
+  scale = 1,
 ) {
   const cosine = similarity(query.vector, features.vector);
-  let overlap = 0;
-  for (const word of features.words) overlap += weights.get(word) ?? 0;
-  // Short, underspecified requests tend to match generic passages.
-  const floor = query.words.length < 2 ? 0.5 : 0.28;
+  let overlap = 0,
+    partial = 0;
+  for (const term of features.words) {
+    const rarity = weights.get(term);
+    if (!rarity) continue;
+    if (ideograph.test(term)) partial += rarity * rarity;
+    else overlap += rarity;
+  }
+  // A single shared character cannot qualify a passage or count twice
+  // alongside an exact match of the same compound.
   if (overlap < 0.6 && cosine < floor) return 0;
   const lexical = Math.min(1, overlap);
-  return Math.max(cosine, 0.47 * lexical) + 0.19 * lexical;
+  return (
+    Math.max(cosine * scale, 0.47 * lexical) +
+    Math.max(0.19 * lexical, 0.15 * Math.min(1, partial))
+  );
 }
 
 // Pass a few terms in canonical order, never a verbatim history snippet.
-function labels(features: Features, weights: Map<string, number>) {
+function labels(
+  features: Features,
+  weights: Map<string, number>,
+  counts: Map<string, number>,
+) {
+  function relevance(term: string) {
+    const exact = weights.get(term);
+    if (exact) return 2 + exact;
+    let partial = 0;
+    for (const ch of term) partial = Math.max(partial, weights.get(ch) ?? 0);
+    // Boilerplate from repeated reports is a poor way to distinguish two
+    // candidates, even when their final replies are very similar.
+    return (1 + partial) / Math.sqrt(counts.get(term)!);
+  }
   return features.words
-    .filter((w) => w.length <= 20 && weight(w) === 1)
-    .sort(
-      (a, b) =>
-        (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || b.length - a.length,
-    )
+    .filter((w) => !ideograph.test(w) && w.length <= 20 && weight(w) === 1)
+    .sort((a, b) => relevance(b) - relevance(a) || b.length - a.length)
     .slice(0, 5)
     .sort();
 }
 
 export class TopicSearch {
   private readonly encoder: Encoder;
-  private readonly indexed = new WeakMap<Passage, Features>();
+  private readonly indexed = new WeakMap<Passage | Memory, Features>();
 
   constructor(encoder: Encoder = new LocalEncoder()) {
     this.encoder = encoder;
@@ -117,13 +158,14 @@ export class TopicSearch {
     this.encoder.close();
   }
 
-  private features(p: Passage) {
+  private features(p: Passage | Memory) {
     let features = this.indexed.get(p);
     if (!features) {
-      const words = terms(p.text);
+      const text = "text" in p ? p.text : summary(p);
+      const words = terms(text);
       features = {
         words,
-        vector: words.length ? this.encoder.embed(p.text) : null,
+        vector: words.length ? this.encoder.embed(text) : null,
       };
       this.indexed.set(p, features);
     }
@@ -133,17 +175,18 @@ export class TopicSearch {
   // Count each subject once. A long discussion repeating a term cannot
   // crowd other conversations out of the results.
   private async weights(
-    words: string[],
+    query: Features,
     subjects: readonly Memory[],
     signal: AbortSignal,
   ) {
-    const counts = new Map(words.map((w) => [w, 0]));
+    const counts = new Map<string, number>();
     let slice = performance.now();
     for (const memory of subjects) {
       const present = new Set<string>();
+      if (query.vector && memory.history.length > 1)
+        for (const term of this.features(memory).words) present.add(term);
       for (const p of passages(memory)) {
-        for (const word of this.features(p).words)
-          if (counts.has(word)) present.add(word);
+        for (const word of this.features(p).words) present.add(word);
         // Give the daemon time to handle other turns while building cold
         // vectors. All the inputs belong to this exchange's snapshot.
         if (performance.now() - slice > 10) {
@@ -152,16 +195,17 @@ export class TopicSearch {
           slice = performance.now();
         }
       }
-      for (const term of present) counts.set(term, counts.get(term)! + 1);
+      for (const term of present) counts.set(term, (counts.get(term) ?? 0) + 1);
     }
     const weights = new Map<string, number>();
-    for (const [word, count] of counts) {
+    for (const word of query.words) {
+      const count = counts.get(word);
       if (!count) continue;
       const rarity =
         Math.log1p(subjects.length / count) / Math.log1p(subjects.length);
       weights.set(word, weight(word) * rarity);
     }
-    return weights;
+    return { weights, counts };
   }
 
   async find(
@@ -174,8 +218,11 @@ export class TopicSearch {
     const words = terms(clean);
     if (!words.length || !subjects.length) return [];
     const query = { words, vector: this.encoder.embed(clean.slice(0, 512)) };
-    const weights = await this.weights(words, subjects, signal);
+    const { weights, counts } = await this.weights(query, subjects, signal);
     signal.throwIfAborted();
+    // Do not let fragments turn a short query into a specific one.
+    const floor =
+      words.filter((w) => !ideograph.test(w)).length < 2 ? 0.5 : 0.28;
     const hits: Hit[] = [];
     for (const memory of subjects) {
       const project = word(clean, memory.project.text)
@@ -183,8 +230,18 @@ export class TopicSearch {
         : undefined;
       let score = 0;
       let best: Passage | undefined;
+      const context =
+        query.vector && memory.history.length > 1
+          ? this.features(memory)
+          : undefined;
       for (const p of passages(memory)) {
-        const strength = evidence(this.features(p), query, weights);
+        const strength = evidence(
+          this.features(p),
+          query,
+          weights,
+          floor,
+          context?.vector ? 0.8 : 1,
+        );
         if (!strength) continue;
         const recent = p === memory.request || p === memory.reply;
         const rank = strength + (recent ? 0.015 : 0);
@@ -193,17 +250,33 @@ export class TopicSearch {
           best = p;
         }
       }
-      if (!best && !project) continue;
-      const termsForMatch =
-        best && (best.role === "request" || best.role === "reply")
-          ? labels(this.features(best), weights)
-          : [];
+      // A topic can span the title, original goal and latest exchange.
+      // Compare individual passages for diversity, since two distinct
+      // subjects can have similar recent updates.
+      const combined = context?.vector
+        ? evidence(context, query, weights, floor)
+        : 0;
+      let details: Features | undefined;
+      let passage = best?.text;
+      if (combined > score) {
+        score = combined;
+        details = context;
+        passage = summary(memory);
+      } else if (best && best.role !== "title") details = this.features(best);
+      if (!score && !project) continue;
       hits.push({
         score: score + (project ? 0.3 : 0),
-        vector: best ? this.features(best).vector : null,
-        match: { subjectId: memory.id, terms: termsForMatch, project },
+        vector: best ? this.features(best).vector : (context?.vector ?? null),
+        subjectId: memory.id,
+        project,
+        passage,
+        details,
       });
     }
-    return select(hits);
+    return select(hits).map(({ subjectId, project, details }) => ({
+      subjectId,
+      project,
+      terms: details ? labels(details, weights, counts) : [],
+    }));
   }
 }
