@@ -66,6 +66,14 @@ export async function router() {
       ],
       ["Core\nTerminal", ["subject_list", {}]],
     ]);
+    if (text === "Continue") {
+      const history = data.messages[1].content;
+      const last = (Array.isArray(history) ? history[0].text : history)
+        .split("\n")
+        .at(-1);
+      const { focus } = JSON.parse(last);
+      replies.set(text, action("dispatch_to_subject", { subjectId: focus }));
+    }
     const [name, args] =
       replies.get(text) ??
       (text.startsWith("Find a Claude session in ")

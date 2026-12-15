@@ -4,6 +4,7 @@ Own run completion, session history, checkpoints and native rotation.
 Console compaction has a separate lifecycle.
 
 - Preserve the subject, directory, architect binding and visible history across rotation.
+- Link an existing conversation only on a visible, current binding with matching native ID, adapter, profile and workspace. Keep all reserved identities out of adoption.
 - Keep adoption scoped to a user-confirmed native identity. Recheck activity at confirmation. Distinguish growth on exit from a changed file before releasing saved work. Preserve the first resume across restart and reject silent substitution.
 - Keep detached bindings reserved for their owner. Recheck active work and native identity before applying a confirmed change.
 - Resume by default. Defer manual rotation of the selected binding until the subject is idle.

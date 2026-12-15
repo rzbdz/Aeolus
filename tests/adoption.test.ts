@@ -6,6 +6,7 @@ import { consoleFixture, call, project } from "./console-fixture.ts";
 import { setup, calls } from "./fixture.ts";
 import { router } from "./router-fixture.ts";
 import type { NativeSession } from "../src/contracts/session.ts";
+import type { Exchange } from "../src/core/db.ts";
 import type { Inference, ModelRequest } from "../src/contracts/model.ts";
 import { history } from "../src/modules/sessions/work.ts";
 const { Architects } = await import("../src/modules/architects/index.ts");
@@ -134,6 +135,141 @@ test("an on-demand search keeps candidates private until selection and explicit 
   assert(!f.requests.at(-1)!.history.includes("Previous result"));
   assert(!f.requests.at(-1)!.history.includes(all[0].id));
   assert.equal(lookups.mock.callCount(), 2);
+});
+
+function managedSession(t: TestContext) {
+  const state = synthetic(t);
+  const { f, all, catalog } = state;
+  const native = all[0];
+  const subject = attach(f.db, f.cfg, {
+    candidate: {
+      ...native,
+      adapter: "claude",
+      profile: catalog.get("claude").sessions!.profile(),
+      cwd: project,
+      key: project,
+      title: "Compiler work",
+    },
+    messages: native.messages!,
+  });
+  subject.naming = "manual";
+  f.db.put("subjects", subject);
+  return { ...state, native, subject };
+}
+
+test("a lookup from a fresh console links the existing subject and forwards only the next request", async (t) => {
+  const { f, all, native, subject, find, lookups } = managedSession(t);
+  all.pop();
+  all.push(native);
+  f.restart();
+  assert.equal(f.db.snapshot().exchanges.length, 0);
+  const before = history(f.db, subject.id);
+  const found = await find();
+  assert.equal(found.kind, "managed", found.answer);
+  assert.equal(found.subject, subject.id);
+  assert.match(found.answer!, /Already managed/);
+  assert(found.answer!.includes(subject.title));
+  assert(!found.answer!.includes(native.id));
+  assert(!found.answer!.includes(native.title));
+  assert.deepEqual(history(f.db, subject.id), before);
+  assert.equal(f.db.snapshot().subjects.length, 1);
+  assert.equal(f.db.snapshot().runs.length, 0);
+  assert.equal(f.db.snapshot().inbox.at(-1)!.kind, "unread");
+  assert.equal(lookups.mock.callCount(), 1);
+  assert.equal(lookups.mock.calls[0].arguments[1], undefined);
+  f.restart();
+  const next = await f.ask("Continue");
+  assert.equal(next.subject, subject.id);
+  assert.equal(f.db.run(next.run!).text, "Continue");
+  assert.equal(f.db.subject(subject.id).session, native.id);
+  assert(!f.requests.at(-1)!.history.includes(native.id));
+  assert(!f.requests.at(-1)!.history.includes("Previous result"));
+  assert.equal(lookups.mock.callCount(), 1);
+});
+
+test("mixed lookup choices keep managed navigation separate from external adoption", async (t) => {
+  const { f, all, native, subject, find, lookups } = managedSession(t);
+  const menu = async () => {
+    const result = await find();
+    assert.equal(result.kind, "choose");
+    assert(!result.subject);
+    const item = f.db.snapshot().inbox.find((i) => i.source === result.id)!;
+    const [external, managed] = item.form!.choices;
+    assert.match(external, /^External/);
+    assert(external.includes(all[1].id));
+    assert.match(managed, /^Managed/);
+    assert(managed.includes(subject.title) && managed.includes(subject.id));
+    assert(!managed.includes(native.id));
+    return item;
+  };
+  const first = await menu();
+  f.restart();
+  const linked = await f.done(f.answer(first, { choices: [1] }).exchangeId!);
+  assert.equal(linked.kind, "managed");
+  assert.equal(linked.subject, subject.id);
+  assert.throws(() => f.answer(first, { choices: [1] }), /unknown/);
+  const other = await menu();
+  const preview = await f.done(f.answer(other, { choices: [0] }).exchangeId!);
+  assert.equal(preview.kind, "confirm");
+  assert(preview.answer!.includes(all[1].id));
+  assert.equal(f.db.snapshot().subjects.length, 1);
+  assert.equal(f.db.snapshot().runs.length, 0);
+  assert.equal(lookups.mock.callCount(), 2);
+});
+
+test("a same-directory match cannot substitute for a visible native binding", async (t) => {
+  const { f, all, subject, find } = managedSession(t);
+  all.pop();
+  for (const changed of [
+    { detached: true },
+    { removing: "pending" },
+    { resume: false },
+    { cwd: project + "/another" },
+    { key: "/another" },
+    { profile: "another" },
+  ]) {
+    f.db.put("subjects", { ...subject, ...changed });
+    const hidden = await find();
+    assert(!hidden.subject);
+    assert.match(hidden.answer!, /No eligible/);
+    assert(!hidden.answer!.includes(subject.title));
+  }
+  f.db.put("subjects", subject);
+  all.length = 0;
+  assert.match((await find()).answer!, /No eligible/);
+  assert.equal(f.db.snapshot().runs.length, 0);
+});
+
+test("a stale managed choice cannot link a renamed, detached or replaced subject", async (t) => {
+  const { f, subject, find, catalog } = managedSession(t);
+  const x = await find();
+  const menu = f.db.snapshot().inbox.find((i) => i.source === x.id)!;
+  const choose = () => f.answer(menu, { choices: [1] });
+  for (const changed of [
+    { title: "Changed" },
+    { detached: true },
+    { session: crypto.randomUUID() },
+  ]) {
+    f.db.put("subjects", { ...subject, ...changed });
+    assert.throws(choose, /conversation changed/);
+  }
+  f.db.put("subjects", subject);
+  const profile = t.mock.method(
+    catalog.get("claude").sessions!,
+    "profile",
+    () => "another",
+  );
+  assert.throws(choose, /conversation changed/);
+  profile.mock.restore();
+  f.cfg.architect!.enabled = ["codex"];
+  assert.throws(choose, /conversation changed/);
+  f.cfg.architect!.enabled = ["claude"];
+  f.db.db.prepare("DELETE FROM subjects WHERE id=?").run(subject.id);
+  f.db.put("subjects", { ...subject, id: crypto.randomUUID() });
+  assert.throws(choose, /conversation changed/);
+  assert.equal(f.db.snapshot().inbox[0].id, menu.id);
+  assert.equal(f.db.snapshot().exchanges.length, 1);
+  assert.equal(f.db.snapshot().runs.length, 0);
 });
 
 test("a busy session is reviewable and can be adopted only after it closes", async (t) => {
@@ -953,7 +1089,10 @@ test("a stale revision, a competing claim and a parked session cannot be adopted
   assert.deepEqual(results.map((r) => r.kind).sort(), ["failed", "managed"]);
   const s = f.db.snapshot().subjects[0];
   assert.equal(f.db.snapshot().subjects.length, 1);
-  assert.match((await find()).answer!, /No eligible/);
+  const existing = await find();
+  assert.equal(existing.kind, "managed");
+  assert.equal(existing.subject, s.id);
+  assert.equal(f.db.snapshot().runs.length, 0);
   select(f.db, s, "codex", null);
   assert.match((await find()).answer!, /No eligible/);
   select(f.db, s, "claude", null);
@@ -1055,11 +1194,28 @@ for (const missing of [false, true])
       );
       if (missing) writeFileSync(cwd + "/missing-session", "");
       await restart();
-      await api("subjects/" + before.subjects[0].id + "/send", {
-        text: "Continue",
-      });
+      if (missing) {
+        await api("subjects/" + before.subjects[0].id + "/send", {
+          text: "Continue",
+        });
+      } else {
+        const lookup = await api("mainstage/send", {
+          text: "Find a Claude session in " + cwd,
+        });
+        const fromLookup = (x: Exchange) => x.id === lookup.exchangeId;
+        const linked = await until(
+          (s) => s.exchanges.find(fromLookup)?.status === "done",
+        );
+        const match = linked.exchanges.find(fromLookup);
+        assert.equal(match.kind, "managed", match.answer);
+        assert.equal(match.subject, before.subjects[0].id);
+        assert.equal(linked.subjects.length, 1);
+        assert.equal(linked.runs.length, 0);
+        assert(!existsSync(cwd + "/calls"));
+        await api("mainstage/send", { text: "Continue" });
+      }
       const final = await until((s) =>
-        ["completed", "failed"].includes(s.runs[0].status),
+        ["completed", "failed"].includes(s.runs[0]?.status),
       );
       assert.equal(final.subjects[0].session, sessionId);
       assert.equal(final.runs.length, 1);

@@ -100,7 +100,9 @@ requires tmux. Rebuild the debug binary before running them.
   checks movement between three panes with each sidebar open and closed.
   A second server hosts a scripted busy client and the built terminal.
   One test checks the pane location and requires fresh manual approval
-  when the client writes on exit. Another sends the saved request by
+  when the client writes on exit. It then looks up the managed session
+  again and opens the original conversation without starting work.
+  Another sends the saved request by
   reporting closure. A third repeats the lookup and asks a new question
   while reporting closure. Both dispatch cases check the receipt, resumed
   ID and exact input. The router uses loopback responses.

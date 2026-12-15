@@ -1,4 +1,8 @@
-import type { Adoption, Management } from "../../contracts/session.ts";
+import type {
+  Adoption,
+  Management,
+  SessionOption,
+} from "../../contracts/session.ts";
 import {
   adoptionContext,
   adoptionHint,
@@ -31,6 +35,7 @@ export type Plan = Pick<
 > & {
   management?: Management;
   lookup?: Lookup;
+  link?: SessionOption;
   attachment?: Attachment;
   adoption?: Adoption;
   requestRange?: Adoption["requestRange"];

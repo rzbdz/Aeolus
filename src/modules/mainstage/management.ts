@@ -4,6 +4,7 @@ import { id } from "../../core/config.ts";
 import type {
   Adoption,
   Candidate,
+  SessionOption,
   Target,
   Change,
   Management,
@@ -21,8 +22,9 @@ function updated(c: Candidate) {
 function activity(c: Candidate) {
   return c.activity && (c.activity.status === "busy" ? "Busy" : "Open");
 }
-function describe(c: Candidate) {
+function describe(c: SessionOption) {
   const label = [
+    c.managedSubject ? "Managed" : "External",
     c.adapter,
     activity(c),
     c.activity?.terminal,
@@ -32,7 +34,7 @@ function describe(c: Candidate) {
     .filter(Boolean)
     .join(" · ");
   // Keep the whole ID even when two long display labels coincide.
-  return label.slice(0, 120) + " · " + c.id;
+  return label.slice(0, 120) + " · " + (c.managedSubject ?? c.id);
 }
 export function confirmSession(
   c: Candidate,
@@ -85,8 +87,22 @@ export function confirmSession(
     ].join("\n"),
   };
 }
+function sessionPlan(option: SessionOption, lookupId: string): Plan {
+  if (!option.managedSubject) return confirmSession(option, { lookupId });
+  return {
+    kind: "managed",
+    subject: option.managedSubject,
+    link: option,
+    answer:
+      "Already managed · " +
+      option.adapter +
+      " · " +
+      option.title +
+      "\n\nContinue here or press Ctrl+K then Enter to view the conversation. No work started.",
+  };
+}
 export function discovered(
-  options: Candidate[],
+  options: SessionOption[],
   unavailable: string[],
   lookupId: string,
 ): Plan {
@@ -99,7 +115,7 @@ export function discovered(
       answer: warning + "No eligible external sessions found.",
     };
   if (options.length === 1) {
-    const plan = confirmSession(options[0], { lookupId });
+    const plan = sessionPlan(options[0], lookupId);
     plan.answer = warning + plan.answer;
     return plan;
   }
@@ -107,9 +123,9 @@ export function discovered(
     kind: "choose",
     answer:
       warning +
-      "Select one external session in " +
+      "Select a conversation in " +
       options[0].cwd +
-      ". Review the selection before confirming.",
+      " with Space n. External sessions require confirmation. No work starts on selection.",
     form: { choices: options.map(describe) },
     action: { type: "selectSession", options },
   };
@@ -121,9 +137,9 @@ export function selectSession(
   if (item.action?.type !== "selectSession" || body.decision !== undefined)
     throw Error("Select a session first");
   const selection = answerText(item.form, body);
-  return confirmSession(
+  return sessionPlan(
     item.action.options[item.form!.choices.indexOf(selection)],
-    { lookupId: item.source },
+    item.source,
   );
 }
 

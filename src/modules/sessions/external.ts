@@ -1,6 +1,7 @@
 import {
   SessionOccupied,
   type Candidate,
+  type SessionOption,
   type VisibleMessage,
 } from "../../contracts/session.ts";
 import { id, workspace, overlaps, type Config } from "../../core/config.ts";
@@ -13,12 +14,45 @@ export type Lookup = { cwd: string; adapter?: string };
 export type Attachment = { candidate: Candidate; messages: VisibleMessage[] };
 
 function owners(db: Store) {
-  // Parked bindings and rotated generations retain ownership too.
-  return new Set(
-    [...db.all<Subject>("subjects"), ...db.all<Binding>("sessions")].map(
-      (s) => s.adapter + "/" + s.session,
-    ),
+  const result = new Map<string, Subject | null>();
+  // Parked bindings and rotated generations reserve their IDs but are
+  // never the target of a lookup for the current conversation.
+  for (const s of db.all<Binding>("sessions"))
+    result.set(s.adapter + "/" + s.session, null);
+  for (const s of db.all<Subject>("subjects"))
+    result.set(s.adapter + "/" + s.session, s);
+  return result;
+}
+function matches(s: Subject, c: Candidate) {
+  return (
+    s.resume &&
+    !s.detached &&
+    !s.removing &&
+    s.cwd === c.cwd &&
+    s.key === c.key &&
+    s.profile === c.profile
   );
+}
+
+// Recheck at commit, including a choice from a menu saved before a restart.
+// A stale selection must never change recipients or fall back to adoption.
+export function verifyManaged(
+  db: Store,
+  cfg: Config,
+  catalog: Architects,
+  option: SessionOption,
+) {
+  const owner = owners(db).get(option.adapter + "/" + option.id);
+  const client = catalog.enabled(cfg).find((a) => a.id === option.adapter);
+  if (
+    !owner ||
+    owner.id !== option.managedSubject ||
+    !matches(owner, option) ||
+    owner.title !== option.title ||
+    !client?.capabilities.resume ||
+    client.sessions?.profile() !== option.profile
+  )
+    throw Error("Managed conversation changed. Search again.");
 }
 function available(db: Store, c: Candidate) {
   if (owners(db).has(c.adapter + "/" + c.id))
@@ -70,14 +104,16 @@ export async function discover(
     }),
   );
   signal.throwIfAborted();
-  const excluded = owners(db);
+  const bindings = owners(db);
   const options = results
     .flatMap((result) => (result.status === "fulfilled" ? result.value : []))
-    .filter((c) => {
+    .flatMap((c): SessionOption[] => {
       const key = c.adapter + "/" + c.id;
-      if (excluded.has(key)) return false;
-      excluded.add(key);
-      return true;
+      const owner = bindings.get(key);
+      bindings.set(key, null);
+      if (owner === undefined) return [c];
+      if (!owner || !matches(owner, c)) return [];
+      return [{ ...c, managedSubject: owner.id, title: owner.title }];
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 12);

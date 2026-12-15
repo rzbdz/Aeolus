@@ -41,6 +41,9 @@ export type Candidate = Omit<NativeSession, "messages"> & {
   cwd: string;
   key: string;
 };
+// An existing binding is a navigation target, never an adoption request.
+// Older selection menus contain only unbound candidates.
+export type SessionOption = Candidate & { managedSubject?: string };
 export type Operation = "detach" | "restore" | "delete";
 export type Change =
   | { operation: "detach" | "restore" }
@@ -74,5 +77,5 @@ export type Confirmation = {
 export type SessionDecision =
   | Confirmation
   | Adoption
-  | { type: "selectSession"; options: Candidate[] }
+  | { type: "selectSession"; options: SessionOption[] }
   | { type: "selectSubject"; options: Target[]; change: Change };

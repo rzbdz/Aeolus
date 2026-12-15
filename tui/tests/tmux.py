@@ -193,6 +193,11 @@ else:
             expect("Y approve", "Final title", native)
             run("send-keys", "-t", ui, "Y")
             expect("Adopted", "Final title")
+            send(lookup)
+            expect("Already managed", "Final title", "Ctrl+K then Enter")
+            run("send-keys", "-t", ui, "C-k", "Enter")
+            expect("Earlier task", "To Final title")
+            assert not calls.exists()
         finally:
             run("kill-server")
             for process in (daemon, router):

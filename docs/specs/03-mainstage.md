@@ -50,7 +50,7 @@ of routing.
 | `dispatch_to_subject` | Validate the exchange ID and exactly one of `subjectId` or `newTopic`. Forward the original text. |
 | `clarify_target` | List possible subjects or flag an unfinished dependency. |
 | `manage_subject` | Resolve a label change against visible subjects. Require a literal new title or an explicit regeneration request. Bind detach, restore and delete to an addressed user confirmation. Require a second confirmation for the current native session. |
-| `find_sessions` | Validate the explicitly named project and optional adapter. Offer eligible sessions for confirmation without starting a run. |
+| `find_sessions` | Validate the named project and optional adapter. Link a managed conversation or offer an external session for confirmation. Ask the user to choose among multiple matches. Start no run. |
 | `continue_adoption` | Report client closure and choose no work, saved work or current work independently for one [pending selection](12-session-management.md#discover-and-adopt). The daemon owns the recipient and validates the source text. |
 | `ask_user` | Ask a question with optional single or multiple selections and a custom answer. |
 | `answer_question` | Propose the original message as an answer to a visible question. Without a target show the explicit reply command. |

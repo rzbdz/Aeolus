@@ -57,12 +57,25 @@ most one effect. Dismissing a view leaves the decision pending.
 
 ## Discover and adopt
 
-Discovery begins only with a console request for an external conversation
+Discovery begins only with a console request for an existing conversation
 in an explicitly named project. Check the literal directory against the
 request, canonicalize it, then ask the enabled adapter for a bounded list.
 Never enumerate native histories at startup, on a timer, while routing
-ordinary work or on opening a panel. Exclude child, archived and
-already bound sessions. Keep candidates outside the subject catalog.
+ordinary work or on opening a panel. Exclude child and archived sessions.
+Keep unbound candidates outside the subject catalog.
+
+An exact match to a visible subject's current resumable binding links
+the console to that subject. Check the adapter, native ID, profile,
+directory and workspace. A directory alone cannot identify a session.
+Keep detached, retiring, parked and rotated bindings reserved. Never
+offer a bound session for adoption.
+
+If several sessions match, present one menu that distinguishes managed
+conversations from external candidates. Recheck the selected binding
+before saving the link, including after a restart. A stale choice cannot
+select a replacement. Linking sets the focus for follow-ups even in a
+fresh console. It imports no messages, creates no subject or run and
+never sends the lookup to the architect.
 
 Show the directory, architect and distinguishing information. Include
 open sessions and mark a busy client separately from an idle one. Show

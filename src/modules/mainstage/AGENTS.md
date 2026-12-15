@@ -10,6 +10,7 @@ the project's final result.
 - Let the model identify paths and intent. Validate proposed paths against user text and the filesystem. Avoid language-specific suffix lists.
 - Require a standalone directory to release a pending project clarification. Exclude rejected replies from the instructions sent to an architect.
 - Let the model relate follow-ups to recent subjects by meaning. Validate its choice against the snapshot. Keep unrelated titles, pending questions and external session metadata out of routing history.
+- A lookup may focus an already managed conversation. Recheck the link at commit. Keep the lookup out of project input and require a choice when multiple sessions match.
 - Preserve a pending selection across turns. Keep discovery questions in the console. Resolve client closure and project intent independently. Recheck the client before sending saved work or an exact, unique excerpt of the current request. Never forward the closure report or infer approval from a keyword.
 - Route corrections about project results to the matching subject, including after completion. Keep status queries read-only and omit report bodies.
 - Bind approvals to a pending user decision. A model can propose the recipient of a reply but cannot supply the user's message, approve deletion or cancel a run.

@@ -7,7 +7,12 @@ import {
   type SessionJob,
 } from "../../contracts/session.ts";
 import { Architects } from "../architects/index.ts";
-import { attach, loadSelected, discover } from "../sessions/external.ts";
+import {
+  attach,
+  loadSelected,
+  discover,
+  verifyManaged,
+} from "../sessions/external.ts";
 import { Titles } from "./titles.ts";
 import {
   confirmSession,
@@ -462,8 +467,10 @@ export class MainStage {
       candidates,
       form,
       action,
+      link,
     }: Plan,
   ) {
+    if (link) verifyManaged(this.db, this.cfg, this.architects, link);
     if (kind === "ask") {
       const original = x.respondingTo
         ? this.db.get<Exchange>("exchanges", x.respondingTo)

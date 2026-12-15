@@ -51,8 +51,18 @@ is still running.
 Can you use my existing Claude session in ~/projects/example?
 ```
 
-1. Open the request with `Space n` and Enter. When several conversations
-   match, select one and press Enter to review it.
+If you see **Already managed**, Aeolus found the original conversation.
+Ask your next question directly in the console, or press Ctrl+K and
+Enter to open it. The lookup starts no work and sends no message to
+the architect.
+
+If several sessions match, open the request with `Space n` and Enter.
+Select **Managed** to continue an existing conversation or **External**
+to review a session for adoption.
+
+For an external session, follow these steps.
+
+1. Open the confirmation with `Space n` and Enter.
 2. Check the directory, client, time and native ID. **Busy** means the
    client reports active work. **Open** means the client still has the
    session open. When available, **Terminal** shows the tmux pane or
