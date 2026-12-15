@@ -28,6 +28,15 @@ daemon startup, separate credentials, network embedding API or extra
 generation turn is required. A search result can be wrong. The fast model
 interprets the request and can ask for clarification.
 
+The local encoder uses [leanvec](https://www.npmjs.com/package/leanvec)
+0.2.0, a pruned static vocabulary for Chinese, English, Russian and code.
+The dependency adds about 87 MiB on disk including the vector table. Keep
+its LICENSE and NOTICE with any redistributed package. The encoder opens
+on demand and reads rows from that table with a 4 MiB row cache. Text
+outside its vocabulary still participates in lexical matching. Failure to
+open or read the table disables vectors for that process and logs a warning
+without recording the query. Restart after fixing the local installation.
+
 ## Memory and visibility
 
 - Derive an extractive topic summary and searchable history from the
