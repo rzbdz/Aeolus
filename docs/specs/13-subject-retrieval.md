@@ -1,0 +1,79 @@
+# Subject retrieval
+
+A subject owns its work. The console needs enough information to pick
+the right conversation even if it has never seen the original discussion.
+A native session, a project directory and an Aeolus subject are separate
+identities. Two subjects in the same directory can concern different tasks.
+
+## Decision
+
+Use local hybrid retrieval to suggest recipients for an ordinary console
+turn. Compare short passages by meaning and preserve exact identifiers
+and project labels. Recent conversation helps resolve references such as
+"that one". Recency alone must never exclude an older subject. Limit the
+number of suggestions on the wire independently of the search population.
+
+The following trade-offs informed the choice.
+
+| Method | Useful for | Limitation |
+| --- | --- | --- |
+| [Full-text search](https://www.sqlite.org/fts5.html) | Names, part numbers and repeated terminology | Paraphrases may share no terms |
+| [Static word vectors](https://huggingface.co/minishlab/potion-multilingual-128M) | Short questions and synonyms on a CPU | Vocabulary coverage varies and word order is lost |
+| [Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) | Context-sensitive representations | Separate runtime and model files, with slower initial indexing |
+| Hybrid ranking | Combine independent evidence before consulting the fast model | Common terms and long repeated discussions can swamp good matches |
+
+Prefer a packaged, replaceable local encoder with a lexical fallback.
+Keep installation reproducible with a pinned dependency. No download at
+daemon startup, separate credentials, network embedding API or extra
+generation turn is required. A search result can be wrong. The fast model
+interprets the request and can ask for clarification.
+
+## Memory and visibility
+
+- Derive an extractive topic summary and searchable history from the
+  subject's visible user messages and architect replies. Include adopted
+  messages only after explicit confirmation. Index new messages regardless
+  of whether they came through the console or directly from a subject.
+- Keep earlier topics searchable when later turns change the subject.
+  Derive progress only from visible evidence. A question or request does
+  not establish that an action completed.
+- The subject transcript in SQLite is authoritative. Rebuilding derived
+  data must not require native discovery, a remote model or replaying work.
+  Clearing console history or compacting it must leave subject memory intact.
+- Exclude console copies, tools, drafts, hidden reasoning, delegated jobs
+  and private decision payloads. Do not scan external profiles. Renaming
+  changes the searchable label. Detaching hides the subject, restoration
+  makes its existing history available again and deletion retires its data.
+- Search hints are untrusted and specific to one request. Keep them out of
+  the shared summary, worker instructions and durable console transcript.
+  Limit disclosure to useful labels and bounded topic terms. Keep full
+  messages, raw paths, native identifiers and vectors local.
+
+## Selection
+
+1. Freeze the caller's eligible subjects and history. Explicit identifiers,
+   project paths, pending decisions and addressed replies keep their scope.
+2. Search across eligible subjects and group matches by subject. Offer a
+   small, diverse set of recipients within the fast model's input window.
+3. Let the fast model choose a follow-up, separate task, question or direct
+   reply. Ask when evidence is ambiguous. Do not dispatch based on search
+   rank alone or silently change an explicit target.
+4. Verify the proposal against this turn's candidates and current subject
+   visibility. A clarification retains the original request. Recheck its
+   chosen subject before sending the user's words exactly once.
+
+Retrieval grants no authority to adopt, rename, detach, restore, cancel,
+answer a question or delete. Those actions retain their own
+[confirmation rules](12-session-management.md).
+
+## Evaluation
+
+Test retrieval independently of final routing. Include old conversations,
+paraphrases without literal title matches, common words, exact identifiers,
+similar tasks in one directory, multilingual input, and queries with no
+relevant subject. Count distinct subjects in the shortlist. Track cold
+indexing separately from warm queries. Measure prompt size as unrelated
+history grows. Check direct messages, adoption, restart, compaction,
+concurrent requests, revalidation, and removal through the daemon.
+Use synthetic history. Follow the [live test rules](../../tests/live/AGENTS.md)
+for any paid validation.
