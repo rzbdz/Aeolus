@@ -97,6 +97,13 @@ Retrieval grants no authority to adopt, rename, detach, restore, cancel,
 answer a question or delete. Those actions retain their own
 [confirmation rules](12-session-management.md).
 
+Paths in files, traces and pasted reports do not suppress topic search.
+A literal project path can still narrow the shortlist alongside other
+paths. The `workspaceMatch` hint identifies these candidates without
+adding their absolute directories to the prompt. A mixed path match
+alone cannot expose a waiting question. The [console](03-mainstage.md)
+validates the workspace separately after the model proposes a recipient.
+
 ## Local ranking
 
 Segment Unicode words, preserve compound identifiers and join adjacent

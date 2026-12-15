@@ -17,6 +17,17 @@ function bounded(text: string, at: number, path: string, reference = false) {
   );
 }
 
+function* occurrences(text: string, path: string, reference = false) {
+  if (!path) return;
+  for (
+    let at = text.indexOf(path);
+    at >= 0;
+    at = text.indexOf(path, at + path.length)
+  ) {
+    if (bounded(text, at, path, reference)) yield at;
+  }
+}
+
 // Verify a proposed span without deriving a project name from prose.
 // A model may omit adjacent prose, but cannot substitute a parent, a
 // sibling, a URL fragment or one of several conflicting workspaces.
@@ -30,13 +41,18 @@ export function pathEvidence(text: string, cwd?: string) {
   return !marker.test(before) && !marker.test(after);
 }
 
-export function workspaceMention(text: string, cwd: string) {
-  if (pathEvidence(text, cwd)) return cwd;
+// A known directory can narrow retrieval next to a diagnostic path.
+// Only the stricter single-workspace check can authorize a destination.
+export function workspaceHint(text: string, cwd: string) {
   const home = homedir();
-  if (cwd.startsWith(home + "/")) {
-    const alias = "~" + cwd.slice(home.length);
-    if (pathEvidence(text, alias)) return alias;
-  }
+  const paths = [cwd];
+  if (cwd.startsWith(home + "/")) paths.push("~" + cwd.slice(home.length));
+  return paths.find((path) => !occurrences(text, path).next().done);
+}
+
+export function workspaceMention(text: string, cwd: string) {
+  const path = workspaceHint(text, cwd);
+  if (path && pathEvidence(text, path)) return path;
 }
 
 // A path somewhere in a new question is not permission to run an old task.
@@ -60,6 +76,7 @@ export function withoutReferences(
   text: string,
   refs: string[] | undefined,
   subjects: readonly { cwd: string }[],
+  workspace?: string,
 ) {
   if (!refs?.length) return text;
   const projects = new Set(subjects.map((s) => s.cwd));
@@ -72,19 +89,24 @@ export function withoutReferences(
       marker.test(ref.slice(ref.indexOf("/") + 1))
     )
       return;
+    // A model can label every path in a mixed request. Leave the
+    // proposed workspace visible for independent validation below.
+    if (ref === workspace && !occurrences(text, ref, true).next().done)
+      continue;
     const absolute = ref.startsWith("~/")
       ? resolve(homedir(), ref.slice(2))
       : ref.startsWith("/")
         ? resolve(ref)
         : undefined;
-    if (absolute && projects.has(absolute)) return;
+    // Treat a project followed by punctuation as a project even if
+    // the proposed reference includes the punctuation or a parent step.
+    if (absolute) {
+      for (const cwd of projects) {
+        if (absolute.startsWith(cwd) && bounded(absolute, 0, cwd)) return;
+      }
+    }
     const count = spans.length;
-    for (
-      let at = text.indexOf(ref);
-      at >= 0;
-      at = text.indexOf(ref, at + ref.length)
-    ) {
-      if (!bounded(text, at, ref, true)) continue;
+    for (const at of occurrences(text, ref, true)) {
       spans.push([at, at + ref.length]);
     }
     if (spans.length === count) return;
@@ -98,4 +120,37 @@ export function withoutReferences(
   }
   remaining += text.slice(cursor);
   if (remaining.trim()) return remaining;
+}
+
+// A rendered excerpt can lose Markdown delimiters and column padding.
+// Match adjacent lines as a unit. Seeing a path again in isolation says
+// nothing about whether the user wants to work in that directory now.
+export function withoutQuotedPaths(
+  text: string,
+  checked: string,
+  report: string,
+) {
+  const lines = (value: string) =>
+    value.split("\n").map((line) =>
+      line
+        .replace(/(?<!\S)`([^`]+)`/gu, "$1")
+        .replace(/(?<!\S)[|│](?!\S)/gu, " ")
+        .replace(/\s+/gu, " ")
+        .trim(),
+    );
+  const pairs = (rows: string[]) =>
+    rows.slice(1).map((row, i) => (row && rows[i] ? rows[i] + "\n" + row : ""));
+  const earlier = new Set(pairs(lines(report)));
+  const quoted = new Set<number>();
+  for (const [i, pair] of pairs(lines(text)).entries()) {
+    if (pair && earlier.has(pair)) {
+      quoted.add(i);
+      quoted.add(i + 1);
+    }
+  }
+  const rest = checked
+    .split("\n")
+    .filter((_, i) => !quoted.has(i))
+    .join("\n");
+  return /[\p{L}\p{N}]/u.test(rest) ? rest : checked;
 }

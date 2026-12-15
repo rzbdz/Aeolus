@@ -1,7 +1,7 @@
 import type { TopicLedger } from "../topics/ledger.ts";
 import { type TopicSearch, type Match, shortlist } from "../topics/search.ts";
 import { prose, word } from "../topics/memory.ts";
-import { estimate } from "./context.ts";
+import { estimate, precedingReply } from "./context.ts";
 import type {
   Adoption,
   Management,
@@ -23,7 +23,9 @@ import {
   directoryReply,
   pathEvidence,
   workspaceMention,
+  workspaceHint,
   withoutReferences,
+  withoutQuotedPaths,
 } from "./paths.ts";
 import type { Store, Run, Subject } from "../../core/db.ts";
 import type { Exchange, Proposal } from "./types.ts";
@@ -165,9 +167,11 @@ export class Router {
             word(this.evidence, label),
           ),
         );
+    const locate =
+      this.selecting || this.adoption ? workspaceMention : workspaceHint;
     this.scoped = this.named.length
       ? this.named
-      : this.topics.filter((t) => workspaceMention(this.evidence, t.cwd));
+      : this.topics.filter((t) => locate(this.evidence, t.cwd));
   }
   async suggest(
     ledger: TopicLedger,
@@ -181,9 +185,6 @@ export class Router {
       this.named.length ||
       this.selecting ||
       this.adoption ||
-      (!pathEvidence(this.evidence) &&
-        !this.scoped.length &&
-        !this.matches.length) ||
       this.scoped.length === 1 ||
       !this.topics.length
     )
@@ -193,9 +194,10 @@ export class Router {
     const eligible = scope.size ? all.filter((m) => scope.has(m.id)) : all;
     // Generic path redaction consumes text up to the next space. A known
     // workspace gives us an exact boundary even in unspaced requests.
-    const location = scope.size
-      ? workspaceMention(this.evidence, this.scoped[0].cwd)
-      : undefined;
+    const location =
+      scope.size && this.scoped.every((s) => s.cwd === this.scoped[0].cwd)
+        ? workspaceHint(this.evidence, this.scoped[0].cwd)
+        : undefined;
     const query = location
       ? this.evidence.replace(location, " ")
       : this.evidence;
@@ -250,7 +252,9 @@ export class Router {
           candidates.some(
             (t) =>
               t.id === r.subject &&
-              ((this.scoped.length === 1 && this.scoped[0] === t) ||
+              ((this.scoped.length === 1 &&
+                this.scoped[0] === t &&
+                workspaceMention(this.evidence, t.cwd)) ||
                 this.matches.includes(t)),
           ) ||
           word(this.text, questionKey(r)),
@@ -286,6 +290,8 @@ export class Router {
         subjectId: t.id,
         title: prose(t.title).slice(0, 80),
         project: details.get(t.id)?.project,
+        workspaceMatch:
+          (!this.named.length && this.scoped.includes(t)) || undefined,
         terms: details.get(t.id)?.terms.length
           ? details.get(t.id)!.terms
           : undefined,
@@ -329,7 +335,7 @@ export class Router {
       };
     const answer =
       clarify === "project"
-        ? "To continue the earlier request, reply with only the directory (absolute or ~/). Quote paths containing spaces."
+        ? "Which project should receive this request? Reply with only the directory (absolute or ~/). Quote paths containing spaces."
         : clarify === "dependency"
           ? "The previous request has no subject yet. Wait or specify a subject ID."
           : clarify === "question"
@@ -387,7 +393,8 @@ export class Router {
   // cancellation or supply the user's answer to a waiting architect.
   command(): Plan | undefined {
     if (this.x.respondingTo) {
-      const p = this.last!;
+      const p = this.last;
+      if (!p) throw Error("The original question is no longer available.");
       if (p.clarify === "subject") {
         return this.resolve({
           name: "dispatch_to_subject",
@@ -433,6 +440,48 @@ export class Router {
       if (r) return { kind: "cancel", subject: r.subject, run: r.id };
       return { kind: "status", answer: "No cancellable run" };
     }
+  }
+
+  private dispatchEvidence(
+    proposal: Extract<Proposal, { name: "dispatch_to_subject" }>,
+    target?: Topic,
+    prior?: Exchange,
+  ) {
+    // References belong to the current turn. A saved request still needs
+    // a standalone directory, and a separate subject needs its own scope.
+    const { x } = this;
+    const { pathReferences, newTopic, cwd } = proposal;
+    const directory = prior?.clarify === "project";
+    if (pathReferences?.length && (directory || newTopic?.sameProjectAs))
+      return;
+    const current = withoutReferences(
+      x.text,
+      pathReferences,
+      this.topics,
+      newTopic?.cwd ?? cwd ?? (target && workspaceHint(x.text, target.cwd)),
+    );
+    if (current === undefined) return;
+    if (prior && !directory) return prior.text + "\n" + current;
+    if (x.respondingTo)
+      return [...this.linked.map((p) => p.text), current].join("\n");
+
+    // A model can miss a line in pasted output. Only corroborate an
+    // unscoped continuation after the recipient passed snapshot checks.
+    if (
+      !target ||
+      prior ||
+      cwd ||
+      this.scoped.length ||
+      this.selecting ||
+      this.adoption
+    )
+      return current;
+    if (!current.includes("\n") || pathEvidence(current)) return current;
+    return withoutQuotedPaths(
+      x.text,
+      current,
+      precedingReply(this.db, target.id, x.id),
+    );
   }
 
   resolve(proposal: Proposal): Plan {
@@ -604,17 +653,35 @@ export class Router {
         const prior = replyTo || includePriorAnswer ? last : undefined;
         const previous =
           prior?.sources ?? (prior ? [prior.id] : this.linked.map((p) => p.id));
-        const sources = [...previous, x.id];
         const reply = includePriorAnswer ? prior!.id : prior?.prior;
         const resolvingProject = prior?.clarify === "project";
+        const target = this.topics.find((t) => t.id === subjectId);
+        // Keep local choices out of the worker request, including retries.
+        const choice =
+          (prior?.clarify === "subject" && this.text === subjectId) ||
+          (resolvingProject && x.respondingTo && target);
+        const sources = choice ? previous : [...previous, x.id];
         // Rejected directory attempts stay visible in the ledger but must
         // never become instructions or select a different subject on retry.
-        const ask = () => ({
-          ...this.ask("project", resolvingProject ? previous : sources, reply),
-          consumes: replyTo,
-          subject: resolvingProject ? prior.subject : subjectId,
-        });
-        const target = this.topics.find((t) => t.id === subjectId);
+        const ask = (): Plan => {
+          const subject = resolvingProject ? prior.subject : subjectId;
+          const plan = {
+            ...this.ask(
+              "project",
+              resolvingProject ? previous : sources,
+              reply,
+            ),
+            consumes: replyTo,
+            subject,
+          };
+          if (!target || subject !== target.id) return plan;
+          return {
+            ...plan,
+            answer: `Continue “${target.title}” in its current project and treat the other paths as references? Select the project in Space n, or dismiss the question and send a separate request.`,
+            form: { choices: [target.cwd], custom: true },
+            bindings: [binding(target)],
+          };
+        };
         if (
           this.selecting &&
           !prior &&
@@ -645,23 +712,8 @@ export class Router {
             ))
         )
           return this.ask("subject");
-        // Only this turn can supply references. Never mask a path in an
-        // earlier request, or use references to authorize a saved task.
-        if (
-          proposal.pathReferences?.length &&
-          (resolvingProject || newTopic?.sameProjectAs)
-        )
-          return ask();
-        const current = withoutReferences(
-          x.text,
-          proposal.pathReferences,
-          this.topics,
-        );
-        if (current === undefined) return ask();
-        const evidence =
-          prior && !resolvingProject
-            ? prior.text + "\n" + current
-            : [...this.linked.map((p) => p.text), current].join("\n");
+        const evidence = this.dispatchEvidence(proposal, target, prior);
+        if (evidence === undefined) return ask();
         const explicit = target && workspaceMention(evidence, target.cwd);
         if (newTopic?.cwd && proposal.cwd && proposal.cwd !== newTopic.cwd)
           return ask();
@@ -696,6 +748,7 @@ export class Router {
           try {
             directory = workspace(path).cwd;
           } catch {
+            if (target) return ask();
             return {
               ...ask(),
               answer: `Cannot use directory ${path}. Check the path and permissions. Reply with only the directory. Quote paths containing spaces.`,
@@ -710,11 +763,7 @@ export class Router {
           subject: subjectId,
           cwd: directory,
           title: newTopic?.title.slice(0, 80),
-          // Keep bare menu selections out of the worker request.
-          sources:
-            prior?.clarify === "subject" && this.text === subjectId
-              ? previous
-              : sources,
+          sources,
           prior: reply,
           refs: refs?.filter((ref) => this.evidence.includes(ref)),
         };

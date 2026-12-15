@@ -22,6 +22,25 @@ type Summary = {
 };
 type Row = { seq: number; line: string; event: boolean; done: boolean };
 
+// Consult only the selected subject's last visible reply as it stood
+// before the user sent this turn. Raw report text stays local.
+export function precedingReply(db: Store, subject: string, exchange: string) {
+  const row = db.db
+    .prepare(
+      `SELECT substr(json_extract(e.body,'$.text'),1,32768) AS reply
+      FROM entries e LEFT JOIN runs r ON r.id=json_extract(e.body,'$.run')
+      WHERE json_extract(e.body,'$.subject')=?
+        AND json_extract(e.body,'$.role')='Architect'
+        AND json_extract(r.body,'$.parent') IS NULL
+        AND e.rowid < (SELECT rowid FROM entries WHERE json_extract(body,'$.subject')='main'
+          AND json_extract(body,'$.run')=? AND json_extract(body,'$.role')='You'
+          ORDER BY rowid DESC LIMIT 1)
+      ORDER BY e.rowid DESC LIMIT 1`,
+    )
+    .get(subject, exchange);
+  return String(row?.reply ?? "");
+}
+
 export class History {
   db: Store;
   compacting?: Promise<void>;
@@ -39,32 +58,40 @@ export class History {
       .get() as Summary;
   }
   snapshot(x: Exchange, previous: Exchange[], start: Summary) {
-    const turns = new Map(previous.map((p) => [p.id, p.seq]));
+    const turns = new Map(previous.map((p) => [p.id, p]));
     const rows: Row[] = previous
       .filter((p) => p.seq > start.through && p.seq < x.seq)
-      .map(
-        ({ id, seq, text, answer, status, kind, subject, run, sources }) => ({
+      .map((p) => {
+        const { id, seq, text, answer, status, kind, subject, run, sources } =
+          p;
+        const question = p.respondingTo ? turns.get(p.respondingTo) : undefined;
+        // Keep local workspace selections out of concurrent inference and
+        // later compaction, including before the selection has settled.
+        const local =
+          p.respondingTo &&
+          (!question ||
+            question.clarify === "project" ||
+            question.clarify === "subject");
+        return {
           seq,
           event: false,
           done: status === "done",
-          // Local status tables, dispatch receipts and clarification menus stay in the UI.
           line: JSON.stringify({
             seq,
-            text,
+            text: local ? undefined : text,
             answer: kind === "direct" ? answer : undefined,
             status,
             kind,
             subject,
             run,
-            // A later reply can release earlier work. Link to the user's
-            // original turn without copying its text or the decision payload.
+            // Link to the original request without repeating its contents.
             requestTurn:
               kind === "dispatch" && sources?.length && sources[0] !== id
-                ? turns.get(sources[0])
+                ? turns.get(sources[0])?.seq
                 : undefined,
           }),
-        }),
-      );
+        };
+      });
     // Events have an independent high-water mark: a late result can belong to
     // a run whose dispatch was already included in an older summary.
     // SQLite length() stops at an embedded NUL, so exclude such text explicitly.

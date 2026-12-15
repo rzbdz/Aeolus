@@ -79,11 +79,23 @@ the project. For an ordinary dispatch Pi can list up to 32 literal paths
 in `pathReferences`, each up to 1,024 UTF-16 code units. The daemon checks
 complete spans of the current message, including quotes around paths
 with spaces. It treats repeated references as one and excludes verified
-spans only when checking the workspace. It never opens referenced files
+spans only when checking the workspace. A literal mention of the proposed
+or already bound workspace stays visible to that check even if Pi lists it
+among the references. The daemon never opens referenced files
 during routing. A reference cannot cover a known project directory, supply
 a missing workspace or release a pending directory clarification. An
 unresolved conflict requires clarification. The architect receives the
 original text once, including paths and line numbers.
+
+If a follow-up still has unexplained paths, the daemon can verify a
+pasted passage locally. It compares adjacent nonempty lines with the
+selected subject's last architect reply before the user sent the request.
+It reads at most 32,768 characters, ignores Markdown code spans and table
+padding for comparison, and requires a separate instruction. Neither a
+single repeated path nor a reply arriving during inference is sufficient.
+This fallback cannot change recipients, override a named workspace or
+release earlier work. The comparison adds no model call or report text
+to the model input.
 
 [Local retrieval](13-subject-retrieval.md) ranks topics from all visible
 subjects before limiting suggestions. A named directory narrows the search
@@ -114,9 +126,12 @@ A reply to a project or subject clarification carries its exchange ID in
 contain only the exact path, optionally quoted. A sentence mentioning that
 path cannot authorize the earlier task. A failed attempt stays visible in
 the transcript and is excluded from subsequent instructions.
-The daemon validates the link and combines the original request with the
-accepted clarification. Competing replies must claim the source chain
-transactionally, so two clients cannot dispatch the same request twice.
+For an existing subject with unresolved paths, the inbox offers its bound
+directory as an explicit choice. Selecting it treats the other paths as
+references. The daemon rechecks the binding and forwards the original
+request without menu choices. The local directory selection stays out
+of inference and compaction. Competing replies must claim the source
+chain transactionally, so two clients cannot dispatch the request twice.
 An independent request omits the link. A model can reference the previous
 direct reply with `includePriorAnswer`. It remains untrusted context.
 

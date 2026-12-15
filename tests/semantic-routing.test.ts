@@ -37,6 +37,7 @@ type Candidate = {
   title: string;
   terms?: string[];
   project?: string;
+  workspaceMatch?: boolean;
 };
 const hints = (input: ModelRequest) =>
   JSON.parse(input.history.split("\n").at(-1)!) as {
@@ -488,4 +489,89 @@ test("a missing menu entry keeps its position without disclosing the hidden iden
   assert.deepEqual(view.clarification.choices, [null, other.id]);
   assert(!JSON.stringify(view).includes(hidden.id));
   assert.equal(f.db.active().length, 0);
+});
+
+test("a log path cannot hide an older discussion after the console is cleared", async (t) => {
+  const f = consoleFixture(t, (req, exchangeId) => {
+    const choice = hints(req).candidates[0];
+    return choice
+      ? call("dispatch_to_subject", {
+          exchangeId,
+          subjectId: choice.subjectId,
+          pathReferences: ["/tmp/controller.log", "./src/main.rs"],
+        })
+      : call("clarify_target", { exchangeId, field: "subject" });
+  });
+  const original = create(
+    f.db,
+    "Work order",
+    "Recalibrate pressure sensor QXM403",
+  );
+  create(f.db, "Calibration", "Balance the turbine blades");
+  f.restart();
+  const message =
+    "Check the QXM403 pressure error again.\n/tmp/controller.log\n at ./src/main.rs:18:7";
+  const task = await f.ask(message);
+  assert.equal(task.kind, "dispatch", task.answer);
+  assert.equal(task.subject, original.id);
+  assert.equal(f.db.run(task.run!).text, message);
+  assert.equal(f.requests.length, 1);
+  assert.equal(hints(f.requests[0]).focus, undefined);
+  assert.doesNotMatch(
+    f.requests[0].history,
+    /controller.log|main.rs|Recalibrate/,
+  );
+});
+
+test("a named project still narrows topic ranking next to paths in diagnostic output", async (t) => {
+  const f = consoleFixture(t, (req, exchangeId) => {
+    const match = hints(req).candidates[0];
+    return match
+      ? call("dispatch_to_subject", {
+          exchangeId,
+          subjectId: match.subjectId,
+          cwd: project,
+          pathReferences: ["/tmp/status.log"],
+        })
+      : call("clarify_target", { exchangeId, field: "subject" });
+  });
+  const prior = create(
+    f.db,
+    "Signals",
+    "Repair the BXZ923 transducer",
+    "/elsewhere",
+  );
+  routed(f, prior, "Check the latest reading");
+  for (let i = 0; i < 11; i++)
+    create(f.db, "Other work " + i, "Inspect the door hinges");
+  const target = create(f.db, "Inspection", "Repair the BXZ923 transducer");
+  const message =
+    "In " +
+    project +
+    " check the BXZ923 transducer again, see /tmp/status.log.";
+  const result = await f.ask(message);
+  assert.equal(result.subject, target.id, result.answer);
+  const snapshot = hints(f.requests[0]);
+  assert.equal(snapshot.focus, undefined);
+  assert(!snapshot.candidates.some((c) => c.subjectId === prior.id));
+  assert.equal(snapshot.candidates[0].workspaceMatch, true);
+  assert(!f.requests[0].history.includes(project));
+  assert.equal(f.db.run(result.run!).text, message);
+});
+
+test("a project mentioned alongside a log does not expose that project's waiting question", async (t) => {
+  const f = consoleFixture(t, () => ({ text: "No action" }));
+  const s = create(f.db, "Component", "Review the hydraulic pump");
+  const { runId } = f.db.enqueue(s, "Review");
+  f.db.put("runs", {
+    ...f.db.run(runId),
+    status: "waiting",
+    questionId: randomUUID(),
+    question: "Which valve?",
+  });
+  await f.ask("Compare " + project + " and /tmp/pump.txt");
+  const view = hints(f.requests[0]);
+  assert(view.candidates.some((c) => c.subjectId === s.id));
+  assert.deepEqual(view.questions, []);
+  assert.equal(f.db.run(runId).status, "waiting");
 });
