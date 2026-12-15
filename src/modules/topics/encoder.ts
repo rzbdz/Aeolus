@@ -1,5 +1,4 @@
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { openTable } from "./table.ts";
 
 // Encoders return unit vectors, or null for text outside their vocabulary.
 export interface Encoder {
@@ -7,22 +6,12 @@ export interface Encoder {
   close(): void;
 }
 
-function open(): Encoder {
-  const require = createRequire(import.meta.url);
-  const root = dirname(require.resolve("leanvec/package.json"));
-  return require("leanvec").loadLeanvec({
-    table: join(root, "dist", "leanvec.f32"),
-    tokenizer: join(root, "dist", "leanvec.tokenizer.json"),
-    cacheBytes: 4 * 1024 * 1024,
-  });
-}
-
 export class LocalEncoder implements Encoder {
   private active?: Encoder;
   private closed = false;
   private readonly load: () => Encoder;
 
-  constructor(load = open) {
+  constructor(load = openTable) {
     this.load = load;
   }
 

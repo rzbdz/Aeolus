@@ -37,6 +37,14 @@ outside its vocabulary still participates in lexical matching. Failure to
 open or read the table disables vectors for that process and logs a warning
 without recording the query. Restart after fixing the local installation.
 
+On a cold rebuild the encoder normalizes words with the dependency's
+tokenizer and searches its unigram vocabulary by prefix. Stop expanding a
+token as soon as no vocabulary entry begins with it. Compile the bundled
+vocabulary once per process. File handles and cached rows belong to each
+encoder. Regression tests compare the pooled vectors with the package implementation. Preserve
+normalization, handling of unknown words and unit length when updating the
+table or its decoder.
+
 ## Memory and visibility
 
 - Derive an extractive topic summary and searchable history from the
